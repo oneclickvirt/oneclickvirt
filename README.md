@@ -321,17 +321,21 @@ Common overrides (prefer a controlled service environment file, then restart the
 ### DeepSeek Harness Plugin
 
 ```bash
-dsh plugin --profile web add github:oneclickvirt/oneclickvirt
+dsh plugin --profile web add dsh-plugin-oneclickvirt
 ```
 
 <details>
 <summary>Install and use the OneClickVirt page</summary>
 
-Requires DSH `>=0.2.2-rc.1 <0.3.0` and Node.js 22.6 or newer. In Desktop, use **Plugins → Add → Install third-party plugin** with the GitHub repository, or select `dsh-plugin-oneclickvirt.tgz` from [DSH releases](https://github.com/oneclickvirt/oneclickvirt/releases/latest). The Desktop profile is managed by the app; the command above is for the Web profile.
+Requires DSH `>=0.2.2-rc.1 <0.3.0` and Node.js 22.6 or newer. In Desktop, open **Plugins → Add Plugin**, enter `dsh-plugin-oneclickvirt`, and click **Install**. You can also select `dsh-plugin-oneclickvirt.tgz` from [DSH releases](https://github.com/oneclickvirt/oneclickvirt/releases/latest).
+
+The command above installs into the Web profile. To install from the public repository, run `dsh plugin --profile web add github:oneclickvirt/oneclickvirt`.
 
 Open **OneClickVirt** in the sidebar and sign in to an existing deployment. Administrators and users can manage instances within their existing permissions, select node images and resource specifications, edit display aliases, and inspect tasks and monitoring. Switching DSH pages preserves this page. Remembered password sign-in creates a device API token; signing out clears it and revokes that device token. Existing API tokens keep their own expiry and are not revoked on sign-out. Passwords are never saved.
 
 The same native tools work in CLI/CI with `ONE_CLICK_VIRT_API_URL` and `ONE_CLICK_VIRT_API_TOKEN`; no Web UI or MCP binary is required. macOS, Windows and Linux use the same plugin. Installation does not change the running controller, database or hypervisor. See the [full guide](https://www.spiritlhl.net/en/guide/oneclickvirt/oneclickvirt_advanced_install.html#deepseek-harness-plugin) for installation, updates and credential storage.
+
+This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repository and display its plugin information.
 
 </details>
 
