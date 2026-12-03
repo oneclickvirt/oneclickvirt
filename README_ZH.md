@@ -480,7 +480,7 @@ go run main.go
   </a>
   &nbsp;&nbsp;
   <a href="https://sponsorship.forztn.com/github.com/oneclickvirt/oneclickvirt">
-    <img src="./web/src/assets/images/forztn-noc.png" alt="ForZTN NOC" height="44">
+    <img src="./web/src/assets/images/forztn.png" alt="ForZTN" height="44">
   </a>
 </p>
 

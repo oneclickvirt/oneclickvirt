@@ -492,7 +492,7 @@ import qemuSvg from '@/assets/images/qemu.svg'
 import kubevirtPng from '@/assets/images/KubeVirt.png'
 import ibmLinuxonePng from '@/assets/images/ibm-linuxone.png'
 import dartnodePng from '@/assets/images/dartnode.png'
-import forztnNocPng from '@/assets/images/forztn-noc.png'
+import forztnPng from '@/assets/images/forztn.png'
 import { useThemeStore } from '@/pinia/modules/theme'
 import { useSiteStore } from '@/pinia/modules/site'
 
@@ -548,9 +548,9 @@ const footerSponsors = [
     logo: 'https://lowendspirit.com/uploads/userpics/793/nHSR7IOVIBO84.png'
   },
   {
-    name: 'ForZTN NOC',
+    name: 'ForZTN',
     href: 'https://sponsorship.forztn.com/github.com/oneclickvirt/oneclickvirt',
-    logo: forztnNocPng
+    logo: forztnPng
   }
 ]
 
