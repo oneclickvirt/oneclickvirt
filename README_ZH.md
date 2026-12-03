@@ -482,6 +482,10 @@ go run main.go
   <a href="https://linux.do/">
     <img src="https://cdn3.ldstatic.com/original/4X/d/1/4/d146c68151340881c884d95e0da4acdf369258c6.png" alt="Linux DO" height="44">
   </a>
+  &nbsp;&nbsp;
+  <a href="https://sponsorship.forztn.com/github.com/oneclickvirt/oneclickvirt">
+    <img src="./web/src/assets/images/forztn-noc.png" alt="ForZTN NOC" height="44">
+  </a>
 </p>
 
 ## LICENSE

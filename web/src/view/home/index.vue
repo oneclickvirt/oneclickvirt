@@ -492,6 +492,7 @@ import qemuSvg from '@/assets/images/qemu.svg'
 import kubevirtPng from '@/assets/images/KubeVirt.png'
 import ibmLinuxonePng from '@/assets/images/ibm-linuxone.png'
 import dartnodePng from '@/assets/images/dartnode.png'
+import forztnNocPng from '@/assets/images/forztn-noc.png'
 import { useThemeStore } from '@/pinia/modules/theme'
 import { useSiteStore } from '@/pinia/modules/site'
 
@@ -552,6 +553,11 @@ const footerSponsors = [
     logo: 'https://cdn3.ldstatic.com/original/4X/d/1/4/d146c68151340881c884d95e0da4acdf369258c6.png',
     cardClass: 'supporter-card-linuxdo',
     logoClass: 'supporter-logo-linuxdo'
+  },
+  {
+    name: 'ForZTN NOC',
+    href: 'https://sponsorship.forztn.com/github.com/oneclickvirt/oneclickvirt',
+    logo: forztnNocPng
   }
 ]
 
