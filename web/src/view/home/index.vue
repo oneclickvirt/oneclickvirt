@@ -548,13 +548,6 @@ const footerSponsors = [
     logo: 'https://lowendspirit.com/uploads/userpics/793/nHSR7IOVIBO84.png'
   },
   {
-    name: 'Linux DO',
-    href: 'https://linux.do/',
-    logo: 'https://cdn3.ldstatic.com/original/4X/d/1/4/d146c68151340881c884d95e0da4acdf369258c6.png',
-    cardClass: 'supporter-card-linuxdo',
-    logoClass: 'supporter-logo-linuxdo'
-  },
-  {
     name: 'ForZTN NOC',
     href: 'https://sponsorship.forztn.com/github.com/oneclickvirt/oneclickvirt',
     logo: forztnNocPng

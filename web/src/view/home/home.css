@@ -471,18 +471,6 @@
   object-fit: contain;
 }
 
-.supporter-card-linuxdo {
-  min-width: 132px;
-}
-
-.supporter-card img.supporter-logo-linuxdo {
-  width: 58px;
-  height: 58px;
-  max-width: none;
-  max-height: none;
-  object-fit: contain;
-}
-
 /* 可点击平台卡片（保留兼容） */
 .platform-link {
   text-decoration: none;
@@ -1009,15 +997,6 @@
     height: 56px;
   }
 
-  .supporter-card-linuxdo {
-    min-width: 116px;
-  }
-
-  .supporter-card img.supporter-logo-linuxdo {
-    width: 54px;
-    height: 54px;
-  }
-
   .platform-item {
     padding: 24px 18px;
   }
@@ -1170,15 +1149,6 @@
   .supporter-card img.supporter-logo-dartnode {
     width: 48px;
     height: 48px;
-  }
-
-  .supporter-card-linuxdo {
-    min-width: 96px;
-  }
-
-  .supporter-card img.supporter-logo-linuxdo {
-    width: 46px;
-    height: 46px;
   }
 
   .footer-links-grid {
