@@ -1,9 +1,12 @@
 package images
 
 import (
+	"bufio"
+	"context"
 	"crypto/md5"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand"
@@ -28,6 +31,7 @@ var imageDownloadGroup singleflight.Group
 type ImageDownloadService struct {
 	cdnEndpoints []string
 	httpClient   *http.Client
+	idleTimeout  time.Duration
 }
 
 var imageDownloadTransport = &http.Transport{
@@ -534,8 +538,13 @@ func (s *ImageDownloadService) downloadFile(url, filePath string) error {
 		client = &http.Client{Timeout: 30 * time.Minute, Transport: imageDownloadTransport}
 	}
 
-	// 发起下载请求
-	resp, err := client.Get(url)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return fmt.Errorf("创建下载请求失败: %w", err)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("请求下载失败: %w", err)
 	}
@@ -548,6 +557,23 @@ func (s *ImageDownloadService) downloadFile(url, filePath string) error {
 		return fmt.Errorf("镜像地址返回 HTML 页面")
 	}
 
+	idleTimeout := s.idleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = 15 * time.Second
+	}
+	timer := time.AfterFunc(idleTimeout, func() {
+		cancel(fmt.Errorf("镜像下载在 %s 内无进展", idleTimeout))
+	})
+	defer timer.Stop()
+	body := bufio.NewReader(&imageProgressReader{Reader: resp.Body, timer: timer, timeout: idleTimeout})
+	prefix, err := body.Peek(512)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("读取镜像内容失败: %w", err)
+	}
+	if strings.HasPrefix(http.DetectContentType(prefix), "text/html") {
+		return fmt.Errorf("镜像地址返回 HTML 页面")
+	}
+
 	// 创建目标文件
 	file, err := os.Create(tmpPath)
 	if err != nil {
@@ -556,7 +582,7 @@ func (s *ImageDownloadService) downloadFile(url, filePath string) error {
 	defer file.Close()
 
 	// 复制数据
-	written, err := io.Copy(file, resp.Body)
+	written, err := io.Copy(file, body)
 	if err != nil {
 		return fmt.Errorf("写入文件失败: %w", err)
 	}
@@ -573,4 +599,20 @@ func (s *ImageDownloadService) downloadFile(url, filePath string) error {
 	}
 
 	return nil
+}
+
+// imageProgressReader extends the body deadline whenever bytes arrive. The
+// HTTP client's total transfer timeout still applies.
+type imageProgressReader struct {
+	io.Reader
+	timer   *time.Timer
+	timeout time.Duration
+}
+
+func (r *imageProgressReader) Read(buffer []byte) (int, error) {
+	count, err := r.Reader.Read(buffer)
+	if count > 0 {
+		r.timer.Reset(r.timeout)
+	}
+	return count, err
 }

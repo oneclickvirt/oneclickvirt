@@ -79,9 +79,9 @@ try_curl() {
   command -v curl >/dev/null 2>&1 || return 127
   rm -f "$tmp"
   if [ "$mode" = "ipv4" ]; then
-    curl -4 -fL --http1.1 --connect-timeout "$connect_timeout" --max-time "$max_time" --retry "$retries" --retry-delay 10 --retry-connrefused --speed-time "$idle_timeout" --speed-limit 1024 -o "$tmp" "$url"
+    curl -4 -fL --http1.1 --connect-timeout "$connect_timeout" --max-time "$max_time" --retry "$retries" --retry-delay 2 --retry-connrefused --speed-time "$idle_timeout" --speed-limit 1024 -o "$tmp" "$url"
   else
-    curl -fL --http1.1 --connect-timeout "$connect_timeout" --max-time "$max_time" --retry "$retries" --retry-delay 10 --retry-connrefused --speed-time "$idle_timeout" --speed-limit 1024 -o "$tmp" "$url"
+    curl -fL --http1.1 --connect-timeout "$connect_timeout" --max-time "$max_time" --retry "$retries" --retry-delay 2 --retry-connrefused --speed-time "$idle_timeout" --speed-limit 1024 -o "$tmp" "$url"
   fi
 }
 
@@ -90,62 +90,78 @@ try_wget() {
   command -v wget >/dev/null 2>&1 || return 127
   rm -f "$tmp"
   if [ "$mode" = "ipv4" ]; then
-    wget -4 -O "$tmp" --timeout="$connect_timeout" --tries="$tries" --waitretry=10 "$url"
+    wget -4 -O "$tmp" --dns-timeout="$connect_timeout" --connect-timeout="$connect_timeout" --read-timeout="$idle_timeout" --tries=1 "$url"
   else
-    wget -O "$tmp" --timeout="$connect_timeout" --tries="$tries" --waitretry=10 "$url"
+    wget -O "$tmp" --dns-timeout="$connect_timeout" --connect-timeout="$connect_timeout" --read-timeout="$idle_timeout" --tries=1 "$url"
   fi
 }
 
-for url in %s; do
-  [ -n "$url" ] || continue
-  log "trying URL $url"
-  connect_timeout=30 retries=5 tries=5 idle_timeout=120 max_time=900
-  methods='curl-ipv4 wget-ipv4 curl-any wget-any'
-  case "$url" in
-    "$mirror_prefix"*)
-      connect_timeout=${DUFS_MIRROR_CONNECT_TIMEOUT:-5}
-      retries=0 tries=1 idle_timeout=${DUFS_MIRROR_IDLE_TIMEOUT:-30} max_time=86400
-      methods='curl-any wget-any'
-      ;;
-  esac
-  url_ok=1
-  for method in $methods; do
-    log "trying $method"
-    method_rc=0
-    case "$method" in
-      curl-ipv4) try_curl ipv4 || method_rc=$? ;;
-      wget-ipv4) try_wget ipv4 || method_rc=$? ;;
-      curl-any) try_curl any || method_rc=$? ;;
-      wget-any) try_wget any || method_rc=$? ;;
+set -- %s
+for pass in quick recovery; do
+  for url do
+    [ -n "$url" ] || continue
+    log "trying URL $url"
+    connect_timeout=${DUFS_FALLBACK_CONNECT_TIMEOUT:-8}
+    idle_timeout=${DUFS_FALLBACK_IDLE_TIMEOUT:-20}
+    retries=0 max_time=900
+    methods='curl-any wget-any'
+    if [ "$pass" = recovery ]; then
+      retries=1
+      methods='curl-ipv4 wget-ipv4 curl-any wget-any'
+    fi
+    case "$url" in
+      "$mirror_prefix"*)
+        [ "$pass" = quick ] || continue
+        connect_timeout=${DUFS_MIRROR_CONNECT_TIMEOUT:-3}
+        idle_timeout=${DUFS_MIRROR_IDLE_TIMEOUT:-10}
+        max_time=86400
+        ;;
     esac
-    if [ "$method_rc" -eq 0 ] && [ -s "$tmp" ]; then
-      log "$method succeeded"
-      url_ok=0
-      break
-    elif [ "$method_rc" -eq 0 ]; then
-      log "$method produced an empty file"
-    else
-      last_rc=$method_rc
-      log "$method failed with exit code $last_rc"
+    url_ok=1
+    for method in $methods; do
+      log "trying $method"
+      method_rc=0
+      case "$method" in
+        curl-ipv4) try_curl ipv4 || method_rc=$? ;;
+        wget-ipv4) try_wget ipv4 || method_rc=$? ;;
+        curl-any) try_curl any || method_rc=$? ;;
+        wget-any) try_wget any || method_rc=$? ;;
+      esac
+      if [ "$method_rc" -eq 0 ] && [ -s "$tmp" ]; then
+        log "$method succeeded"
+        url_ok=0
+        break
+      elif [ "$method_rc" -eq 0 ]; then
+        last_rc=1
+        log "$method produced an empty file"
+      else
+        last_rc=$method_rc
+        log "$method failed with exit code $last_rc"
+      fi
+      if [ "$pass" = quick ]; then
+        # Try wget now only when curl is missing or cannot run this command.
+        # Network and HTTP errors should move on to the next source immediately.
+        case "$method_rc" in 1|2|4|48|127) ;; *) break ;; esac
+      fi
+    done
+    if [ "$url_ok" -eq 0 ]; then
+      if head -c 512 "$tmp" | LC_ALL=C grep -aEiq '<!doctype[[:space:]]+html|<html([[:space:]>]|$)'; then
+        log "downloaded file appears to be an HTML/error page"
+        rm -f "$tmp"
+        last_rc=22
+        continue
+      fi
+      case "$dst" in
+        *.tar.gz|*.tgz) gzip -t "$tmp" || { last_rc=$?; rm -f "$tmp"; continue; } ;;
+        *.tar) tar -tf "$tmp" >/dev/null || { last_rc=$?; rm -f "$tmp"; continue; } ;;
+        *.zip) if command -v unzip >/dev/null 2>&1; then unzip -t "$tmp" >/dev/null || { last_rc=$?; rm -f "$tmp"; continue; }; fi ;;
+      esac
+      mv -f "$tmp" "$dst"
+      echo TEMP_SCRIPT_OK > "${MARKER_FILE:-$0.marker}"
+      log "saved to $dst"
+      exit 0
     fi
   done
-  if [ "$url_ok" -eq 0 ]; then
-    if head -c 512 "$tmp" | grep -Eiq '<html|<!doctype'; then
-      log "downloaded file appears to be an HTML/error page"
-      rm -f "$tmp"
-      last_rc=22
-      continue
-    fi
-    case "$dst" in
-      *.tar.gz|*.tgz) gzip -t "$tmp" || { last_rc=$?; rm -f "$tmp"; continue; } ;;
-      *.tar) tar -tf "$tmp" >/dev/null || { last_rc=$?; rm -f "$tmp"; continue; } ;;
-      *.zip) if command -v unzip >/dev/null 2>&1; then unzip -t "$tmp" >/dev/null || { last_rc=$?; rm -f "$tmp"; continue; }; fi ;;
-    esac
-    mv -f "$tmp" "$dst"
-    echo TEMP_SCRIPT_OK > "${MARKER_FILE:-$0.marker}"
-    log "saved to $dst"
-    exit 0
-  fi
 done
 
 log "all download URLs and methods failed"

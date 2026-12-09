@@ -1,11 +1,17 @@
 package utils
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestBuildRemoteDownloadScriptUsesUniqueTemporaryFile(t *testing.T) {
@@ -82,5 +88,59 @@ func TestBuildRemoteDownloadScriptRunsWithPortableShellAndWgetFallback(t *testin
 	payload, err := os.ReadFile(dstPath)
 	if err != nil || string(payload) != "portable-download" {
 		t.Fatalf("downloaded payload = %q, err=%v", payload, err)
+	}
+}
+
+func TestBuildRemoteDownloadScriptSwitchesSourceBeforeRetrying(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl unavailable")
+	}
+	var mu sync.Mutex
+	var requests []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		requests = append(requests, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/mirror/image":
+			w.Header().Set("Content-Length", "1024")
+			_, _ = w.Write([]byte("partial"))
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		case "/cdn/image":
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		default:
+			_, _ = w.Write([]byte("upstream-image"))
+		}
+	}))
+	defer server.Close()
+
+	t.Setenv("ONECLICKVIRT_IMAGE_MIRROR_URL", server.URL+"/mirror")
+	directory := t.TempDir()
+	dst := filepath.Join(directory, "image")
+	marker := filepath.Join(directory, "marker")
+	script := BuildRemoteDownloadScriptWithFallback(
+		[]string{server.URL + "/mirror/image", server.URL + "/cdn/image", server.URL + "/image"},
+		dst+".tmp", dst,
+	)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "sh")
+	command.Stdin = strings.NewReader(script)
+	command.Env = append(os.Environ(), "MARKER_FILE="+marker, "NO_PROXY=127.0.0.1", "DUFS_MIRROR_IDLE_TIMEOUT=1")
+	if output, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("download returned %v:\n%s", err, output)
+	}
+	mu.Lock()
+	got := slices.Clone(requests)
+	mu.Unlock()
+	if want := []string{"/mirror/image", "/cdn/image", "/image"}; !slices.Equal(got, want) {
+		t.Fatalf("request order %v, want %v", got, want)
+	}
+	if data, err := os.ReadFile(dst); err != nil || string(data) != "upstream-image" {
+		t.Fatalf("downloaded file = %q, err=%v", data, err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(data)) != "TEMP_SCRIPT_OK" {
+		t.Fatalf("success marker = %q, err=%v", data, err)
 	}
 }
