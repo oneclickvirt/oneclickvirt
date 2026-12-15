@@ -327,7 +327,7 @@ dsh plugin --profile web add dsh-plugin-oneclickvirt
 <details>
 <summary>Install and use the OneClickVirt page</summary>
 
-Requires DSH `>=0.2.2-rc.1 <0.3.0` and Node.js 22.6 or newer. In Desktop, open **Plugins → Add Plugin**, enter `dsh-plugin-oneclickvirt`, and click **Install**. You can also select `dsh-plugin-oneclickvirt.tgz` from [DSH releases](https://github.com/oneclickvirt/oneclickvirt/releases/latest).
+Requires DSH `>=0.2.2-rc.1` and Node.js 22.6 or newer. In Desktop, open **Plugins → Add Plugin**, enter `dsh-plugin-oneclickvirt`, and click **Install**. You can also select `dsh-plugin-oneclickvirt.tgz` from [DSH releases](https://github.com/oneclickvirt/oneclickvirt/releases/latest).
 
 The command above installs into the Web profile. To install from the public repository, run `dsh plugin --profile web add github:oneclickvirt/oneclickvirt`.
 

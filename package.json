@@ -7,7 +7,7 @@
   "repository": { "type": "git", "url": "git+https://github.com/oneclickvirt/oneclickvirt.git" },
   "homepage": "https://github.com/oneclickvirt/oneclickvirt#deepseek-harness-plugin",
   "keywords": ["dsh-plugin", "deepseek-harness", "oneclickvirt", "virtualization"],
-  "engines": { "node": ">=22.6.0", "dsh": ">=0.2.2-rc.1 <0.3.0-0" },
+  "engines": { "node": ">=22.6.0", "dsh": ">=0.2.2-rc.1" },
   "exports": {
     ".": "./skills/dsh-plugin.mjs",
     "./client": "./skills/dsh-client.js",

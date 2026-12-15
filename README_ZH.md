@@ -326,7 +326,7 @@ dsh plugin --profile web add dsh-plugin-oneclickvirt
 <details>
 <summary>安装和使用 OneClickVirt 页面</summary>
 
-需要 DSH `>=0.2.2-rc.1 <0.3.0` 和 Node.js 22.6 以上版本。在 Desktop 打开 **插件 → 添加插件**，填写包名 `dsh-plugin-oneclickvirt`，点击 **安装**。也可选择 [DSH Release](https://github.com/oneclickvirt/oneclickvirt/releases/latest) 中的 `dsh-plugin-oneclickvirt.tgz`。
+需要 DSH `>=0.2.2-rc.1` 和 Node.js 22.6 以上版本。在 Desktop 打开 **插件 → 添加插件**，填写包名 `dsh-plugin-oneclickvirt`，点击 **安装**。也可选择 [DSH Release](https://github.com/oneclickvirt/oneclickvirt/releases/latest) 中的 `dsh-plugin-oneclickvirt.tgz`。
 
 上方命令用于 Web 配置。从公开仓库安装可执行 `dsh plugin --profile web add github:oneclickvirt/oneclickvirt`。
 
