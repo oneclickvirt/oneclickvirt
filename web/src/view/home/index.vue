@@ -531,11 +531,6 @@ const footerSponsors = [
     logoClass: 'supporter-logo-dartnode'
   },
   {
-    name: 'zmto',
-    href: 'https://console.zmto.com/?affid=1524',
-    logo: 'https://console.zmto.com/templates/2019/dist/images/logo_dark.svg'
-  },
-  {
     name: 'IBM LinuxONE OSS Community Cloud',
     href: 'https://community.ibm.com/zsystems/form/l1cc-oss-vm-request/',
     logo: ibmLinuxonePng,

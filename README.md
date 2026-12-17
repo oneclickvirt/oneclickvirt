@@ -468,10 +468,6 @@ Thanks to the following groups and individuals for sponsoring OneClickVirt:
     <img src="./web/src/assets/images/dartnode.png" alt="DartNode" height="44">
   </a>
   &nbsp;&nbsp;
-  <a href="https://console.zmto.com/?affid=1524">
-    <img src="https://console.zmto.com/templates/2019/dist/images/logo_dark.svg" alt="zmto" height="44">
-  </a>
-  &nbsp;&nbsp;
   <a href="https://community.ibm.com/zsystems/form/l1cc-oss-vm-request/">
     <img src="./web/src/assets/images/ibm-linuxone.png" alt="IBM LinuxONE OSS Community Cloud" height="44">
   </a>
