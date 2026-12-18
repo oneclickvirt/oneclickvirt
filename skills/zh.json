@@ -83,5 +83,10 @@
   "diagnostics": "诊断",
   "logsHint": "当前 API 可读取实例状态与任务错误，暂不提供客户机内部日志。",
   "restore": "打开 OneClickVirt",
-  "taskHint": "页面显示时每 10 秒刷新状态；任务受理后仍可能失败，请确认最终状态。"
+  "taskHint": "页面显示时每 10 秒刷新状态；任务受理后仍可能失败，请确认最终状态。",
+  "standaloneTitle": "OneClickVirt 主控安装",
+  "standaloneHint": "此插件连接到独立安装的 OneClickVirt 主控。如果尚未部署，请按安装说明完成部署，再在上方填写主控地址。",
+  "projectRepository": "GitHub 仓库",
+  "installationGuide": "安装说明",
+  "installationGuideURL": "https://github.com/oneclickvirt/oneclickvirt/blob/main/README_ZH.md"
 }

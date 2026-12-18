@@ -12,7 +12,8 @@ import (
 // 此方法不写回 YAML，而是基于当前缓存快照重建完整嵌套配置并触发回调，
 // 确保 API 局部更新后 global.APP_CONFIG 与 configCache 保持一致。
 func (cm *ConfigManager) syncToGlobalConfig(config map[string]interface{}) error {
-	// 只记录被更新的顶层配置键名，不记录配置值（其中包含 SMTP 密码、Bot Token、私钥等敏感信息）
+	// 只记录被更新的顶层配置键名，不记录配置值（其中包含 SMTP 密码、Bot Token、QQ App Key 和私钥等敏感信息）
+
 	updatedKeys := make([]string, 0, len(config))
 	for k := range config {
 		updatedKeys = append(updatedKeys, k)

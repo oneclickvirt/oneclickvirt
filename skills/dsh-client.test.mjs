@@ -45,6 +45,9 @@ test('native page keeps mounted state across navigation; both roles can create a
   const named = label => [...window.document.querySelectorAll('label')].find(node => node.firstChild?.textContent === label)?.querySelector('input,select')
   t.after(async () => { await act(() => root.unmount()); for (const effect of effects.reverse()) await effect?.(); await Promise.allSettled([...pending]); window.close(); Object.assign(globalThis, { window: previous.window, document: previous.document, IS_REACT_ACT_ENVIRONMENT: previous.act }); await backend.close(); await rm(directory, { recursive: true, force: true }) })
   await settle(() => render(true))
+  await waitFor(() => window.document.querySelector('[data-oneclickvirt-install-guide]'))
+  assert.equal(window.document.querySelector('[data-oneclickvirt-install-guide] a[href="https://github.com/oneclickvirt/oneclickvirt"]')?.textContent, 'GitHub repository')
+  assert.equal(window.document.querySelector('[data-oneclickvirt-install-guide] a[href="https://github.com/oneclickvirt/oneclickvirt/blob/main/README.md"]')?.textContent, 'Installation guide')
   for (const role of ['admin', 'user']) {
     await settle(() => { change(named('Deployment URL'), backend.baseUrl); change(named('Username'), role); change(named('Password'), 'fixture-password') })
     await settle(() => window.document.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })))

@@ -1,11 +1,15 @@
 package config
 
 import (
+	"fmt"
 	"path/filepath"
+
+	"strings"
 	"testing"
 	"time"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -55,6 +59,35 @@ func TestSyncToGlobalConfigUsesFullCacheSnapshot(t *testing.T) {
 	}
 	if registrationEnabled, ok := authConfig["enable-public-registration"].(bool); !ok || registrationEnabled {
 		t.Fatalf("expected auth.enable-public-registration=false in callback payload, got %#v", authConfig["enable-public-registration"])
+	}
+}
+
+func TestSyncToGlobalConfigDoesNotLogConfigValues(t *testing.T) {
+	const smtpPassword = "smtp-password-sentinel"
+	const telegramToken = "telegram-token-sentinel"
+	const alipayPrivateKey = "alipay-private-key-sentinel"
+
+	core, logs := observer.New(zap.DebugLevel)
+	cm := &ConfigManager{
+		logger: zap.New(core),
+		configCache: map[string]interface{}{
+			"auth.email-password":     smtpPassword,
+			"auth.telegram-bot-token": telegramToken,
+			"kyc.alipay-private-key":  alipayPrivateKey,
+		},
+	}
+
+	if err := cm.syncToGlobalConfig(map[string]interface{}{
+		"auth": map[string]interface{}{"emailPassword": smtpPassword},
+	}); err != nil {
+		t.Fatalf("syncToGlobalConfig returned error: %v", err)
+	}
+
+	for _, entry := range logs.All() {
+		rendered := entry.Message + fmt.Sprint(entry.ContextMap())
+		if strings.Contains(rendered, smtpPassword) || strings.Contains(rendered, telegramToken) || strings.Contains(rendered, alipayPrivateKey) {
+			t.Fatalf("configuration log entry contains a sensitive value: %q", entry.Message)
+		}
 	}
 }
 

@@ -83,5 +83,10 @@
   "diagnostics": "Diagnostics",
   "logsHint": "The current API provides instance state and task errors; it does not expose guest logs.",
   "restore": "Open OneClickVirt",
-  "taskHint": "Status refreshes every 10 seconds while this page is visible. An accepted task can still fail."
+  "taskHint": "Status refreshes every 10 seconds while this page is visible. An accepted task can still fail.",
+  "standaloneTitle": "OneClickVirt controller",
+  "standaloneHint": "This plugin connects to a separately installed OneClickVirt controller. If you do not have one yet, follow the installation guide, then enter its deployment URL above.",
+  "projectRepository": "GitHub repository",
+  "installationGuide": "Installation guide",
+  "installationGuideURL": "https://github.com/oneclickvirt/oneclickvirt/blob/main/README.md"
 }
