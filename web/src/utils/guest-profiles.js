@@ -73,10 +73,23 @@ export function guestProfileForImage(image, capabilities = {}) {
   const profiles = Array.isArray(capabilities?.guestProfiles) ? capabilities.guestProfiles : []
   const osType = normalizeOsType(image?.osType || image?.OSType)
   const instanceType = String(image?.instanceType || '').trim().toLowerCase()
-  return profiles.find(candidate => (
+  const candidates = profiles.filter(candidate => (
     normalizeOsType(candidate?.osType) === osType &&
     String(candidate?.instanceType || '').trim().toLowerCase() === instanceType
-  )) || null
+  ))
+  if (candidates.length <= 1) return candidates[0] || null
+
+  const identity = [image?.name, image?.url, image?.image, image?.imageUrl]
+    .map(value => String(value || '').toLowerCase())
+    .join(' ')
+  let variant = ''
+  if (osType === 'android' && instanceType === 'container') {
+    variant = identity.includes('budtmo/docker-android') || identity.includes('android-emulator-')
+      ? 'kvm-emulator'
+      : 'redroid'
+  }
+  return candidates.find(candidate => candidate?.variant === variant) ||
+    candidates.find(candidate => !candidate?.variant) || candidates[0]
 }
 
 export function getGuestResourceRequirements(image, capabilities = {}) {

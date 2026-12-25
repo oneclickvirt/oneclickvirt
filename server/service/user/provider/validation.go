@@ -65,7 +65,7 @@ func (s *Service) validateProviderImageCompatibility(provider *providerModel.Pro
 	// Guest-specific host gates are evaluated from the persisted agent probe.
 	// Empty capabilities preserve compatibility for old agents, except iOS,
 	// which must never be offered without a confirmed native arm64 host.
-	if profile, ok := utils.GuestProfileFor(image.OSType, image.InstanceType); ok {
+	if profile, ok := utils.GuestProfileForImage(image.OSType, image.InstanceType, image.Name, image.URL); ok {
 		if reason := utils.ValidateGuestProfile(profile, caps, 0, 0); reason != "" {
 			return fmt.Errorf("%s", reason)
 		}
@@ -167,7 +167,7 @@ func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemI
 	minMemoryMB := image.MinMemoryMB
 	minDiskMB := image.MinDiskMB
 	minCPUCores := 0
-	if candidate, ok := utils.GuestProfileFor(image.OSType, image.InstanceType); ok {
+	if candidate, ok := utils.GuestProfileForImage(image.OSType, image.InstanceType, image.Name, image.URL); ok {
 		var capabilities utils.HostCapabilities
 		if provider.Capabilities != "" {
 			if err := json.Unmarshal([]byte(provider.Capabilities), &capabilities); err != nil {

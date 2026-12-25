@@ -38,6 +38,26 @@ func TestGuestProfileLegacyHostRemainsCompatible(t *testing.T) {
 	}
 }
 
+func TestGuestProfileAndroidContainerVariants(t *testing.T) {
+	redroid, ok := GuestProfileForImage("android", "container", "android-12.0.0-latest", "docker://redroid/redroid:12.0.0-latest")
+	if !ok || redroid.Variant != "redroid" || !redroid.NeedBinder || !redroid.NeedPrivileged || redroid.NeedKVM {
+		t.Fatalf("unexpected Redroid requirements: %+v, found=%v", redroid, ok)
+	}
+
+	emulator, ok := GuestProfileForImage("android", "container", "android-emulator-emulator_14.0", "docker://budtmo/docker-android:emulator_14.0")
+	if !ok || emulator.Variant != "kvm-emulator" || !emulator.NeedKVM || emulator.NeedBinder || emulator.MinMemoryMB != 4096 || emulator.MinDiskMB != 16384 {
+		t.Fatalf("unexpected Android emulator requirements: %+v, found=%v", emulator, ok)
+	}
+
+	if reason := ValidateGuestProfile(emulator, HostCapabilities{
+		Architecture:        "amd64",
+		KVMReadableWritable: true,
+		AvailableDiskMB:     32768,
+	}, 4096, 16384); reason != "" {
+		t.Fatalf("host satisfying Android emulator requirements was rejected: %s", reason)
+	}
+}
+
 func TestGuestProfileResourceRequirements(t *testing.T) {
 	profile, ok := GuestProfileFor("ios", "container")
 	if !ok {
@@ -114,5 +134,44 @@ func TestGuestProfileContainerChecksAvailableHostDisk(t *testing.T) {
 	caps.AvailableDiskMB = 0
 	if reason := ValidateGuestProfile(profile, caps, 8192, 40960); reason == "" {
 		t.Fatal("iDroid must fail closed when host free disk is unknown")
+	}
+}
+
+func TestGuestProfileMacOSContainerRequiresDockerHostCapabilities(t *testing.T) {
+	profile, ok := GuestProfileFor("macos", "container")
+	if !ok {
+		t.Fatal("Docker macOS profile is missing")
+	}
+	if !profile.NeedKVM || !profile.NeedPrivileged || profile.MinCPU != 6 || profile.MinMemoryMB != 6144 || profile.MinDiskMB != 51200 {
+		t.Fatalf("unexpected Docker macOS requirements: %+v", profile)
+	}
+
+	validHost := HostCapabilities{
+		Architecture:         "amd64",
+		KVMReadableWritable:  true,
+		PrivilegedContainers: true,
+		AvailableDiskMB:      65536,
+	}
+	if reason := ValidateGuestProfile(profile, validHost, 6144, 51200); reason != "" {
+		t.Fatalf("host satisfying Docker macOS requirements was rejected: %s", reason)
+	}
+
+	noKVM := validHost
+	noKVM.KVMReadableWritable = false
+	if reason := ValidateGuestProfile(profile, noKVM, 6144, 51200); reason == "" {
+		t.Fatal("Docker macOS must reject a host without readable and writable /dev/kvm")
+	}
+
+	noPrivileged := validHost
+	noPrivileged.PrivilegedContainers = false
+	if reason := ValidateGuestProfile(profile, noPrivileged, 6144, 51200); reason == "" {
+		t.Fatal("Docker macOS must reject a host without privileged container support")
+	}
+
+	if reason := ValidateGuestProfile(profile, validHost, 6143, 51200); reason == "" {
+		t.Fatal("Docker macOS must reject memory below 6 GB")
+	}
+	if reason := ValidateGuestProfile(profile, validHost, 6144, 51199); reason == "" {
+		t.Fatal("Docker macOS must reject disk below 50 GB")
 	}
 }

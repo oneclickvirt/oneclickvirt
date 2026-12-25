@@ -716,6 +716,7 @@ docker://redroid/redroid:9.0.0-latest
 docker://redroid/redroid:10.0.0-latest
 docker://redroid/redroid:11.0.0-latest
 docker://redroid/redroid:12.0.0-latest
+docker://budtmo/docker-android:emulator_14.0
 docker://ghcr.io/tiann/idroid:latest
 docker://dockurr/macos:11
 docker://dockurr/macos:12

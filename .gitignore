@@ -57,3 +57,7 @@ test-report.md
 # DSH plugin development and release packages
 /node_modules/
 /*.tgz
+
+# Private mirror/synchronization tooling must never enter the public repository.
+copy_project.sh
+copyproject.sh

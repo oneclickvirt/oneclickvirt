@@ -22196,6 +22196,9 @@ const docTemplate = `{
                 "requiresKnownHost": {
                     "type": "boolean"
                 },
+                "variant": {
+                    "type": "string"
+                },
                 "webConsole": {
                     "type": "boolean"
                 }

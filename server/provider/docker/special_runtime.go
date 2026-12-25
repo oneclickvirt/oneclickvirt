@@ -68,6 +68,8 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 		err = d.createDockerWindowsRuntime(config, specialImage, networkFlags, updateProgress)
 	case "android":
 		err = d.createDockerAndroidRuntime(config, specialImage, networkFlags, updateProgress)
+	case "android-emulator":
+		err = d.createDockerAndroidEmulatorRuntime(config, specialImage, networkFlags, updateProgress)
 	case "ios":
 		err = d.createDockerIOSRuntime(config, specialImage, networkFlags, updateProgress)
 	case "macos":
@@ -131,6 +133,8 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 			return &dockerSpecialRuntimeImage{Kind: "windows", Image: "dockurr/windows:latest", Version: tag}, true
 		case "redroid/redroid":
 			return &dockerSpecialRuntimeImage{Kind: "android", Image: "redroid/redroid:" + tag, Version: tag}, true
+		case "budtmo/docker-android":
+			return &dockerSpecialRuntimeImage{Kind: "android-emulator", Image: "budtmo/docker-android:" + tag, Version: tag}, true
 		case "ghcr.io/tiann/idroid":
 			return &dockerSpecialRuntimeImage{Kind: "ios", Image: "ghcr.io/tiann/idroid:" + tag, Version: tag}, true
 		case "dockurr/macos":
@@ -145,6 +149,12 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 			tag = "2022"
 		}
 		return &dockerSpecialRuntimeImage{Kind: "windows", Image: "spiritlhl/wds:" + tag, Version: tag}, true
+	case strings.HasPrefix(candidateImage, "android-emulator-"):
+		tag := strings.TrimPrefix(candidateImage, "android-emulator-")
+		if tag == "" {
+			tag = "emulator_14.0"
+		}
+		return &dockerSpecialRuntimeImage{Kind: "android-emulator", Image: "budtmo/docker-android:" + tag, Version: tag}, true
 	case strings.HasPrefix(candidateImage, "android-"):
 		tag := strings.TrimPrefix(candidateImage, "android-")
 		if tag == "" {
@@ -232,6 +242,67 @@ func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConf
 		return fmt.Errorf("Android浏览器控制台启动失败: %w", err)
 	}
 	return nil
+}
+
+func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+	updateProgress(30, "拉取 Android KVM 模拟器镜像...")
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+		return fmt.Errorf("拉取 Android 模拟器镜像失败: %w; output: %s", err, utils.TruncateString(output, 1200))
+	}
+
+	volumeName := androidEmulatorDataVolumeName(config.Name)
+	volumeLabel := shellSingleQuote("oneclickvirt.parent-instance=" + config.Name)
+	createVolume := fmt.Sprintf("%s volume create --label %s %s", d.runtime.CLI, volumeLabel, shellSingleQuote(volumeName))
+	if output, err := d.sshClient.ExecuteWithTimeout(createVolume, 30*time.Second); err != nil {
+		return fmt.Errorf("创建 Android 模拟器持久数据卷失败: %w; output: %s", err, utils.TruncateString(output, 800))
+	}
+
+	basePort := 30000
+	if parsed, parseErr := strconv.Atoi(strings.TrimSpace(config.Metadata["web_console_port_base"])); parseErr == nil && parsed >= 1024 && parsed <= 64000 {
+		basePort = parsed
+	}
+	webPort, err := d.allocateDockerLoopbackPort(basePort)
+	if err != nil {
+		return err
+	}
+	device := strings.TrimSpace(config.Metadata["android_emulator_device"])
+	if device == "" {
+		device = "Samsung Galaxy S10"
+	}
+	command := fmt.Sprintf(
+		"%s run -d --name %s%s --restart unless-stopped --device=/dev/kvm --label %s%s -e %s -e WEB_VNC=true -p %s -v %s:/home/androidusr %s",
+		d.runtime.CLI,
+		shellSingleQuote(config.Name),
+		networkFlags,
+		shellSingleQuote("oneclickvirt.parent-instance="+config.Name),
+		dockerSpecialResourceFlags(config),
+		shellSingleQuote("EMULATOR_DEVICE="+device),
+		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:6080/tcp", webPort)),
+		shellSingleQuote(volumeName),
+		shellSingleQuote(image.Image),
+	)
+	updateProgress(75, "启动 Android KVM 模拟器与浏览器控制台...")
+	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Minute)
+	if err != nil {
+		return fmt.Errorf("创建 Android KVM 模拟器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
+	}
+	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
+		return fmt.Errorf("保存 Android 模拟器 Web Console 元数据失败: %w", err)
+	}
+	global.APP_LOG.Info("Android KVM 模拟器已启动",
+		zap.String("instance", utils.TruncateString(config.Name, 64)),
+		zap.String("image", utils.TruncateString(image.Image, 128)),
+		zap.Int("webPort", webPort),
+		zap.String("dataVolume", utils.TruncateString(volumeName, 96)))
+	return nil
+}
+
+func androidEmulatorDataVolumeName(instanceName string) string {
+	name := "oneclickvirt-android-emulator-" + strings.Trim(strings.ToLower(instanceName), "-") + "-data"
+	if len(name) > 120 {
+		name = strings.TrimRight(name[:120], "-")
+	}
+	return name
 }
 
 const defaultAndroidWebConsoleImage = "shmayro/scrcpy-web:latest"

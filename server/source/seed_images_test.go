@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"oneclickvirt/global"
+	"oneclickvirt/utils"
 
 	"go.uber.org/zap"
 )
@@ -23,6 +24,7 @@ func TestParseDockerRuntimeImageURL(t *testing.T) {
 		{"docker://spiritlhl/wds:10", "windows-10", "windows", "10", "amd64"},
 		{"docker://spiritlhl/wds:2022", "windows-2022", "windows", "2022", "amd64"},
 		{"docker://redroid/redroid:12.0.0-latest", "android-12.0.0-latest", "android", "12.0.0-latest", "multi"},
+		{"docker://budtmo/docker-android:emulator_14.0", "android-emulator-emulator_14.0", "android", "emulator_14.0", "amd64"},
 		{"docker://ghcr.io/tiann/idroid:latest", "idroid-latest", "ios", "latest", "arm64"},
 		{"docker://dockurr/macos:15", "macos-15", "macos", "15", "amd64"},
 	}
@@ -45,15 +47,20 @@ func TestDockerRuntimeImagesDefaultInactiveAndHighRequirement(t *testing.T) {
 	images := buildDesiredSystemImages([]string{
 		"docker://spiritlhl/wds:2022",
 		"docker://redroid/redroid:12.0.0-latest",
+		"docker://budtmo/docker-android:emulator_14.0",
 		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://dockurr/macos:15",
 	})
-	if len(images) != 5 {
-		t.Fatalf("len(images) = %d, want 5 (including both Redroid architectures)", len(images))
+	if len(images) != 6 {
+		t.Fatalf("len(images) = %d, want 6 (including both Redroid architectures)", len(images))
 	}
 
 	for _, img := range images {
-		if img.Status != "inactive" {
+		if img.OSType == "ios" {
+			if img.Status != "active" {
+				t.Fatalf("%s status = %s, want active on hosts satisfying the strict iDroid capability gate", img.Name, img.Status)
+			}
+		} else if img.Status != "inactive" {
 			t.Fatalf("%s status = %s, want inactive", img.Name, img.Status)
 		}
 		switch img.OSType {
@@ -75,6 +82,17 @@ func TestDockerRuntimeImagesDefaultInactiveAndHighRequirement(t *testing.T) {
 		default:
 			t.Fatalf("unexpected OS type: %s", img.OSType)
 		}
+	}
+}
+
+func TestIDroidDefaultsActiveButRequiresKnownArm64Capabilities(t *testing.T) {
+	images := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:latest"})
+	if len(images) != 1 || images[0].Status != "active" || images[0].Architecture != "arm64" {
+		t.Fatalf("iDroid image should be active and arm64-specific: %#v", images)
+	}
+	profile, ok := utils.GuestProfileForImage(images[0].OSType, images[0].InstanceType, images[0].Name, images[0].URL)
+	if !ok || !profile.RequiresKnownHost || profile.MinKernelVersion != "5.13" || profile.MinMemoryMB != 8192 || profile.MinDiskMB != 40960 {
+		t.Fatalf("iDroid must stay behind its normal capability gate: %+v, found=%v", profile, ok)
 	}
 }
 
@@ -254,6 +272,7 @@ func TestDefaultImageURLsIncludeDockerRuntimeRefs(t *testing.T) {
 		"docker://redroid/redroid:10.0.0-latest",
 		"docker://redroid/redroid:11.0.0-latest",
 		"docker://redroid/redroid:12.0.0-latest",
+		"docker://budtmo/docker-android:emulator_14.0",
 		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://dockurr/macos:11",
 		"docker://dockurr/macos:12",
@@ -282,6 +301,7 @@ func TestMergeDefaultImageURLsBackfillsNewBuiltInTypes(t *testing.T) {
 	for _, want := range []string{
 		"docker://spiritlhl/wds:2022",
 		"docker://redroid/redroid:12.0.0-latest",
+		"docker://budtmo/docker-android:emulator_14.0",
 		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://dockurr/macos:15",
 		"https://download.testip.xyz/Windows-VirtIO/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",

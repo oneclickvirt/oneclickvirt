@@ -65,6 +65,46 @@ test('legacy guest profiles remain selectable when optional host probes are abse
   assert.equal(isGuestImageSelectable(legacyImage, legacyCapabilities), true)
 })
 
+test('Android container profiles select binder Redroid or KVM emulator requirements by image', () => {
+  const androidCapabilities = {
+    guestProfiles: [
+      {
+        osType: 'android',
+        instanceType: 'container',
+        variant: 'redroid',
+        guestArchitectures: ['amd64', 'arm64'],
+        needBinder: true,
+        needPrivileged: true
+      },
+      {
+        osType: 'android',
+        instanceType: 'container',
+        variant: 'kvm-emulator',
+        guestArchitectures: ['amd64'],
+        needKvm: true,
+        minMemoryMB: 4096,
+        minDiskMB: 16384
+      }
+    ],
+    hostCapabilities: {
+      architecture: 'amd64',
+      binderLinux: false,
+      privilegedContainers: true,
+      kvmReadableWritable: true,
+      availableDiskMB: 32768
+    }
+  }
+  const redroid = { osType: 'android', instanceType: 'container', name: 'android-12.0.0-latest', url: 'docker://redroid/redroid:12.0.0-latest', architecture: 'amd64' }
+  const emulator = { osType: 'android', instanceType: 'container', name: 'android-emulator-emulator_14.0', url: 'docker://budtmo/docker-android:emulator_14.0', architecture: 'amd64' }
+
+  assert.equal(isGuestImageSelectable(redroid, androidCapabilities), false)
+  assert.equal(isGuestImageSelectable(emulator, androidCapabilities), true)
+  assert.equal(isGuestImageSelectable(emulator, {
+    ...androidCapabilities,
+    hostCapabilities: { ...androidCapabilities.hostCapabilities, kvmReadableWritable: false }
+  }), false)
+})
+
 test('VM image visibility does not depend on free space on the host root filesystem', () => {
   const vmImage = { osType: 'macos', instanceType: 'vm', architecture: 'amd64' }
   const vmCapabilities = {
@@ -77,4 +117,46 @@ test('VM image visibility does not depend on free space on the host root filesys
     hostCapabilities: { architecture: 'amd64', availableDiskMB: 1024 }
   }
   assert.equal(isGuestImageSelectable(vmImage, vmCapabilities), true)
+})
+
+test('Docker macOS image selection requires KVM and privileged container support', () => {
+  const macosImage = {
+    osType: 'macos',
+    instanceType: 'container',
+    architecture: 'amd64',
+    minMemoryMB: 6144,
+    minDiskMB: 51200
+  }
+  const macosCapabilities = {
+    guestProfiles: [{
+      osType: 'macos',
+      instanceType: 'container',
+      guestArchitectures: ['amd64'],
+      needKvm: true,
+      needPrivileged: true,
+      minCpu: 6,
+      minMemoryMB: 6144,
+      minDiskMB: 51200
+    }],
+    hostCapabilities: {
+      architecture: 'amd64',
+      kvmReadableWritable: true,
+      privilegedContainers: true,
+      availableDiskMB: 65536
+    }
+  }
+
+  assert.equal(isGuestImageSelectable(macosImage, macosCapabilities), true)
+  assert.equal(isGuestImageSelectable(macosImage, {
+    ...macosCapabilities,
+    hostCapabilities: { ...macosCapabilities.hostCapabilities, kvmReadableWritable: false }
+  }), false)
+  assert.equal(isGuestImageSelectable(macosImage, {
+    ...macosCapabilities,
+    hostCapabilities: { ...macosCapabilities.hostCapabilities, privilegedContainers: false }
+  }), false)
+  assert.equal(isGuestImageSelectable(macosImage, {
+    ...macosCapabilities,
+    hostCapabilities: { ...macosCapabilities.hostCapabilities, availableDiskMB: 50000 }
+  }), false)
 })

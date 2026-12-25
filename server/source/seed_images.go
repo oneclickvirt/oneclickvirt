@@ -491,7 +491,7 @@ func defaultSystemImageStatus(providerType, instanceType, osType string) string 
 	}
 
 	switch utils.NormalizeOSType(osType) {
-	case "debian", "alpine":
+	case "debian", "alpine", "ios":
 		return "active"
 	default:
 		return "inactive"
@@ -874,6 +874,17 @@ func parseDockerRuntimeImageURL(imageURL string) *ImageInfo {
 			OSType:       "android",
 			OSVersion:    tagLower,
 			Description:  fmt.Sprintf("Docker Android %s runtime image (amd64/arm64)", tagLower),
+		}
+	case "budtmo/docker-android":
+		return &ImageInfo{
+			Name:         "android-emulator-" + tagLower,
+			ProviderType: "docker",
+			InstanceType: "container",
+			Architecture: "amd64",
+			URL:          cleanURL,
+			OSType:       "android",
+			OSVersion:    tagLower,
+			Description:  fmt.Sprintf("Docker Android %s KVM emulator with browser console", tagLower),
 		}
 	case "ghcr.io/tiann/idroid":
 		return &ImageInfo{

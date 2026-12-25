@@ -5,6 +5,7 @@ package common
 type GuestProfile struct {
 	OSType                string   `json:"osType"`
 	InstanceType          string   `json:"instanceType"`
+	Variant               string   `json:"variant,omitempty"`
 	GuestArchitectures    []string `json:"guestArchitectures"`
 	NeedKVM               bool     `json:"needKvm"`
 	NeedBinder            bool     `json:"needBinder"`

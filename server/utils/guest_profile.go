@@ -10,6 +10,7 @@ import (
 type GuestProfile struct {
 	OSType                string   `json:"osType"`
 	InstanceType          string   `json:"instanceType"`
+	Variant               string   `json:"variant,omitempty"`
 	GuestArchitectures    []string `json:"guestArchitectures"`
 	NeedKVM               bool     `json:"needKvm"`
 	NeedBinder            bool     `json:"needBinder"`
@@ -46,18 +47,35 @@ func GuestProfiles() []GuestProfile {
 		{OSType: "linux", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64", "s390x"}, NeedKVM: true},
 		{OSType: "windows", InstanceType: "container", GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, NeedPrivileged: true},
 		{OSType: "windows", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 32768},
-		{OSType: "android", InstanceType: "container", GuestArchitectures: []string{"amd64", "arm64"}, NeedBinder: true, NeedPrivileged: true, WebConsole: true},
+		{OSType: "android", InstanceType: "container", Variant: "redroid", GuestArchitectures: []string{"amd64", "arm64"}, NeedBinder: true, NeedPrivileged: true, WebConsole: true},
+		{OSType: "android", InstanceType: "container", Variant: "kvm-emulator", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 16384, WebConsole: true},
 		{OSType: "android", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 16384, WebConsole: true},
+		{OSType: "macos", InstanceType: "container", GuestArchitectures: []string{"amd64"}, NeedKVM: true, NeedPrivileged: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200},
 		{OSType: "macos", InstanceType: "vm", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200},
 		{OSType: "ios", InstanceType: "container", GuestArchitectures: []string{"arm64"}, NeedSeccompUnconfined: true, MinMemoryMB: 8192, MinDiskMB: 40960, MinKernelVersion: "5.13", RequiresKnownHost: true, WebConsole: true},
 	}
 }
 
 func GuestProfileFor(osType, instanceType string) (GuestProfile, bool) {
+	return GuestProfileForImage(osType, instanceType, "", "")
+}
+
+// GuestProfileForImage selects a runtime-specific profile when one OS and
+// instance type can be backed by different engines with distinct host needs.
+func GuestProfileForImage(osType, instanceType, imageName, imageURL string) (GuestProfile, bool) {
 	osType = NormalizeOSType(osType)
 	instanceType = strings.ToLower(strings.TrimSpace(instanceType))
+	identity := strings.ToLower(strings.TrimSpace(imageName + " " + imageURL))
+	variant := ""
+	if osType == "android" && instanceType == "container" {
+		if strings.Contains(identity, "budtmo/docker-android") || strings.Contains(identity, "android-emulator-") {
+			variant = "kvm-emulator"
+		} else {
+			variant = "redroid"
+		}
+	}
 	for _, profile := range GuestProfiles() {
-		if profile.OSType == osType && profile.InstanceType == instanceType {
+		if profile.OSType == osType && profile.InstanceType == instanceType && (variant == "" || profile.Variant == variant) {
 			return profile, true
 		}
 	}
