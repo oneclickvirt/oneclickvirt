@@ -626,4 +626,5 @@ jobs:
     - completed
     branches:
     - main
+    - 'release-trigger-*'
   workflow_dispatch: null
