@@ -152,6 +152,7 @@ jobs:
         build-args: |
           GO_VERSION=${{ steps.go-version.outputs.value }}
           SERVER_VERSION=${{ steps.latest-tag.outputs.tag }}
+          BUILD_COMMIT=${{ github.sha }}
         outputs: type=image,name=${{ env.DOCKER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
         cache-from: |
           type=gha,scope=dockerhub-${{ matrix.variant }}-${{ matrix.arch }}
@@ -295,6 +296,7 @@ jobs:
         build-args: |
           GO_VERSION=${{ steps.go-version.outputs.value }}
           SERVER_VERSION=${{ steps.latest-tag.outputs.tag }}
+          BUILD_COMMIT=${{ github.sha }}
         outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
         cache-from: |
           type=gha,scope=ghcr-${{ matrix.variant }}-${{ matrix.arch }}

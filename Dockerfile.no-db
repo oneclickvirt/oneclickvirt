@@ -1,18 +1,31 @@
 # OneClickVirt Container (Without Database)
 
-ARG GO_VERSION=1.26.10
+ARG GO_VERSION=1.26.12
+ARG SERVER_VERSION=dev
+ARG BUILD_COMMIT=docker
 FROM node:24-slim AS frontend-builder
 ARG TARGETARCH
+ARG SERVER_VERSION
+ARG BUILD_COMMIT
 WORKDIR /app/web
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
 COPY web/package*.json ./
 RUN npm ci --include=optional
 COPY web/ ./
-RUN npm run build
+COPY scripts/verify_release_consistency.py /app/scripts/verify_release_consistency.py
+RUN npm run build && \
+    python3 /app/scripts/verify_release_consistency.py \
+      --web-dist /app/web/dist \
+      --source-home /app/web/src/view/home/index.vue \
+      --commit "${BUILD_COMMIT}" \
+      --version "${SERVER_VERSION}" \
+      --write-manifest
 
 
 FROM golang:${GO_VERSION}-alpine AS backend-builder
 ARG TARGETARCH
-ARG SERVER_VERSION=dev
+ARG SERVER_VERSION
+ARG BUILD_COMMIT
 WORKDIR /app/server
 ENV GOTOOLCHAIN=local
 RUN apk add --no-cache git ca-certificates
@@ -22,8 +35,7 @@ RUN mkdir -p assets/agent && cp /app/install_agent.sh assets/agent/install_agent
 RUN go version
 RUN go mod download
 RUN sed -i "s/const ServerVersion = \".*\"/const ServerVersion = \"${SERVER_VERSION}\"/" constant/version.go
-RUN BUILD_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo "docker") && \
-    BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) && \
+RUN BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ) && \
     CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -a -installsuffix cgo \
     -ldflags "-w -s -X oneclickvirt/constant.BuildCommit=${BUILD_COMMIT} -X oneclickvirt/constant.BuildTime=${BUILD_TIME} -X oneclickvirt/constant.BuildSignature=official-docker" \
     -o main .

@@ -18,6 +18,25 @@ from verify_release_consistency import (
 
 
 class ReleaseConsistencyTests(unittest.TestCase):
+    def test_docker_images_use_patched_go_and_embed_the_source_commit(self):
+        root = Path(__file__).resolve().parents[2]
+        go_mod = (root / "server/go.mod").read_text(encoding="utf-8")
+        go_version = next(
+            line.split()[1] for line in go_mod.splitlines() if line.startswith("go ")
+        )
+        for relative in ("Dockerfile", "Dockerfile.no-db", "server/Dockerfile"):
+            dockerfile = (root / relative).read_text(encoding="utf-8")
+            self.assertIn(f"ARG GO_VERSION={go_version}", dockerfile)
+            self.assertIn("ARG BUILD_COMMIT=docker", dockerfile)
+            self.assertIn("BuildCommit=${BUILD_COMMIT}", dockerfile)
+
+        for relative in (
+            ".github/workflows/build_docker.yml",
+            ".github/workflows/arm-controller-tests.yml",
+        ):
+            workflow = (root / relative).read_text(encoding="utf-8")
+            self.assertIn("BUILD_COMMIT=${{ github.sha }}", workflow)
+
     def create_dist(self, root: Path, sponsor_text: str = "") -> None:
         (root / "js").mkdir(parents=True)
         (root / "index.html").write_text(

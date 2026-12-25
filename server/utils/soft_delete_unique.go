@@ -1,0 +1,144 @@
+package utils
+
+import (
+	"fmt"
+	"strings"
+
+	"gorm.io/gorm"
+)
+
+type softDeleteUniqueSpec struct {
+	table   string
+	old     string
+	name    string
+	columns []string
+}
+
+var softDeleteUniqueSpecs = []softDeleteUniqueSpec{
+	{table: "users", old: "idx_user_username_deleted", name: "ux_users_username_active", columns: []string{"username"}},
+	{table: "instances", old: "idx_instance_name_provider", name: "ux_instances_name_provider_active", columns: []string{"name", "provider_id"}},
+	{table: "ports", old: "idx_provider_host_port", name: "ux_ports_provider_host_port_active", columns: []string{"provider_id", "host_port"}},
+	{table: "roles", old: "idx_role_name_deleted", name: "ux_roles_name_active", columns: []string{"name"}},
+	{table: "system_configs", old: "idx_system_configs_cat_key", name: "ux_system_configs_key_category_active", columns: []string{"key", "category"}},
+	{table: "system_images", old: "idx_system_image_uuid_deleted", name: "ux_system_images_uuid_active", columns: []string{"uuid"}},
+	{table: "system_images", old: "idx_system_image_provider_url_type_arch_deleted", name: "ux_system_images_provider_type_arch_url_active", columns: []string{"provider_type", "instance_type", "architecture", "url"}},
+	{table: "invite_codes", old: "idx_invite_code_deleted", name: "ux_invite_codes_code_active", columns: []string{"code"}},
+	{table: "block_rules", old: "idx_block_rule_name_deleted", name: "ux_block_rules_name_active", columns: []string{"name"}},
+	{table: "kyc_records", old: "idx_kyc_user_deleted", name: "ux_kyc_records_user_active", columns: []string{"user_id"}},
+	{table: "kyc_records", old: "idx_kyc_id_hash_deleted", name: "ux_kyc_records_id_hash_active", columns: []string{"id_number_hash"}},
+	{table: "oauth2_providers", old: "idx_oauth2_provider_name_deleted", name: "ux_oauth2_providers_name_active", columns: []string{"name"}},
+	{table: "instance_snapshots", old: "idx_snapshot_instance_name_deleted", name: "ux_instance_snapshots_instance_name_active", columns: []string{"instance_id", "name"}},
+	{table: "agent_monitors", old: "uk_instance", name: "ux_agent_monitors_instance_active", columns: []string{"instance_id"}},
+	{table: "monitoring_configs", old: "uk_provider", name: "ux_monitoring_configs_provider_active", columns: []string{"provider_id"}},
+	{table: "pmacct_monitors", old: "idx_pmacct_monitor_instance_deleted", name: "ux_pmacct_monitors_instance_active", columns: []string{"instance_id"}},
+	{table: "hardware_test_reports", old: "idx_hardware_report_provider_deleted", name: "ux_hardware_test_reports_provider_active", columns: []string{"provider_id"}},
+}
+
+// EnsureSoftDeleteUniqueIndexes replaces the common but incorrect
+// (business_key, deleted_at) uniqueness pattern. Active rows are unique while
+// any number of historical soft-deleted rows remain valid. The migration
+// refuses to guess when active duplicate data already exists.
+func EnsureSoftDeleteUniqueIndexes(db *gorm.DB) error {
+	dialect := strings.ToLower(db.Dialector.Name())
+	if dialect != "sqlite" && dialect != "mysql" && dialect != "mariadb" {
+		return nil
+	}
+	if dialect == "mysql" || dialect == "mariadb" {
+		if err := ensureMySQLActiveUniqueColumn(db); err != nil {
+			return err
+		}
+	}
+	for _, spec := range softDeleteUniqueSpecs {
+		// The startup migration can also be invoked from the first-run setup
+		// path while a legacy database is still being created table by table.
+		// Missing tables will be handled on the next pass after AutoMigrate.
+		if !db.Migrator().HasTable(spec.table) {
+			continue
+		}
+		if err := ensureNoActiveDuplicate(db, spec); err != nil {
+			return err
+		}
+		if db.Migrator().HasIndex(spec.table, spec.old) {
+			if err := db.Migrator().DropIndex(spec.table, spec.old); err != nil {
+				return fmt.Errorf("删除旧软删除索引 %s.%s 失败: %w", spec.table, spec.old, err)
+			}
+		}
+		if dialect == "sqlite" {
+			if err := createSQLitePartialUnique(db, spec); err != nil {
+				return err
+			}
+		} else if err := createMySQLActiveUnique(db, spec); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func ensureMySQLActiveUniqueColumn(db *gorm.DB) error {
+	for _, table := range uniqueTables() {
+		if !db.Migrator().HasTable(table) {
+			continue
+		}
+		if db.Migrator().HasColumn(table, "active_unique_row") {
+			continue
+		}
+		// MySQL does not allow a generated column to reference an AUTO_INCREMENT
+		// primary key. A NULL marker for soft-deleted rows gives the same desired
+		// behavior because MySQL and MariaDB unique indexes allow multiple NULLs.
+		query := fmt.Sprintf("ALTER TABLE `%s` ADD COLUMN `active_unique_row` TINYINT GENERATED ALWAYS AS (IF(`deleted_at` IS NULL, 1, NULL)) STORED", table)
+		if err := db.Exec(query).Error; err != nil {
+			return fmt.Errorf("为 %s 添加软删除唯一辅助列失败: %w", table, err)
+		}
+	}
+	return nil
+}
+
+func uniqueTables() []string {
+	seen := map[string]bool{}
+	result := make([]string, 0)
+	for _, spec := range softDeleteUniqueSpecs {
+		if !seen[spec.table] {
+			seen[spec.table] = true
+			result = append(result, spec.table)
+		}
+	}
+	return result
+}
+
+func ensureNoActiveDuplicate(db *gorm.DB, spec softDeleteUniqueSpec) error {
+	columns := strings.Join(spec.columns, ", ")
+	query := fmt.Sprintf("SELECT %s, COUNT(*) AS duplicate_count FROM %s WHERE deleted_at IS NULL GROUP BY %s HAVING COUNT(*) > 1 LIMIT 1", columns, spec.table, columns)
+	rows, err := db.Raw(query).Rows()
+	if err != nil {
+		return fmt.Errorf("检查 %s 活跃重复数据失败: %w", spec.table, err)
+	}
+	defer rows.Close()
+	if rows.Next() {
+		return fmt.Errorf("%s 存在活跃重复数据，无法安全建立唯一约束，请先人工处理", spec.table)
+	}
+	return rows.Err()
+}
+
+func createSQLitePartialUnique(db *gorm.DB, spec softDeleteUniqueSpec) error {
+	if db.Migrator().HasIndex(spec.table, spec.name) {
+		return nil
+	}
+	columns := strings.Join(spec.columns, ", ")
+	query := fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s ON %s (%s) WHERE deleted_at IS NULL", spec.name, spec.table, columns)
+	if err := db.Exec(query).Error; err != nil {
+		return fmt.Errorf("创建 SQLite 活跃唯一索引 %s 失败: %w", spec.name, err)
+	}
+	return nil
+}
+
+func createMySQLActiveUnique(db *gorm.DB, spec softDeleteUniqueSpec) error {
+	if db.Migrator().HasIndex(spec.table, spec.name) {
+		return nil
+	}
+	columns := strings.Join(append(spec.columns, "active_unique_row"), ", ")
+	query := fmt.Sprintf("CREATE UNIQUE INDEX %s ON `%s` (%s)", spec.name, spec.table, columns)
+	if err := db.Exec(query).Error; err != nil {
+		return fmt.Errorf("创建 MySQL 活跃唯一索引 %s 失败: %w", spec.name, err)
+	}
+	return nil
+}

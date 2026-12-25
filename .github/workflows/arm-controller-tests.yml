@@ -51,6 +51,7 @@ jobs:
         build-args: |
           GO_VERSION=${{ steps.go-version.outputs.value }}
           SERVER_VERSION=ci-arm-lifecycle
+          BUILD_COMMIT=${{ github.sha }}
         cache-from: type=gha,scope=arm-runtime-allinone
         cache-to: type=gha,mode=max,scope=arm-runtime-allinone
     - name: Build ARM64 no-db image for runtime tests
@@ -65,6 +66,7 @@ jobs:
         build-args: |
           GO_VERSION=${{ steps.go-version.outputs.value }}
           SERVER_VERSION=ci-arm-lifecycle
+          BUILD_COMMIT=${{ github.sha }}
         cache-from: type=gha,scope=arm-runtime-no-db
         cache-to: type=gha,mode=max,scope=arm-runtime-no-db
     - name: Test ARM64 install, restart and image replacement boundaries
