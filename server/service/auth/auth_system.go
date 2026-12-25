@@ -47,7 +47,7 @@ func defaultConfiguredUserLevel() int {
 func (s *AuthService) InitSystem(adminUsername, adminPassword, adminEmail string) error {
 	// 检查是否已经初始化
 	var count int64
-	global.APP_DB.Model(&userModel.User{}).Count(&count)
+	global.GetDB().Model(&userModel.User{}).Count(&count)
 	if count > 0 {
 		return errors.New("系统已初始化")
 	}
@@ -101,7 +101,7 @@ func (s *AuthService) InitSystem(adminUsername, adminPassword, adminEmail string
 func (s *AuthService) InitSystemWithUsers(adminInfo UserInfo, userInfo *UserInfo) error {
 	// 检查是否已经初始化
 	var count int64
-	global.APP_DB.Model(&userModel.User{}).Count(&count)
+	global.GetDB().Model(&userModel.User{}).Count(&count)
 	if count > 0 {
 		return errors.New("系统已初始化")
 	}
@@ -175,7 +175,7 @@ func (s *AuthService) InitSystemWithUsers(adminInfo UserInfo, userInfo *UserInfo
 func (s *AuthService) isEmailConfigured() bool {
 	// 检查系统配置中是否配置了邮箱服务
 	var emailConfig adminModel.SystemConfig
-	if err := global.APP_DB.Where("key = ?", "email_enabled").First(&emailConfig).Error; err != nil {
+	if err := global.GetDB().Where("key = ?", "email_enabled").First(&emailConfig).Error; err != nil {
 		return false
 	}
 	return emailConfig.Value == "true"

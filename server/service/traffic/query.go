@@ -41,7 +41,7 @@ func (s *QueryService) getInstanceTrafficConfigs(instanceIDs []uint) (map[uint]i
 	}
 
 	var rows []instanceTrafficConfig
-	err := global.APP_DB.Unscoped().Table("instances i").
+	err := global.GetDB().Unscoped().Table("instances i").
 		Joins("INNER JOIN providers p ON i.provider_id = p.id").
 		Select("i.id as instance_id, p.enable_traffic_control as enable_traffic_control, COALESCE(p.traffic_count_mode, 'both') as traffic_count_mode, COALESCE(p.traffic_multiplier, 1.0) as traffic_multiplier, p.traffic_reset_day as traffic_reset_day").
 		Where("i.id IN ?", instanceIDs).
@@ -117,13 +117,13 @@ func (s *QueryService) batchGetInstancesTrafficInWindow(instanceIDs []uint, star
 		RxBytes    int64
 		TxBytes    int64
 	}
-	subQuery := global.APP_DB.Table("pmacct_traffic_records").
+	subQuery := global.GetDB().Table("pmacct_traffic_records").
 		Select("instance_id, MAX(timestamp) AS max_timestamp").
 		Where("instance_id IN ? AND timestamp < ? AND deleted_at IS NULL", instanceIDs, start).
 		Group("instance_id")
 
 	var baselines []baselineRow
-	if err := global.APP_DB.Table("pmacct_traffic_records r").
+	if err := global.GetDB().Table("pmacct_traffic_records r").
 		Select("r.instance_id, r.rx_bytes, r.tx_bytes").
 		Joins("INNER JOIN (?) latest ON latest.instance_id = r.instance_id AND latest.max_timestamp = r.timestamp", subQuery).
 		Where("r.deleted_at IS NULL").
@@ -141,7 +141,7 @@ func (s *QueryService) batchGetInstancesTrafficInWindow(instanceIDs []uint, star
 		TxBytes    int64
 	}
 	var allRecords []batchRawRecord
-	if err := global.APP_DB.Table("pmacct_traffic_records").
+	if err := global.GetDB().Table("pmacct_traffic_records").
 		Select("instance_id, rx_bytes, tx_bytes").
 		Where("instance_id IN ? AND timestamp >= ? AND timestamp < ? AND deleted_at IS NULL", instanceIDs, start, end).
 		Order("instance_id ASC, timestamp ASC").
@@ -250,7 +250,7 @@ func (s *QueryService) GetProviderCurrentCycleTraffic(providerID uint) (*Traffic
 		EnableTrafficControl bool
 		TrafficResetDay      *int
 	}
-	if err := global.APP_DB.Table("providers").
+	if err := global.GetDB().Table("providers").
 		Select("enable_traffic_control, traffic_reset_day").
 		Where("id = ?", providerID).
 		Scan(&p).Error; err != nil {
@@ -262,7 +262,7 @@ func (s *QueryService) GetProviderCurrentCycleTraffic(providerID uint) (*Traffic
 
 	start, end := CurrentTrafficWindow(p.TrafficResetDay, time.Now())
 	var instanceIDs []uint
-	if err := global.APP_DB.Table("pmacct_traffic_records").
+	if err := global.GetDB().Table("pmacct_traffic_records").
 		Where("provider_id = ? AND timestamp < ? AND deleted_at IS NULL", providerID, end).
 		Distinct("instance_id").
 		Pluck("instance_id", &instanceIDs).Error; err != nil {
@@ -303,7 +303,7 @@ func (s *QueryService) BatchGetProvidersCurrentCycleTraffic(providerIDs []uint) 
 		TrafficResetDay      *int
 	}
 	var providerConfigs []providerTrafficConfig
-	if err := global.APP_DB.Table("providers").
+	if err := global.GetDB().Table("providers").
 		Select("id as provider_id, enable_traffic_control, traffic_reset_day").
 		Where("id IN ?", providerIDs).
 		Find(&providerConfigs).Error; err != nil {
@@ -344,7 +344,7 @@ func (s *QueryService) BatchGetProvidersCurrentCycleTraffic(providerIDs []uint) 
 			ProviderID uint
 		}
 		var rows []instanceProviderRow
-		if err := global.APP_DB.Table("pmacct_traffic_records").
+		if err := global.GetDB().Table("pmacct_traffic_records").
 			Select("DISTINCT instance_id, provider_id").
 			Where("provider_id IN ? AND timestamp < ? AND deleted_at IS NULL", group.providerIDs, group.end).
 			Find(&rows).Error; err != nil {
@@ -394,7 +394,7 @@ func (s *QueryService) BatchGetProvidersCurrentCycleTraffic(providerIDs []uint) 
 
 func (s *QueryService) GetUserCurrentCycleTraffic(userID uint) (*TrafficStats, error) {
 	var instanceIDs []uint
-	if err := global.APP_DB.Unscoped().Table("instances").
+	if err := global.GetDB().Unscoped().Table("instances").
 		Where("user_id = ?", userID).
 		Pluck("id", &instanceIDs).Error; err != nil {
 		return nil, fmt.Errorf("获取用户实例列表失败: %w", err)
@@ -441,7 +441,7 @@ func (s *QueryService) batchGetUsersCurrentCycleTraffic(userIDs []uint, ownerAdm
 		UserID     uint
 	}
 	var rows []instanceUserRow
-	query := global.APP_DB.Unscoped().Table("instances AS instances").
+	query := global.GetDB().Unscoped().Table("instances AS instances").
 		Select("instances.id as instance_id, instances.user_id").
 		Where("instances.user_id IN ?", userIDs)
 	if ownerAdminID > 0 {
@@ -509,7 +509,7 @@ func (s *QueryService) BatchGetUsersNextTrafficResetTime(userIDs []uint, ownerAd
 		TrafficResetDay *int
 	}
 	var rows []providerReset
-	query := global.APP_DB.Unscoped().Table("instances i").
+	query := global.GetDB().Unscoped().Table("instances i").
 		Joins("INNER JOIN providers p ON i.provider_id = p.id").
 		Select("i.user_id, p.traffic_reset_day as traffic_reset_day").
 		Where("i.user_id IN ? AND p.enable_traffic_control = ?", userIDs, true)
@@ -580,7 +580,7 @@ func computeSegmentTraffic(records []rawTrafficRecord) (totalRx, totalTx int64) 
 // GetUserMonthlyTraffic returns monthly traffic for all user instances from pmacct raw records.
 func (s *QueryService) GetUserMonthlyTraffic(userID uint, year, month int) (*TrafficStats, error) {
 	var instanceIDs []uint
-	err := global.APP_DB.Unscoped().Table("instances").
+	err := global.GetDB().Unscoped().Table("instances").
 		Where("user_id = ?", userID).
 		Pluck("id", &instanceIDs).Error
 	if err != nil {
@@ -610,7 +610,7 @@ func (s *QueryService) GetProviderMonthlyTraffic(providerID uint, year, month in
 	var p struct {
 		EnableTrafficControl bool
 	}
-	err := global.APP_DB.Table("providers").
+	err := global.GetDB().Table("providers").
 		Select("enable_traffic_control").
 		Where("id = ?", providerID).
 		Scan(&p).Error
@@ -623,7 +623,7 @@ func (s *QueryService) GetProviderMonthlyTraffic(providerID uint, year, month in
 
 	start, end := trafficMonthWindow(year, month)
 	var instanceIDs []uint
-	if err := global.APP_DB.Table("pmacct_traffic_records").
+	if err := global.GetDB().Table("pmacct_traffic_records").
 		Where("provider_id = ? AND timestamp >= ? AND timestamp < ? AND deleted_at IS NULL", providerID, start, end).
 		Distinct("instance_id").
 		Pluck("instance_id", &instanceIDs).Error; err != nil {
@@ -678,7 +678,7 @@ func (s *QueryService) GetInstanceTrafficHistory(instanceID uint, days int) ([]*
 		TrafficCountMode  string
 		TrafficMultiplier float64
 	}
-	if err := global.APP_DB.Table("instances i").
+	if err := global.GetDB().Table("instances i").
 		Joins("INNER JOIN providers p ON i.provider_id = p.id").
 		Select("p.traffic_count_mode, p.traffic_multiplier").
 		Where("i.id = ?", instanceID).

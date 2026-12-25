@@ -48,7 +48,7 @@ func (s *Service) discoverProviderInstances(ctx context.Context, providerID uint
 
 	// 1. 获取Provider信息
 	var providerInfo providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&providerInfo, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&providerInfo, providerID).Error; err != nil {
 		return nil, fmt.Errorf("获取Provider信息失败: %w", err)
 	}
 
@@ -112,7 +112,7 @@ func (s *Service) discoverProviderInstances(ctx context.Context, providerID uint
 
 	// 获取当前数据库中该provider的所有实例
 	var existingInstances []providerModel.Instance
-	if err := global.APP_DB.WithContext(ctx).Where("provider_id = ?", providerID).
+	if err := global.GetDB().WithContext(ctx).Where("provider_id = ?", providerID).
 		Select("id", "uuid", "name", "provider_vm_id").
 		Find(&existingInstances).Error; err != nil {
 		global.APP_LOG.Warn("查询已有实例失败", zap.Error(err))
@@ -126,7 +126,7 @@ func (s *Service) discoverProviderInstances(ctx context.Context, providerID uint
 		// identity upgrade set-based and bounded instead of issuing one UPDATE per
 		// matched instance (which would turn a single provider probe into N+1 DB
 		// writes).
-		if err := batchBackfillProviderInstanceIDs(global.APP_DB, backfills); err != nil {
+		if err := batchBackfillProviderInstanceIDs(global.GetDB(), backfills); err != nil {
 			global.APP_LOG.Warn("批量回填实例ProviderVMID失败", zap.Error(err))
 		}
 	}
@@ -179,7 +179,7 @@ func (s *Service) GetOrphanedInstances(ctx context.Context, providerID uint) ([]
 
 	// 获取当前数据库中该provider的所有实例
 	var existingInstances []providerModel.Instance
-	if err := global.APP_DB.WithContext(ctx).Where("provider_id = ?", providerID).
+	if err := global.GetDB().WithContext(ctx).Where("provider_id = ?", providerID).
 		Select("uuid", "name", "provider_vm_id").
 		Find(&existingInstances).Error; err != nil {
 		return nil, fmt.Errorf("查询已有实例失败: %w", err)
@@ -232,7 +232,7 @@ func (s *Service) compareInstancesWithRemote(ctx context.Context, providerID uin
 
 	// 2. 获取数据库中的实例
 	var dbInstances []providerModel.Instance
-	if err := global.APP_DB.WithContext(ctx).Where("provider_id = ?", providerID).
+	if err := global.GetDB().WithContext(ctx).Where("provider_id = ?", providerID).
 		Select("id", "uuid", "name", "provider_id", "status", "desired_state", "is_imported", "provider_vm_id", "user_id", "instance_type", "is_frozen", "expires_at", "traffic_limited", "traffic_stopped", "expiry_stopped").
 		Find(&dbInstances).Error; err != nil {
 		return nil, fmt.Errorf("查询数据库实例失败: %w", err)
@@ -321,17 +321,17 @@ func (s *Service) compareInstancesWithRemote(ctx context.Context, providerID uin
 	// that result to repair runtime-only mappings; do not issue a GetInstance
 	// call per matched guest.  The helper performs a batched DB update and
 	// coalesces controller-forward/egress repair once per provider.
-	if syncResult, syncErr := agentService.SynchronizeDiscoveredInstanceNetworks(ctx, global.APP_DB, providerID, networkSnapshots); syncErr != nil {
+	if syncResult, syncErr := agentService.SynchronizeDiscoveredInstanceNetworks(ctx, global.GetDB(), providerID, networkSnapshots); syncErr != nil {
 		// A bounded multi-batch update may have committed earlier address changes
 		// before a later batch fails. Repair those committed mappings instead of
 		// leaving the controller forwarding state stale until a future scan.
 		if len(syncResult.PrivateIPChangedInstanceIDs) > 0 || len(syncResult.NetworkChangedInstanceIDs) > 0 {
-			agentService.ScheduleProviderRuntimeNetworkRepair(global.APP_DB, providerID, syncResult.PrivateIPChangedInstanceIDs, syncResult.NetworkChangedInstanceIDs)
+			agentService.ScheduleProviderRuntimeNetworkRepair(global.GetDB(), providerID, syncResult.PrivateIPChangedInstanceIDs, syncResult.NetworkChangedInstanceIDs)
 		}
 		global.APP_LOG.Warn("同步发现实例的运行时网络信息失败",
 			zap.Uint("providerId", providerID), zap.Error(syncErr))
 	} else if len(syncResult.PrivateIPChangedInstanceIDs) > 0 || len(syncResult.NetworkChangedInstanceIDs) > 0 {
-		agentService.ScheduleProviderRuntimeNetworkRepair(global.APP_DB, providerID, syncResult.PrivateIPChangedInstanceIDs, syncResult.NetworkChangedInstanceIDs)
+		agentService.ScheduleProviderRuntimeNetworkRepair(global.GetDB(), providerID, syncResult.PrivateIPChangedInstanceIDs, syncResult.NetworkChangedInstanceIDs)
 	}
 
 	global.APP_LOG.Debug("实例变化检测完成",
@@ -428,7 +428,7 @@ func (s *Service) CleanupOrphanInstances(ctx context.Context, providerID uint) (
 
 	// 1. 获取Provider信息
 	var providerInfo providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&providerInfo, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&providerInfo, providerID).Error; err != nil {
 		return nil, fmt.Errorf("获取Provider信息失败: %w", err)
 	}
 
@@ -446,7 +446,7 @@ func (s *Service) CleanupOrphanInstances(ctx context.Context, providerID uint) (
 
 	// 4. 获取数据库中该Provider的所有实例
 	var dbInstances []providerModel.Instance
-	if err := global.APP_DB.WithContext(ctx).Where("provider_id = ?", providerID).
+	if err := global.GetDB().WithContext(ctx).Where("provider_id = ?", providerID).
 		Select("id", "uuid", "name", "instance_type", "status", "provider_vm_id").
 		Find(&dbInstances).Error; err != nil {
 		return nil, fmt.Errorf("查询数据库实例失败: %w", err)

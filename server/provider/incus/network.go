@@ -40,8 +40,8 @@ func (i *IncusProvider) parseNetworkConfigFromInstanceConfig(config provider.Ins
 
 	// 获取Provider配置信息
 	var providerInfo providerModel.Provider
-	if global.APP_DB != nil {
-		if err := global.APP_DB.Where("id = ?", i.config.ID).First(&providerInfo).Error; err != nil {
+	if global.GetDB() != nil {
+		if err := global.GetDB().Where("id = ?", i.config.ID).First(&providerInfo).Error; err != nil {
 			global.APP_LOG.Warn("无法获取Provider配置，使用默认值",
 				zap.Uint("provider_id", i.config.ID),
 				zap.String("provider", i.config.Name),
@@ -385,10 +385,10 @@ func (i *IncusProvider) configureIPv6AndPortMappings(ctx context.Context, config
 }
 
 func (i *IncusProvider) persistManagedNATIPv6Target(instanceName, guestIPv6 string) error {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return fmt.Errorf("持久化NAT IPv6实例ULA失败: 数据库未初始化")
 	}
-	result := global.APP_DB.Model(&providerModel.Instance{}).
+	result := global.GetDB().Model(&providerModel.Instance{}).
 		Where("name = ? AND provider_id = ?", instanceName, i.config.ID).
 		Update("ipv6_address", guestIPv6)
 	if result.Error != nil {

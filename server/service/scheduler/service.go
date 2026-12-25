@@ -222,7 +222,7 @@ func (s *SchedulerService) runTaskScheduler() {
 // processPendingTasks 处理待处理任务
 func (s *SchedulerService) processPendingTasks() {
 	// 检查数据库是否已初始化
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Debug("数据库未初始化，跳过任务处理")
 		return
 	}
@@ -233,7 +233,7 @@ func (s *SchedulerService) processPendingTasks() {
 	// newer tasks from keeping the cursor ahead of older tasks forever.
 	if s.pendingTaskHighWatermark == 0 {
 		var maxPendingID uint
-		if err := global.APP_DB.WithContext(scanCtx).
+		if err := global.GetDB().WithContext(scanCtx).
 			Model(&adminModel.Task{}).
 			Where("status = ?", "pending").
 			Select("COALESCE(MAX(id), 0)").Scan(&maxPendingID).Error; err != nil {
@@ -247,7 +247,7 @@ func (s *SchedulerService) processPendingTasks() {
 	}
 
 	var pendingTasks []adminModel.Task
-	err := global.APP_DB.WithContext(scanCtx).
+	err := global.GetDB().WithContext(scanCtx).
 		Where("status = ? AND id > ? AND id <= ?", "pending", s.pendingTaskCursor, s.pendingTaskHighWatermark).
 		Order("id ASC").
 		Limit(50).
@@ -280,7 +280,7 @@ func (s *SchedulerService) processPendingTasks() {
 	providersByID := make(map[uint]provider.Provider, len(providerIDs))
 	if len(providerIDs) > 0 {
 		var providers []provider.Provider
-		if err := global.APP_DB.WithContext(scanCtx).Where("id IN ?", providerIDs).Find(&providers).Error; err != nil {
+		if err := global.GetDB().WithContext(scanCtx).Where("id IN ?", providerIDs).Find(&providers).Error; err != nil {
 			global.APP_LOG.Error("Failed to fetch providers for pending tasks", zap.Error(err))
 			return
 		}
@@ -318,7 +318,7 @@ func (s *SchedulerService) processPendingTasks() {
 // tryStartTask 尝试启动任务
 func (s *SchedulerService) tryStartTask(task adminModel.Task, loadedProvider *provider.Provider) {
 	// 检查数据库是否已初始化
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Debug("数据库未初始化，跳过任务启动")
 		return
 	}
@@ -470,7 +470,7 @@ func (s *SchedulerService) GetSchedulerStats() map[string]interface{} {
 
 	ctx, cancel := boundedSchedulerContext(s.ctx, 5*time.Second)
 	defer cancel()
-	global.APP_DB.WithContext(ctx).Model(&adminModel.Task{}).
+	global.GetDB().WithContext(ctx).Model(&adminModel.Task{}).
 		Select("status, count(*) as count").
 		Group("status").
 		Find(&statusCounts)
@@ -492,7 +492,7 @@ func (s *SchedulerService) GetSchedulerStats() map[string]interface{} {
 // 用于加速查询，避免每次都执行复杂的分段计算
 func (s *SchedulerService) aggregateTrafficData() {
 	// 检查数据库是否已初始化
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 
@@ -512,7 +512,7 @@ func (s *SchedulerService) aggregateTrafficData() {
 // checkExpiredResources 检查并冻结过期的资源（用户、节点、实例）
 func (s *SchedulerService) checkExpiredResources() {
 	// 检查数据库是否已初始化
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Debug("数据库未初始化，跳过过期资源检查")
 		return
 	}
@@ -533,7 +533,7 @@ func (s *SchedulerService) checkExpiredResources() {
 // checkAndEnforceTrafficLimits 执行三层级流量限制检查（Provider → User → Instance）
 // 使用 TryLock 防止并发执行，尶5层流量检查耐时超过 30 分钟时自动跳过
 func (s *SchedulerService) checkAndEnforceTrafficLimits() {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 
@@ -577,7 +577,7 @@ func (s *SchedulerService) scheduleInitialRetentionDataCleanup() {
 }
 
 func (s *SchedulerService) cleanupRetentionData() {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 	cfg := maintenance.NormalizeMaintenanceConfig(global.GetAppConfig().Maintenance)
@@ -613,7 +613,7 @@ func (s *SchedulerService) cleanupRetentionData() {
 // checkAgentVersions 检查所有agent模式节点的Agent版本是否与主控兼容
 // 仅在 Agent 版本明确低于最低兼容版本时发出警告，允许新版本和老版本（未上报版本号）正常工作。
 func (s *SchedulerService) checkAgentVersions() {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 
@@ -623,7 +623,7 @@ func (s *SchedulerService) checkAgentVersions() {
 
 	// 查询所有 agent 模式的 provider
 	var providers []provider.Provider
-	if err := global.APP_DB.WithContext(ctx).Where("connection_type = ? AND agent_status = ?", "agent", "online").
+	if err := global.GetDB().WithContext(ctx).Where("connection_type = ? AND agent_status = ?", "agent", "online").
 		Select("id, name, agent_version").
 		Find(&providers).Error; err != nil {
 		global.APP_LOG.Warn("检查Agent版本时查询Provider失败", zap.Error(err))

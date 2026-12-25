@@ -257,7 +257,7 @@ func (m *Manager) GetStats() map[string]interface{} {
 
 func (m *Manager) getProviderUsageCounts() map[string]int64 {
 	counts := make(map[string]int64)
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return counts
 	}
 
@@ -267,7 +267,7 @@ func (m *Manager) getProviderUsageCounts() map[string]int64 {
 	}
 
 	var rows []usageRow
-	if err := global.APP_DB.Model(&providerModel.Port{}).
+	if err := global.GetDB().Model(&providerModel.Port{}).
 		Select("providers.type AS type, COUNT(ports.id) AS count").
 		Joins("JOIN providers ON providers.id = ports.provider_id").
 		Group("providers.type").

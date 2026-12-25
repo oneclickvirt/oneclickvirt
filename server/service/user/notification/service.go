@@ -26,7 +26,7 @@ func NewService() *Service {
 // ResetPassword 用户重置自己的密码
 func (s *Service) ResetPassword(userID uint) (string, error) {
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return "", errors.New("用户不存在")
 	}
 
@@ -48,7 +48,7 @@ func (s *Service) ResetPassword(userID uint) (string, error) {
 	}
 
 	// 更新密码
-	if err := global.APP_DB.Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
+	if err := global.GetDB().Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
 		return "", err
 	}
 	cache.GetUserCacheService().InvalidateUserCache(user.ID)
@@ -59,7 +59,7 @@ func (s *Service) ResetPassword(userID uint) (string, error) {
 // ResetPasswordAndNotify 用户重置自己的密码并通过通信渠道发送
 func (s *Service) ResetPasswordAndNotify(userID uint) (string, error) {
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return "", errors.New("用户不存在")
 	}
 
@@ -81,7 +81,7 @@ func (s *Service) ResetPasswordAndNotify(userID uint) (string, error) {
 	}
 
 	// 更新密码
-	if err := global.APP_DB.Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
+	if err := global.GetDB().Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
 		return "", err
 	}
 	cache.GetUserCacheService().InvalidateUserCache(user.ID)

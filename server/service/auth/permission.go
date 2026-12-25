@@ -30,7 +30,7 @@ func (s *PermissionService) GetUserEffectivePermission(userID uint) (*UserEffect
 
 	// 从数据库获取用户信息，确保用户存在且状态正常
 	var user user.User
-	if err := global.APP_DB.Select("id, username, user_type, status, level").First(&user, userID).Error; err != nil {
+	if err := global.GetDB().Select("id, username, user_type, status, level").First(&user, userID).Error; err != nil {
 		return nil, fmt.Errorf("用户不存在: %v", err)
 	}
 
@@ -50,7 +50,7 @@ func (s *PermissionService) GetUserEffectivePermission(userID uint) (*UserEffect
 
 	// 获取用户的权限组合
 	var permissions []permission.UserPermission
-	if err := global.APP_DB.Where("user_id = ? AND is_active = ?", userID, true).Find(&permissions).Error; err != nil {
+	if err := global.GetDB().Where("user_id = ? AND is_active = ?", userID, true).Find(&permissions).Error; err != nil {
 		return nil, fmt.Errorf("查询用户权限失败: %v", err)
 	}
 
@@ -271,18 +271,18 @@ func (s *PermissionService) AddUserPermission(userID uint, userTypes []string, l
 		Remark:    remark,
 	}
 
-	return global.APP_DB.Create(&permission).Error
+	return global.GetDB().Create(&permission).Error
 }
 
 // RemoveUserPermission 删除用户权限
 func (s *PermissionService) RemoveUserPermission(userID uint, permissionID uint) error {
-	return global.APP_DB.Delete(&permission.UserPermission{}, "id = ? AND user_id = ?", permissionID, userID).Error
+	return global.GetDB().Delete(&permission.UserPermission{}, "id = ? AND user_id = ?", permissionID, userID).Error
 }
 
 // GetUserPermissions 获取用户权限列表
 func (s *PermissionService) GetUserPermissions(userID uint) ([]permission.UserPermission, error) {
 	var permissions []permission.UserPermission
-	if err := global.APP_DB.Where("user_id = ?", userID).Find(&permissions).Error; err != nil {
+	if err := global.GetDB().Where("user_id = ?", userID).Find(&permissions).Error; err != nil {
 		return nil, fmt.Errorf("查询用户权限失败: %v", err)
 	}
 
@@ -293,7 +293,7 @@ func (s *PermissionService) GetUserPermissions(userID uint) ([]permission.UserPe
 func (s *PermissionService) VerifyAdminPrivilege(userID uint) bool {
 	// 从数据库直接查询用户的基础权限类型
 	var user user.User
-	if err := global.APP_DB.Select("user_type, status").First(&user, userID).Error; err != nil {
+	if err := global.GetDB().Select("user_type, status").First(&user, userID).Error; err != nil {
 		global.APP_LOG.Warn("验证管理员权限时查询用户失败",
 			zap.Uint("userID", userID),
 			zap.Error(err))
@@ -312,7 +312,7 @@ func (s *PermissionService) VerifyAdminPrivilege(userID uint) bool {
 
 	// 检查是否通过权限组合获得了管理员权限
 	var permissions []permission.UserPermission
-	if err := global.APP_DB.Where("user_id = ? AND is_active = ?", userID, true).
+	if err := global.GetDB().Where("user_id = ? AND is_active = ?", userID, true).
 		Find(&permissions).Error; err != nil {
 		global.APP_LOG.Warn("验证管理员权限组合时查询失败",
 			zap.Uint("userID", userID),

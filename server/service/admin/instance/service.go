@@ -128,7 +128,7 @@ func firstOwnerAdminID(ownerAdminID []uint) uint {
 func (s *Service) GetInstanceByID(instanceID uint, ownerAdminID ...uint) (*providerModel.Instance, error) {
 	var instance providerModel.Instance
 
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		global.APP_LOG.Error("获取实例详情失败", zap.Error(err), zap.Uint("instanceID", instanceID))
 		return nil, err
 	}
@@ -148,11 +148,11 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 	var total int64
 
 	// 管理员查看所有实例，不限制user_id
-	query := global.APP_DB.Model(&providerModel.Instance{})
+	query := global.GetDB().Model(&providerModel.Instance{})
 	// 普通管理员数据隔离：只能看到归属自己的Provider下的实例
 	if ownerAdminID > 0 {
 		var providerIDs []uint
-		if err := global.APP_DB.Model(&providerModel.Provider{}).
+		if err := global.GetDB().Model(&providerModel.Provider{}).
 			Where("owner_admin_id = ?", ownerAdminID).
 			Pluck("id", &providerIDs).Error; err != nil {
 			return nil, 0, err
@@ -214,7 +214,7 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 	var users []userModel.User
 	if len(userIDs) > 0 {
 		// 只查询必要字段，减少数据传输
-		if err := global.APP_DB.Select("id, username, email, level, status").
+		if err := global.GetDB().Select("id, username, email, level, status").
 			Where("id IN ?", userIDs).
 			Find(&users).Error; err != nil {
 			// 查询用户失败时记录日志但不中断流程
@@ -243,7 +243,7 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 	var providers []providerModel.Provider
 	if len(providerIDs) > 0 {
 		// 只查询必要字段
-		if err := global.APP_DB.Select("id, name, type, region, status, network_type").
+		if err := global.GetDB().Select("id, name, type, region, status, network_type").
 			Where("id IN ?", providerIDs).
 			Find(&providers).Error; err != nil {
 			global.APP_LOG.Warn("批量查询Provider信息失败", zap.Error(err))
@@ -265,7 +265,7 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 	var sshPorts []providerModel.Port
 	if len(instanceIDs) > 0 {
 		// 使用索引idx_instance_ssh (instance_id, is_ssh, status)
-		if err := global.APP_DB.Select("instance_id, host_port").
+		if err := global.GetDB().Select("instance_id, host_port").
 			Where("instance_id IN ? AND is_ssh = ? AND status = ?", instanceIDs, true, "active").
 			Find(&sshPorts).Error; err != nil {
 			global.APP_LOG.Warn("批量查询SSH端口信息失败", zap.Error(err))
@@ -427,11 +427,11 @@ func (s *Service) CreateInstance(req admin.CreateInstanceRequest, ownerAdminID .
 	if provider.MaxContainerInstances > 0 || provider.MaxVMInstances > 0 {
 		var containerCount, vmCount int64
 		var reservationCount int64
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Where("provider_id = ? AND instance_type = ? AND status NOT IN ?",
 				provider.ID, "container", []string{"deleted", "deleting", "failed"}).
 			Count(&containerCount).Error; err == nil {
-			_ = global.APP_DB.Model(&resourceModel.ResourceReservation{}).
+			_ = global.GetDB().Model(&resourceModel.ResourceReservation{}).
 				Where("provider_id = ? AND instance_type = ? AND expires_at > ?",
 					provider.ID, "container", time.Now()).
 				Count(&reservationCount).Error
@@ -441,11 +441,11 @@ func (s *Service) CreateInstance(req admin.CreateInstanceRequest, ownerAdminID .
 			}
 		}
 		reservationCount = 0
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Where("provider_id = ? AND instance_type = ? AND status NOT IN ?",
 				provider.ID, "vm", []string{"deleted", "deleting", "failed"}).
 			Count(&vmCount).Error; err == nil {
-			_ = global.APP_DB.Model(&resourceModel.ResourceReservation{}).
+			_ = global.GetDB().Model(&resourceModel.ResourceReservation{}).
 				Where("provider_id = ? AND instance_type = ? AND expires_at > ?",
 					provider.ID, "vm", time.Now()).
 				Count(&reservationCount).Error
@@ -517,7 +517,7 @@ func (s *Service) resolveCreateProvider(req admin.CreateInstanceRequest, ownerAd
 	if providerID == 0 && req.ProviderIDCamel > 0 {
 		providerID = req.ProviderIDCamel
 	}
-	query := global.APP_DB.Model(&providerModel.Provider{})
+	query := global.GetDB().Model(&providerModel.Provider{})
 	if providerID > 0 {
 		query = query.Where("id = ?", providerID)
 	} else {
@@ -551,7 +551,7 @@ func (s *Service) resolveCreateProvider(req admin.CreateInstanceRequest, ownerAd
 // UpdateInstance 更新实例
 func (s *Service) UpdateInstance(req admin.UpdateInstanceRequest, ownerAdminID ...uint) error {
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, req.ID).Error; err != nil {
+	if err := global.GetDB().First(&instance, req.ID).Error; err != nil {
 		return err
 	}
 	if err := s.checkInstanceOwnerAdmin(&instance, firstOwnerAdminID(ownerAdminID)); err != nil {
@@ -588,7 +588,7 @@ func (s *Service) DeleteInstance(instanceID uint, ownerAdminID ...uint) error {
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("实例不存在")
 		}
@@ -655,7 +655,7 @@ func (s *Service) InstanceActionWithTask(instanceID uint, req admin.InstanceActi
 	}()
 
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, errors.New("实例不存在")
 		}
@@ -714,7 +714,7 @@ func (s *Service) checkInstanceOwnerAdmin(instance *providerModel.Instance, owne
 		return nil
 	}
 	var count int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ? AND owner_admin_id = ?", instance.ProviderID, ownerAdminID).
 		Count(&count).Error; err != nil {
 		return fmt.Errorf("检查Provider归属失败: %v", err)
@@ -728,7 +728,7 @@ func (s *Service) checkInstanceOwnerAdmin(instance *providerModel.Instance, owne
 func (s *Service) ensureNoActiveInstanceTask(instanceID uint) error {
 	activeTypes := []string{"create", "create_instance", "create_redemption_instance", "start", "stop", "restart", "reset", "rebuild", "delete", "reset-password"}
 	var existingTask adminModel.Task
-	err := global.APP_DB.Where("instance_id = ? AND task_type IN ? AND status IN ?", instanceID, activeTypes, []string{"pending", "processing", "running", "cancelling"}).
+	err := global.GetDB().Where("instance_id = ? AND task_type IN ? AND status IN ?", instanceID, activeTypes, []string{"pending", "processing", "running", "cancelling"}).
 		First(&existingTask).Error
 	if err == nil {
 		return fmt.Errorf("实例已有%s任务正在进行", existingTask.TaskType)
@@ -790,7 +790,7 @@ func (s *Service) ResetInstancePassword(instanceID uint, ownerAdminID ...uint) (
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("id = ?", instanceID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", instanceID).First(&instance).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, errors.New("实例不存在")
 		}
@@ -845,7 +845,7 @@ func (s *Service) ResetInstancePassword(instanceID uint, ownerAdminID ...uint) (
 func (s *Service) GetInstanceNewPassword(instanceID uint, taskID uint, ownerAdminID ...uint) (string, int64, error) {
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("id = ?", instanceID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", instanceID).First(&instance).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", 0, errors.New("实例不存在")
 		}
@@ -857,7 +857,7 @@ func (s *Service) GetInstanceNewPassword(instanceID uint, taskID uint, ownerAdmi
 
 	// 获取任务信息
 	var task adminModel.Task
-	if err := global.APP_DB.Where("id = ? AND instance_id = ? AND task_type = 'reset-password'", taskID, instanceID).First(&task).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND instance_id = ? AND task_type = 'reset-password'", taskID, instanceID).First(&task).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", 0, errors.New("任务不存在")
 		}

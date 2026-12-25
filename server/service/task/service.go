@@ -115,12 +115,12 @@ func GetTaskService() *TaskService {
 
 // isSystemInitialized 检查系统是否已初始化（本地检查，避免循环依赖）
 func isSystemInitialized() bool {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return false
 	}
 
 	// 简单的数据库连接测试
-	sqlDB, err := global.APP_DB.DB()
+	sqlDB, err := global.GetDB().DB()
 	if err != nil {
 		return false
 	}
@@ -130,7 +130,7 @@ func isSystemInitialized() bool {
 	}
 
 	// 检查是否有用户表，这是一个基本的初始化标志
-	return global.APP_DB.Migrator().HasTable("users")
+	return global.GetDB().Migrator().HasTable("users")
 }
 
 // cleanupRunningTasksOnStartup 服务启动时清理上一个进程遗留的活跃任务。
@@ -196,14 +196,14 @@ func (s *TaskService) cleanupIdleProviderPools() {
 			// previous implementation queried the task table again for every
 			// Provider pool, which became a timer-driven N+1 query pattern.
 			var busyProviders map[uint]struct{}
-			if global.APP_DB != nil {
+			if global.GetDB() != nil {
 				parentCtx := s.ctx
 				if parentCtx == nil {
 					parentCtx = context.Background()
 				}
 				queryCtx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 				var busyProviderIDs []uint
-				if err := global.APP_DB.WithContext(queryCtx).Model(&adminModel.Task{}).
+				if err := global.GetDB().WithContext(queryCtx).Model(&adminModel.Task{}).
 					Where("status IN ? AND provider_id IS NOT NULL", []string{mainTaskStatusProcessing, mainTaskStatusRunning, mainTaskStatusCancelling}).
 					Distinct("provider_id").Pluck("provider_id", &busyProviderIDs).Error; err != nil {
 					cancel()
@@ -224,14 +224,14 @@ func (s *TaskService) cleanupIdleProviderPools() {
 			}
 
 			// 从数据库查询有效的provider ID并清理已删除的
-			if global.APP_DB != nil {
+			if global.GetDB() != nil {
 				var validProviderIDs []uint
 				parentCtx := s.ctx
 				if parentCtx == nil {
 					parentCtx = context.Background()
 				}
 				queryCtx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
-				if err := global.APP_DB.WithContext(queryCtx).Model(&providerModel.Provider{}).
+				if err := global.GetDB().WithContext(queryCtx).Model(&providerModel.Provider{}).
 					Pluck("id", &validProviderIDs).Error; err == nil {
 					cancel()
 					s.poolManager.CleanupDeleted(validProviderIDs)
@@ -415,7 +415,7 @@ func (s *TaskService) restorePortMappingsOptimized(
 					MappingMethod: oldPort.MappingMethod,
 					IPv6Enabled:   oldPort.IPv6Enabled,
 				}
-				global.APP_DB.Create(&newPort)
+				global.GetDB().Create(&newPort)
 				failCount++
 			} else {
 				successCount++

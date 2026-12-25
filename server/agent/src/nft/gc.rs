@@ -1,4 +1,4 @@
-use crate::{error::ApiError, traffic::parse_persisted_bindings};
+use crate::{db::sqlite_i64, error::ApiError, traffic::parse_persisted_bindings};
 use rusqlite::Connection;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -194,7 +194,12 @@ pub fn bootstrap_from_db(conn: &Connection, batch_size: usize) -> Result<(), Api
                      (monitor_id, interface, last_counter_in, last_counter_out) \
                      VALUES (?1, ?2, ?3, ?4) \
                      ON CONFLICT(monitor_id, interface) DO NOTHING",
-                    rusqlite::params![monitor_id, binding.interface, base_in, base_out],
+                    rusqlite::params![
+                        monitor_id,
+                        binding.interface,
+                        sqlite_i64(base_in),
+                        sqlite_i64(base_out)
+                    ],
                 )
                 .map_err(|e| ApiError::internal(format!("bootstrap activate state error: {e}")))?;
                 count += 1;

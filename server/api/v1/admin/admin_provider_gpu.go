@@ -115,7 +115,7 @@ func DetectGPUs(c *gin.Context) {
 				normalizedGpus := normalizeDetectedAccelerators(cachedGpus)
 				if len(normalizedGpus) != len(cachedGpus) {
 					if gpuInfoBytes, err := json.Marshal(normalizedGpus); err == nil {
-						global.APP_DB.Model(&providerModel.Provider{}).
+						global.GetDB().Model(&providerModel.Provider{}).
 							Where("id = ?", uint(id)).
 							Update("gpu_info", string(gpuInfoBytes))
 					}
@@ -168,7 +168,7 @@ func DetectGPUs(c *gin.Context) {
 
 	// 持久化到 Provider 表，供用户端免检测直接展示 GPU 选项
 	gpuInfoBytes, _ := json.Marshal(gpus)
-	global.APP_DB.Model(&providerModel.Provider{}).
+	global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", uint(id)).
 		Update("gpu_info", string(gpuInfoBytes))
 

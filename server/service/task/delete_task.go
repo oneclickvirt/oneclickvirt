@@ -12,6 +12,7 @@ import (
 	systemModel "oneclickvirt/model/system"
 	traffic_monitor "oneclickvirt/service/admin/traffic_monitor"
 	agentLifecycle "oneclickvirt/service/agent"
+	consoleService "oneclickvirt/service/console"
 	"oneclickvirt/service/database"
 	domainService "oneclickvirt/service/domain"
 	"oneclickvirt/service/firewall"
@@ -41,9 +42,10 @@ func (s *TaskService) executeDeleteInstanceTask(ctx context.Context, task *admin
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, taskReq.InstanceId).Error; err != nil {
+	if err := global.GetDB().First(&instance, taskReq.InstanceId).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			if releaseErr := releaseDeletedInstanceIPv4(global.APP_DB.WithContext(ctx), taskReq.InstanceId); releaseErr != nil {
+			consoleService.RevokeWebConsoleTickets(taskReq.InstanceId)
+			if releaseErr := releaseDeletedInstanceIPv4(global.GetDB().WithContext(ctx), taskReq.InstanceId); releaseErr != nil {
 				return releaseErr
 			}
 			if releaseErr := ipv6PoolService.NewService().ReleaseIPv6(taskReq.InstanceId); releaseErr != nil {
@@ -58,6 +60,7 @@ func (s *TaskService) executeDeleteInstanceTask(ctx context.Context, task *admin
 		}
 		return fmt.Errorf("获取实例信息失败: %v", err)
 	}
+	consoleService.RevokeWebConsoleTickets(instance.ID)
 
 	// 验证实例所有权 - 管理员操作跳过权限验证
 	if !taskReq.AdminOperation && instance.UserID != task.UserID {
@@ -69,7 +72,7 @@ func (s *TaskService) executeDeleteInstanceTask(ctx context.Context, task *admin
 
 	// 获取Provider配置
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&provider, instance.ProviderID).Error; err != nil {
 		return fmt.Errorf("获取Provider配置失败: %v", err)
 	}
 
@@ -188,7 +191,7 @@ func (s *TaskService) executeDeleteInstanceTask(ctx context.Context, task *admin
 
 	// 清理Agent监控（不删除Agent上的数据，仅移除DB映射）
 	agentCtx, agentCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	agentLifecycle.OnInstanceDeleted(agentCtx, global.APP_DB, instance.ID)
+	agentLifecycle.OnInstanceDeleted(agentCtx, global.GetDB(), instance.ID)
 	agentCancel()
 
 	// 清理实例关联的封禁规则应用并重新同步Agent规则
@@ -347,7 +350,7 @@ func (s *TaskService) executeDeleteInstanceTask(ctx context.Context, task *admin
 			zap.Error(err))
 
 		// 远端已经删除，保留元数据供重试清理，不能声称实例仍然存在。
-		if recoverErr := global.APP_DB.Model(&providerModel.Instance{}).
+		if recoverErr := global.GetDB().Model(&providerModel.Instance{}).
 			Where("id = ?", instanceID).
 			Updates(map[string]interface{}{"status": constant.InstanceStatusError, "desired_state": providerModel.InstanceDesiredStateStopped}).Error; recoverErr != nil {
 			global.APP_LOG.Error("恢复实例状态失败",

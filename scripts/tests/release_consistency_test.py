@@ -1,0 +1,98 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verify_release_consistency import (
+    EXPECTED_SPONSORS,
+    sha256,
+    verify_archive,
+    verify_dist,
+    verify_online,
+    write_manifest,
+)
+
+
+class ReleaseConsistencyTests(unittest.TestCase):
+    def create_dist(self, root: Path, sponsor_text: str = "") -> None:
+        (root / "js").mkdir(parents=True)
+        (root / "index.html").write_text(
+            '<script src="/js/app.js"></script><script src="/js/home.js"></script>\n',
+            encoding="utf-8",
+        )
+        (root / "js/app.js").write_text("application chunk", encoding="utf-8")
+        (root / "js/home.js").write_text(
+            sponsor_text or "DartNode IBM LinuxONE fossvps ForZTN", encoding="utf-8"
+        )
+
+    def test_dist_references_and_sponsors_are_verified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.create_dist(root)
+            result = verify_dist(root)
+            self.assertIn("js/app.js", result["assets"])
+            manifest = write_manifest(root, "abc123", "v20261226-010000", result)
+            self.assertEqual(json.loads(manifest.read_text())["commit"], "abc123")
+
+    def test_forbidden_sponsor_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.create_dist(root, "Linux DO")
+            with self.assertRaisesRegex(ValueError, "forbidden sponsor"):
+                verify_dist(root)
+
+    def test_missing_asset_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            root.mkdir(exist_ok=True)
+            (root / "index.html").write_text('<script src="/js/missing.js"></script>', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing asset"):
+                verify_dist(root)
+
+    def test_archive_manifest_hashes_and_version_are_verified(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dist = root / "dist"
+            dist.mkdir()
+            self.create_dist(dist)
+            result = verify_dist(dist)
+            write_manifest(dist, "abc123", "v20261226-010000", result)
+            archive = root / "web-dist.zip"
+            with ZipFile(archive, "w") as package:
+                for path in dist.rglob("*"):
+                    if path.is_file():
+                        package.write(path, path.relative_to(dist).as_posix())
+            verify_archive(archive, "abc123", "v20261226-010000", None)
+            with self.assertRaisesRegex(ValueError, "manifest version"):
+                verify_archive(archive, "abc123", "v20261226-010001", None)
+
+    def test_online_check_allows_edge_injected_assets_but_checks_release_assets(self):
+        home = b"DartNode IBM LinuxONE fossvps ForZTN"
+        index = (
+            b'<script src="/js/home.js"></script>'
+            b'<script src="/cdn-cgi/scripts/7d0fa10a/cloudflare-static/rocket-loader.min.js"></script>'
+        )
+        manifest = {
+            "serverVersion": "v20261226-010000",
+            "assets": {"index.html": sha256(index), "js/home.js": sha256(home)},
+            "sponsors": list(EXPECTED_SPONSORS),
+        }
+        responses = {
+            "index.html": index,
+            "release-manifest.json": json.dumps(manifest).encode(),
+            "js/home.js": home,
+            "api/v1/public/version": json.dumps({"data": {"server_version": "v20261226-010000 (official)"}}).encode(),
+        }
+
+        def fake_fetch(url):
+            for path, data in responses.items():
+                if url.endswith(path):
+                    return data
+            raise AssertionError(f"unexpected request: {url}")
+
+        with patch("verify_release_consistency.fetch", side_effect=fake_fetch):
+            verify_online("https://example.invalid", "v20261226-010000")

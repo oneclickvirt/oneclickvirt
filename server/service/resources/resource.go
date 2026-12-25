@@ -182,7 +182,7 @@ func buildExistingInstanceResourceUsageUpdates(provider *providerModel.Provider,
 // checkResourcesInTransaction 在事务中检查资源
 func (s *ResourceService) checkResourcesInTransaction(req resource.ResourceCheckRequest) (*resource.ResourceCheckResult, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, req.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&provider, req.ProviderID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			global.APP_LOG.Warn("Provider不存在", zap.Uint("providerId", req.ProviderID))
 		} else {
@@ -195,7 +195,7 @@ func (s *ResourceService) checkResourcesInTransaction(req resource.ResourceCheck
 
 	// 实时刷新实例计数（缓存值可能过时）
 	s.refreshInstanceCounts(&provider)
-	if err := s.applyActiveReservationsInTx(global.APP_DB, &provider); err != nil {
+	if err := s.applyActiveReservationsInTx(global.GetDB(), &provider); err != nil {
 		return nil, err
 	}
 
@@ -702,7 +702,7 @@ func (s *ResourceService) SyncProviderResources(providerID uint) error {
 // GetProviderResourceStatus 获取Provider资源状态
 func (s *ResourceService) GetProviderResourceStatus(providerID uint) (map[string]interface{}, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在: %v", err)
 	}
 
@@ -747,7 +747,7 @@ func (s *ResourceService) GetProviderResourceStatus(providerID uint) (map[string
 // ValidateInstanceTypeSupport 验证Provider是否支持指定的实例类型
 func (s *ResourceService) ValidateInstanceTypeSupport(providerID uint, instanceType string) error {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return fmt.Errorf("Provider不存在: %v", err)
 	}
 
@@ -780,11 +780,11 @@ func (s *ResourceService) refreshInstanceCounts(provider *providerModel.Provider
 	}
 
 	var containerCount, vmCount int64
-	global.APP_DB.Model(&providerModel.Instance{}).
+	global.GetDB().Model(&providerModel.Instance{}).
 		Where("provider_id = ? AND instance_type = ? AND status NOT IN ?",
 			provider.ID, "container", []string{"deleted", "deleting", "failed"}).
 		Count(&containerCount)
-	global.APP_DB.Model(&providerModel.Instance{}).
+	global.GetDB().Model(&providerModel.Instance{}).
 		Where("provider_id = ? AND instance_type = ? AND status NOT IN ?",
 			provider.ID, "vm", []string{"deleted", "deleting", "failed"}).
 		Count(&vmCount)
@@ -794,7 +794,7 @@ func (s *ResourceService) refreshInstanceCounts(provider *providerModel.Provider
 
 	// 写回缓存
 	newExpiry := time.Now().Add(5 * time.Minute)
-	global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", provider.ID).Updates(map[string]interface{}{
+	global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", provider.ID).Updates(map[string]interface{}{
 		"container_count":    containerCount,
 		"vm_count":           vmCount,
 		"count_cache_expiry": newExpiry,

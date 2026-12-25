@@ -26,7 +26,7 @@ func (s *ClearService) ClearUserTrafficRecords(userID uint) (int64, error) {
 	var deletedCount int64
 
 	// 在事务中执行删除操作
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 删除该用户的所有流量记录（硬删除）
 		result := tx.Unscoped().Where("user_id = ?", userID).Delete(&monitoring.PmacctTrafficRecord{})
 		if result.Error != nil {
@@ -71,7 +71,7 @@ func (s *ClearService) ClearUserTrafficRecords(userID uint) (int64, error) {
 func (s *ClearService) ClearInstanceTrafficRecords(instanceID uint) (int64, error) {
 	var deletedCount int64
 
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 删除该实例的所有流量记录（硬删除）
 		result := tx.Unscoped().Where("instance_id = ?", instanceID).Delete(&monitoring.PmacctTrafficRecord{})
 		if result.Error != nil {
@@ -108,7 +108,7 @@ func (s *ClearService) ClearInstanceTrafficRecords(instanceID uint) (int64, erro
 func (s *ClearService) ClearProviderTrafficRecords(providerID uint) (int64, error) {
 	var deletedCount int64
 
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 删除该Provider的所有流量记录（硬删除）
 		result := tx.Unscoped().Where("provider_id = ?", providerID).Delete(&monitoring.PmacctTrafficRecord{})
 		if result.Error != nil {
@@ -145,7 +145,7 @@ func (s *ClearService) ClearProviderTrafficRecords(providerID uint) (int64, erro
 func (s *ClearService) ClearOldTrafficRecords(retentionDays int) (int64, error) {
 	cutoffDate := time.Now().AddDate(0, 0, -retentionDays)
 
-	result := global.APP_DB.Where("stamp_inserted < ?", cutoffDate).
+	result := global.GetDB().Where("stamp_inserted < ?", cutoffDate).
 		Delete(&monitoring.PmacctTrafficRecord{})
 
 	if result.Error != nil {

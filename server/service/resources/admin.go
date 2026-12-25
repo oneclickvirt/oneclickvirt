@@ -19,29 +19,29 @@ func (s *AdminDashboardService) GetAdminDashboard(ownerAdminID uint) (*admin.Adm
 
 	// 统计用户（仅超管看到用户统计）
 	if ownerAdminID == 0 {
-		global.APP_DB.Model(&userModel.User{}).Count(&totalUsers)
-		global.APP_DB.Model(&userModel.User{}).Where("status = ?", 1).Count(&activeUsers)
+		global.GetDB().Model(&userModel.User{}).Count(&totalUsers)
+		global.GetDB().Model(&userModel.User{}).Where("status = ?", 1).Count(&activeUsers)
 	}
 
 	// 构建Provider过滤条件
-	providerQuery := global.APP_DB.Model(&providerModel.Provider{})
+	providerQuery := global.GetDB().Model(&providerModel.Provider{})
 	if ownerAdminID > 0 {
 		providerQuery = providerQuery.Where("owner_admin_id = ?", ownerAdminID)
 	}
 
 	// 统计Provider
 	providerQuery.Count(&totalProviders)
-	providerActiveQuery := global.APP_DB.Model(&providerModel.Provider{}).Where("(connection_type <> ? AND status IN (?, ?)) OR (connection_type = ? AND agent_status = ?)", "agent", "active", "partial", "agent", "online")
+	providerActiveQuery := global.GetDB().Model(&providerModel.Provider{}).Where("(connection_type <> ? AND status IN (?, ?)) OR (connection_type = ? AND agent_status = ?)", "agent", "active", "partial", "agent", "online")
 	if ownerAdminID > 0 {
 		providerActiveQuery = providerActiveQuery.Where("owner_admin_id = ?", ownerAdminID)
 	}
 	providerActiveQuery.Count(&activeProviders)
 
 	// 统计实例
-	instanceQuery := global.APP_DB.Model(&providerModel.Instance{})
+	instanceQuery := global.GetDB().Model(&providerModel.Instance{})
 	if ownerAdminID > 0 {
 		var providerIDs []uint
-		global.APP_DB.Model(&providerModel.Provider{}).Where("owner_admin_id = ?", ownerAdminID).Pluck("id", &providerIDs)
+		global.GetDB().Model(&providerModel.Provider{}).Where("owner_admin_id = ?", ownerAdminID).Pluck("id", &providerIDs)
 		if len(providerIDs) > 0 {
 			instanceQuery = instanceQuery.Where("provider_id IN ?", providerIDs)
 		} else {
@@ -51,10 +51,10 @@ func (s *AdminDashboardService) GetAdminDashboard(ownerAdminID uint) (*admin.Adm
 
 	instanceQuery.Where("instance_type = ? AND status NOT IN (?)", "vm", []string{"deleted", "deleting", "failed"}).Count(&totalVMs)
 	// Need a fresh query for containers
-	instanceQuery2 := global.APP_DB.Model(&providerModel.Instance{})
+	instanceQuery2 := global.GetDB().Model(&providerModel.Instance{})
 	if ownerAdminID > 0 {
 		var providerIDs []uint
-		global.APP_DB.Model(&providerModel.Provider{}).Where("owner_admin_id = ?", ownerAdminID).Pluck("id", &providerIDs)
+		global.GetDB().Model(&providerModel.Provider{}).Where("owner_admin_id = ?", ownerAdminID).Pluck("id", &providerIDs)
 		if len(providerIDs) > 0 {
 			instanceQuery2 = instanceQuery2.Where("provider_id IN ?", providerIDs)
 		} else {
@@ -65,10 +65,10 @@ func (s *AdminDashboardService) GetAdminDashboard(ownerAdminID uint) (*admin.Adm
 
 	// 统计运行中的实例
 	var runningInstances int64
-	runningQuery := global.APP_DB.Model(&providerModel.Instance{}).Where("status = ?", "running")
+	runningQuery := global.GetDB().Model(&providerModel.Instance{}).Where("status = ?", "running")
 	if ownerAdminID > 0 {
 		var providerIDs []uint
-		global.APP_DB.Model(&providerModel.Provider{}).Where("owner_admin_id = ?", ownerAdminID).Pluck("id", &providerIDs)
+		global.GetDB().Model(&providerModel.Provider{}).Where("owner_admin_id = ?", ownerAdminID).Pluck("id", &providerIDs)
 		if len(providerIDs) > 0 {
 			runningQuery = runningQuery.Where("provider_id IN ?", providerIDs)
 		} else {
@@ -108,7 +108,7 @@ func (s *AdminDashboardService) GetAdminDashboard(ownerAdminID uint) (*admin.Adm
 		TotalDisk     int64
 		UsedDisk      int64
 	}
-	resourceQuery := global.APP_DB.Model(&providerModel.Provider{})
+	resourceQuery := global.GetDB().Model(&providerModel.Provider{})
 	if ownerAdminID > 0 {
 		resourceQuery = resourceQuery.Where("owner_admin_id = ?", ownerAdminID)
 	}

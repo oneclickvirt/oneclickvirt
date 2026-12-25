@@ -26,7 +26,7 @@ func (m *LifecycleManager) BatchEnableMonitoring(ctx context.Context, providerID
 
 	// 获取Provider信息
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		m.updateTaskStatus(taskID, "failed", 0, "Provider不存在", nil, &now)
 		return fmt.Errorf("Provider不存在: %w", err)
 	}
@@ -45,7 +45,7 @@ func (m *LifecycleManager) BatchEnableMonitoring(ctx context.Context, providerID
 		ProviderID uint
 		Status     string
 	}
-	if err := global.APP_DB.Model(&providerModel.Instance{}).
+	if err := global.GetDB().Model(&providerModel.Instance{}).
 		Select("id, name, provider_id, status").
 		Where("provider_id = ? AND status NOT IN (?)", providerID, []string{"deleted", "deleting"}).
 		Find(&instances).Error; err != nil {
@@ -61,7 +61,7 @@ func (m *LifecycleManager) BatchEnableMonitoring(ctx context.Context, providerID
 	}
 
 	// 更新任务总数
-	global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+	global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 		Update("total_count", totalCount)
 
 	var successCount, failedCount int
@@ -77,7 +77,7 @@ func (m *LifecycleManager) BatchEnableMonitoring(ctx context.Context, providerID
 		instIDs[i] = inst.ID
 	}
 	var existingMonitors []monitoringModel.PmacctMonitor
-	global.APP_DB.Where("instance_id IN ?", instIDs).Find(&existingMonitors)
+	global.GetDB().Where("instance_id IN ?", instIDs).Find(&existingMonitors)
 	monitorMap := make(map[uint]*monitoringModel.PmacctMonitor, len(existingMonitors))
 	for i := range existingMonitors {
 		monitorMap[existingMonitors[i].InstanceID] = &existingMonitors[i]
@@ -106,7 +106,7 @@ func (m *LifecycleManager) BatchEnableMonitoring(ctx context.Context, providerID
 					zap.Uint("instanceID", inst.ID),
 					zap.Uint("oldMonitorID", existingMonitor.ID))
 
-				if err := global.APP_DB.Unscoped().Delete(existingMonitor).Error; err != nil {
+				if err := global.GetDB().Unscoped().Delete(existingMonitor).Error; err != nil {
 					outputBuilder.WriteString(fmt.Sprintf("  ✗ 删除旧监控记录失败: %v\n\n", err))
 					failedCount++
 					global.APP_LOG.Warn("删除旧监控记录失败",
@@ -134,7 +134,7 @@ func (m *LifecycleManager) BatchEnableMonitoring(ctx context.Context, providerID
 		}
 
 		// 更新输出和计数
-		global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+		global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 			Updates(map[string]interface{}{
 				"success_count": successCount,
 				"failed_count":  failedCount,
@@ -153,7 +153,7 @@ func (m *LifecycleManager) BatchEnableMonitoring(ctx context.Context, providerID
 	outputBuilder.WriteString(fmt.Sprintf("\n=== 任务完成 ===\n总计: %d, 成功: %d, 失败: %d\n", totalCount, successCount, failedCount))
 
 	m.updateTaskStatus(taskID, status, 100, finalMessage, nil, &completedAt)
-	global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+	global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 		Update("output", outputBuilder.String())
 
 	return nil

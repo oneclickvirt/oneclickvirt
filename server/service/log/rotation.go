@@ -32,6 +32,7 @@ type CleanupCoordinator struct {
 var (
 	globalCleanupCoordinator *CleanupCoordinator
 	cleanupCoordinatorOnce   sync.Once
+	dailyLogDirectoryPattern = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 )
 
 // GetCleanupCoordinator 获取全局清理协调器
@@ -620,7 +621,7 @@ func (s *LogRotationService) GetLogFiles() ([]LogFileInfo, error) {
 
 		// 检查目录名是否为日期格式 (YYYY-MM-DD)
 		dirName := entry.Name()
-		if matched, _ := regexp.MatchString(`^\d{4}-\d{2}-\d{2}$`, dirName); !matched {
+		if !dailyLogDirectoryPattern.MatchString(dirName) {
 			continue
 		}
 

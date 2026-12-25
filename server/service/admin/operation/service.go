@@ -22,7 +22,7 @@ type OperationService struct{}
 // LoginAsUser 管理员代登录用户，生成用户JWT
 func (s *OperationService) LoginAsUser(adminID, targetUserID uint) (string, error) {
 	var targetUser userModel.User
-	if err := global.APP_DB.First(&targetUser, targetUserID).Error; err != nil {
+	if err := global.GetDB().First(&targetUser, targetUserID).Error; err != nil {
 		return "", fmt.Errorf("目标用户不存在")
 	}
 	if targetUser.UserType == "admin" {
@@ -46,7 +46,7 @@ func (s *OperationService) LoginAsUser(adminID, targetUserID uint) (string, erro
 func (s *OperationService) TransferInstance(adminID, instanceID, targetUserID uint) error {
 	var oldUserID uint
 	var resourceUsage int
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		var inst provider.Instance
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&inst, instanceID).Error; err != nil {
 			return fmt.Errorf("实例不存在")

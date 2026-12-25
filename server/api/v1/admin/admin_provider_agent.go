@@ -47,7 +47,7 @@ func GenerateAgentSecret(c *gin.Context) {
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", id).First(&dbProvider).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", id).First(&dbProvider).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
 		return
 	}
@@ -66,7 +66,7 @@ func GenerateAgentSecret(c *gin.Context) {
 
 	// 更新 ConnectionType 为 agent（如果还不是）
 	if dbProvider.ConnectionType != "agent" {
-		if err := global.APP_DB.Model(&providerModel.Provider{}).
+		if err := global.GetDB().Model(&providerModel.Provider{}).
 			Where("id = ?", id).
 			Update("connection_type", "agent").Error; err != nil {
 			common.ResponseWithError(c, common.NewError(common.CodeInternalError, "更新连接类型失败: "+err.Error()))
@@ -161,7 +161,7 @@ func GetStoppedContainers(c *gin.Context) {
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", id).First(&dbProvider).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", id).First(&dbProvider).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
 		return
 	}
@@ -351,7 +351,7 @@ func ExecOnProvider(c *gin.Context) {
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", id).First(&dbProvider).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", id).First(&dbProvider).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
 		return
 	}

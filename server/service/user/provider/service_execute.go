@@ -81,7 +81,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 	// 直接从数据库获取Provider配置（使用ProviderID而不是Name）
 	// 可用性口径：标准节点看 active/partial，agent 节点仅看在线状态
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", instance.ProviderID).First(&dbProvider).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", instance.ProviderID).First(&dbProvider).Error; err != nil {
 		err := fmt.Errorf("Provider ID %d 不存在或不可用", instance.ProviderID)
 		global.APP_LOG.Error("Provider不存在", zap.Uint("taskId", task.ID), zap.Uint("providerId", instance.ProviderID), zap.Error(err))
 		return err
@@ -238,7 +238,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 		resourceUsageUpdates := buildCopyResourceUsageUpdates(instance, copyCPU, copyMemory, copyDisk)
 		instanceUpdates := buildCopyInstanceResourceUpdates(copyCPU, copyMemory, copyDisk)
 		resourceService := &resources.ResourceService{}
-		if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+		if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 			if err := resourceService.RecordExistingInstanceResourceUsageInTx(tx, localProviderID, "container",
 				resourceUsageUpdates.cpuDelta, resourceUsageUpdates.memoryDelta, resourceUsageUpdates.diskDelta); err != nil {
 				return err
@@ -275,7 +275,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 		bandwidthSpeedMbps = taskReq.Bandwidth
 		if task.UserID > 0 {
 			var user userModel.User
-			if err := global.APP_DB.First(&user, task.UserID).Error; err != nil {
+			if err := global.GetDB().First(&user, task.UserID).Error; err != nil {
 				err := fmt.Errorf("获取用户信息失败: %v", err)
 				global.APP_LOG.Error("获取用户信息失败", zap.Uint("taskId", task.ID), zap.Uint("userID", task.UserID), zap.Error(err))
 				return err
@@ -288,7 +288,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 	} else {
 		// 获取镜像名称
 		var systemImage systemModel.SystemImage
-		if err := global.APP_DB.Where("id = ?", taskReq.ImageId).First(&systemImage).Error; err != nil {
+		if err := global.GetDB().Where("id = ?", taskReq.ImageId).First(&systemImage).Error; err != nil {
 			err := fmt.Errorf("获取镜像信息失败: %v", err)
 			global.APP_LOG.Error("获取镜像信息失败", zap.Uint("taskId", task.ID), zap.Uint("imageId", taskReq.ImageId), zap.Error(err))
 			return err
@@ -325,7 +325,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 
 		// 获取用户等级信息，用于带宽限制配置
 		var user userModel.User
-		if err := global.APP_DB.First(&user, task.UserID).Error; err != nil {
+		if err := global.GetDB().First(&user, task.UserID).Error; err != nil {
 			err := fmt.Errorf("获取用户信息失败: %v", err)
 			global.APP_LOG.Error("获取用户信息失败", zap.Uint("taskId", task.ID), zap.Uint("userID", task.UserID), zap.Error(err))
 			return err
@@ -363,6 +363,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 		Metadata: map[string]string{
 			"user_level":               fmt.Sprintf("%d", userLevel),          // 用户等级，用于带宽限制配置
 			"bandwidth_spec":           fmt.Sprintf("%d", bandwidthSpeedMbps), // 用户选择的带宽规格
+			"connection_type":          dbProvider.ConnectionType,             // Web Console/Agent 隧道选择实际控制连接
 			"ipv4_port_mapping_method": localProviderIPv4PortMappingMethod,    // IPv4端口映射方式（从Provider配置获取）
 			"ipv6_port_mapping_method": localProviderIPv6PortMappingMethod,    // IPv6端口映射方式（从Provider配置获取）
 			"network_type":             localProviderNetworkType,              // 网络配置类型：nat_ipv4, nat_ipv4_ipv6, dedicated_ipv4, dedicated_ipv4_ipv6, ipv6_only
@@ -426,7 +427,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 	// 如果池中有可用地址，则预设给实例并通过metadata传递给创建逻辑
 	if localProviderNetworkType == "dedicated_ipv4" || localProviderNetworkType == "dedicated_ipv4_ipv6" {
 		var allocatedIP string
-		allocErr := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+		allocErr := global.GetDB().Transaction(func(tx *gorm.DB) error {
 			var entry struct {
 				ID      uint
 				Address string
@@ -452,7 +453,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 		if allocErr == nil && allocatedIP != "" {
 			instanceConfig.Metadata["static_ipv4"] = allocatedIP
 			// 预先写入公网IP（方便未启动实例时展示，finalize阶段会校验更新）
-			if dbErr := global.APP_DB.Model(instance).Update("public_ip", allocatedIP).Error; dbErr != nil {
+			if dbErr := global.GetDB().Model(instance).Update("public_ip", allocatedIP).Error; dbErr != nil {
 				global.APP_LOG.Warn("预设实例public_ip失败",
 					zap.Uint("taskId", task.ID),
 					zap.Uint("instanceId", instance.ID),
@@ -543,7 +544,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 				instanceConfig.Metadata["static_ipv6_tunnel_interface"] = allocationMetadata.TunnelInterface
 				instanceConfig.Metadata["static_ipv6_network"] = allocationMetadata.CIDR
 			}
-			if dbErr := global.APP_DB.Model(instance).Update("public_ipv6", allocatedIPv6).Error; dbErr != nil {
+			if dbErr := global.GetDB().Model(instance).Update("public_ipv6", allocatedIPv6).Error; dbErr != nil {
 				global.APP_LOG.Warn("预设实例public_ipv6失败", zap.Uint("taskId", task.ID), zap.Uint("instanceId", instance.ID), zap.Error(dbErr))
 			}
 			global.APP_LOG.Debug("从 IPv6 池分配地址成功", zap.Uint("taskId", task.ID), zap.Uint("instanceId", instance.ID), zap.String("allocatedIPv6", allocatedIPv6))
@@ -669,7 +670,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 		// A provider with a native runtime identifier (notably PVE VMID/CTID)
 		// may have persisted it during creation. Keep the generic name fallback
 		// conditional so it cannot overwrite that authoritative value.
-		result := global.APP_DB.Model(instance).
+		result := global.GetDB().Model(instance).
 			Where("provider_vm_id IS NULL OR provider_vm_id = ''").
 			Update("provider_vm_id", instance.Name)
 		if result.Error != nil {
@@ -970,7 +971,7 @@ func (s *Service) populateImageURLFromSystemImage(imageURL *string, useCDN *bool
 		return
 	}
 	newImageQuery := func(withArch bool) *gorm.DB {
-		query := global.APP_DB.Model(&systemModel.SystemImage{}).
+		query := global.GetDB().Model(&systemModel.SystemImage{}).
 			Where("provider_type IN ? AND instance_type = ? AND status = ?", imageProviderTypes, instanceType, "active")
 		if withArch && architecture != "" {
 			query = query.Where("architecture = ?", architecture)

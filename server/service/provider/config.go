@@ -311,7 +311,7 @@ func (s *ProviderConfigService) saveConfigBackupFile(provider *providerModel.Pro
 // LoadProviderConfig 从数据库加载Provider配置
 func (s *ProviderConfigService) LoadProviderConfig(providerID uint) (*providerModel.ProviderAuthConfig, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在: %w", err)
 	}
 
@@ -581,7 +581,7 @@ func (s *ProviderConfigService) ExportAllConfigs(exportDir string) error {
 	}
 
 	var providers []providerModel.Provider
-	if err := global.APP_DB.Where("auto_configured = ?", true).Find(&providers).Error; err != nil {
+	if err := global.GetDB().Where("auto_configured = ?", true).Find(&providers).Error; err != nil {
 		return fmt.Errorf("查询Provider失败: %w", err)
 	}
 
@@ -643,7 +643,7 @@ func (s *ProviderConfigService) ExportProviderConfigs(exportDir string, provider
 	}
 
 	var providers []providerModel.Provider
-	if err := global.APP_DB.Where("auto_configured = ? AND id IN ?", true, providerIDs).Find(&providers).Error; err != nil {
+	if err := global.GetDB().Where("auto_configured = ? AND id IN ?", true, providerIDs).Find(&providers).Error; err != nil {
 		return fmt.Errorf("查询Provider失败: %w", err)
 	}
 

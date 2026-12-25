@@ -20,7 +20,7 @@ import (
 // GetInstanceDetail 获取实例详情
 func (s *Service) GetInstanceDetail(userID, instanceID uint) (*userModel.UserInstanceDetailResponse, error) {
 	var instance providerModel.Instance
-	err := global.APP_DB.Where("id = ? AND user_id = ?", instanceID, userID).
+	err := global.GetDB().Where("id = ? AND user_id = ?", instanceID, userID).
 		First(&instance).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -45,19 +45,19 @@ func (s *Service) GetInstanceDetail(userID, instanceID uint) (*userModel.UserIns
 	wg.Add(3)
 	go func() {
 		defer wg.Done()
-		if err := global.APP_DB.Where("instance_id = ? AND is_ssh = true AND status = 'active'", instanceID).First(&sshPortMapping).Error; err == nil {
+		if err := global.GetDB().Where("instance_id = ? AND is_ssh = true AND status = 'active'", instanceID).First(&sshPortMapping).Error; err == nil {
 			hasSshMapping = true
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		if err := global.APP_DB.First(&provider, instance.ProviderID).Error; err == nil {
+		if err := global.GetDB().First(&provider, instance.ProviderID).Error; err == nil {
 			hasProvider = true
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		if err := global.APP_DB.Where("instance_id = ? AND status IN ?", instanceID, []string{"pending", "processing", "running", "cancelling"}).
+		if err := global.GetDB().Where("instance_id = ? AND status IN ?", instanceID, []string{"pending", "processing", "running", "cancelling"}).
 			Order("created_at DESC").
 			First(&task).Error; err == nil {
 			hasTask = true
@@ -138,7 +138,7 @@ func (s *Service) GetInstanceDetail(userID, instanceID uint) (*userModel.UserIns
 		"",
 	)
 	var currentUser userModel.User
-	if err := global.APP_DB.Select("traffic_limited").First(&currentUser, userID).Error; err == nil {
+	if err := global.GetDB().Select("traffic_limited").First(&currentUser, userID).Error; err == nil {
 		lock = trafficService.DescribeInstanceOperationLock(
 			instance.TrafficLimited,
 			instance.TrafficLimitReason,
@@ -189,7 +189,7 @@ func (s *Service) extractIPFromEndpoint(endpoint string) string {
 func (s *Service) GetInstanceMonitoring(userID, instanceID uint) (*userModel.InstanceMonitoringResponse, error) {
 	// 首先验证实例是否属于该用户
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", instanceID, userID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", instanceID, userID).First(&instance).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, fmt.Errorf("实例不存在或无权限访问")
 		}
@@ -201,7 +201,7 @@ func (s *Service) GetInstanceMonitoring(userID, instanceID uint) (*userModel.Ins
 
 	// 获取用户信息
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return nil, fmt.Errorf("获取用户信息失败: %v", err)
 	}
 
@@ -241,7 +241,7 @@ func (s *Service) GetInstanceMonitoring(userID, instanceID uint) (*userModel.Ins
 	var limitType, limitReason string
 	trafficQuotaVisible := true
 	var trafficProvider providerModel.Provider
-	if err := global.APP_DB.Select("id, max_traffic, traffic_quota_visible, traffic_limited").First(&trafficProvider, instance.ProviderID).Error; err == nil {
+	if err := global.GetDB().Select("id, max_traffic, traffic_quota_visible, traffic_limited").First(&trafficProvider, instance.ProviderID).Error; err == nil {
 		trafficQuotaVisible = trafficProvider.TrafficQuotaVisible
 	}
 

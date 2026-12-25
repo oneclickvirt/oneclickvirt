@@ -387,7 +387,7 @@ func (dm *DatabaseManager) reconnect() {
 		dm.mu.Unlock()
 
 		// 更新全局变量
-		global.APP_DB = newDB
+		global.SetDB(newDB)
 		// Publish the global pointer before retiring the old pool.  Requests that
 		// already captured the old GORM handle can finish against the still-open
 		// pool instead of observing sql.ErrDBClosed during the hand-off.

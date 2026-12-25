@@ -51,6 +51,7 @@ pub(super) struct ApiRespPayload {
 pub(super) struct InfoPayload {
     pub(super) hostname: String,
     pub(super) version: String,
+    pub(super) capabilities: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) secret: Option<String>,
 }

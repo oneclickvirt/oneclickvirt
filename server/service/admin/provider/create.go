@@ -88,7 +88,7 @@ func (s *Service) CreateProvider(req admin.CreateProviderRequest, ownerAdminID u
 
 	// 1. 检查Provider名称是否已存在
 	var existingNameCount int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).Where("name = ?", req.Name).Count(&existingNameCount).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.Provider{}).Where("name = ?", req.Name).Count(&existingNameCount).Error; err != nil {
 		global.APP_LOG.Error("检查Provider名称失败", zap.Error(err))
 		return nil, fmt.Errorf("检查Provider名称失败: %v", err)
 	}
@@ -108,7 +108,7 @@ func (s *Service) CreateProvider(req admin.CreateProviderRequest, ownerAdminID u
 	// 2. 检查SSH地址和端口组合是否已存在（防止配置相同节点）
 	if normalizedEndpoint != "" {
 		var existingEndpointCount int64
-		if err := global.APP_DB.Model(&providerModel.Provider{}).
+		if err := global.GetDB().Model(&providerModel.Provider{}).
 			Where("endpoint = ? AND ssh_port = ?", normalizedEndpoint, normalizedSSHPort).
 			Count(&existingEndpointCount).Error; err != nil {
 			global.APP_LOG.Error("检查Provider SSH地址失败", zap.Error(err))
@@ -554,7 +554,7 @@ func (s *Service) CreateProvider(req admin.CreateProviderRequest, ownerAdminID u
 			var user struct {
 				ID uint
 			}
-			if err := global.APP_DB.Table("users").Select("id").Where("username = ?", *req.ImportedInstanceOwner).First(&user).Error; err != nil {
+			if err := global.GetDB().Table("users").Select("id").Where("username = ?", *req.ImportedInstanceOwner).First(&user).Error; err != nil {
 				global.APP_LOG.Warn("导入实例所有者用户不存在，使用默认管理员",
 					zap.String("username", *req.ImportedInstanceOwner),
 					zap.Error(err))
@@ -566,7 +566,7 @@ func (s *Service) CreateProvider(req admin.CreateProviderRequest, ownerAdminID u
 		provider.DiscoveryOwnerUserID = ownerUserID
 		provider.DiscoveryAutoImport = req.AutoImport
 		provider.DiscoveryAutoAdjust = req.AutoAdjustQuota
-		if err := global.APP_DB.Model(&provider).Updates(map[string]interface{}{
+		if err := global.GetDB().Model(&provider).Updates(map[string]interface{}{
 			"discovery_owner_user_id": ownerUserID,
 			"discovery_auto_import":   req.AutoImport,
 			"discovery_auto_adjust":   req.AutoAdjustQuota,
@@ -577,7 +577,7 @@ func (s *Service) CreateProvider(req admin.CreateProviderRequest, ownerAdminID u
 		if provider.ConnectionType == "agent" {
 			// Agent 模式：Agent 尚未连接，延迟到 Agent 上线后再执行发现与导入。
 			// 将发现参数写入 Provider 记录，由 AgentHub.Register 在 Agent 连接后触发。
-			if err := global.APP_DB.Model(&provider).Updates(map[string]interface{}{
+			if err := global.GetDB().Model(&provider).Updates(map[string]interface{}{
 				"pending_discovery": true,
 			}).Error; err != nil {
 				global.APP_LOG.Warn("设置Agent模式延迟发现标记失败",

@@ -46,7 +46,7 @@ func (s *UserDashboardService) GetUserDashboard(userID uint) (*userModel.UserDas
 // 用户看到的是实际分配的实例资源，预留会在实例创建成功后被消费（删除）
 func (s *UserDashboardService) fetchUserDashboard(userID uint) (*userModel.UserDashboardResponse, error) {
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return nil, err
 	}
 
@@ -61,7 +61,7 @@ func (s *UserDashboardService) fetchUserDashboard(userID uint) (*userModel.UserD
 
 	var stats InstanceStats
 	// 使用子查询一次性获取所有统计数据（排除deleted、deleting、failed状态）
-	err := global.APP_DB.Raw(`
+	err := global.GetDB().Raw(`
 		SELECT 
 			COUNT(*) as total_instances,
 			SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) as running_instances,
@@ -79,7 +79,7 @@ func (s *UserDashboardService) fetchUserDashboard(userID uint) (*userModel.UserD
 	}
 
 	var recentInstances []providerModel.Instance
-	global.APP_DB.Where("user_id = ? AND deleted_at IS NULL AND status NOT IN (?)", userID, []string{"deleting", "deleted", "failed"}).Order("created_at DESC").Limit(5).Find(&recentInstances)
+	global.GetDB().Where("user_id = ? AND deleted_at IS NULL AND status NOT IN (?)", userID, []string{"deleting", "deleted", "failed"}).Order("created_at DESC").Limit(5).Find(&recentInstances)
 
 	// 处理最近实例的IP地址显示（移除端口号）
 	for i := range recentInstances {
@@ -95,7 +95,7 @@ func (s *UserDashboardService) fetchUserDashboard(userID uint) (*userModel.UserD
 	// 统计当前实例使用的资源（只统计稳定状态，避免双倍计数）
 	stableStatuses := constant.GetQuotaCountableStatuses()
 	var currentInstances []providerModel.Instance
-	if err := global.APP_DB.Where("user_id = ? AND deleted_at IS NULL AND status IN ?", userID, stableStatuses).Find(&currentInstances).Error; err != nil {
+	if err := global.GetDB().Where("user_id = ? AND deleted_at IS NULL AND status IN ?", userID, stableStatuses).Find(&currentInstances).Error; err != nil {
 		return nil, fmt.Errorf("查询用户实例失败: %v", err)
 	}
 
@@ -158,7 +158,7 @@ func (s *UserDashboardService) fetchUserDashboard(userID uint) (*userModel.UserD
 // 用户实际使用量仅统计已创建的实例，不包含临时预留
 func (s *UserDashboardService) GetUserLimits(userID uint) (*userModel.UserLimitsResponse, error) {
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return nil, err
 	}
 
@@ -188,7 +188,7 @@ func (s *UserDashboardService) GetUserLimits(userID uint) (*userModel.UserLimits
 	stableStatuses := constant.GetQuotaCountableStatuses()
 
 	var resourceStats ResourceStats
-	err = global.APP_DB.Raw(`
+	err = global.GetDB().Raw(`
 		SELECT 
 			COUNT(*) as used_instances,
 			SUM(CASE WHEN instance_type = 'container' THEN 1 ELSE 0 END) as container_count,
@@ -217,7 +217,7 @@ func (s *UserDashboardService) GetUserLimits(userID uint) (*userModel.UserLimits
 	containerCount := int(resourceStats.ContainerCount)
 	vmCount := int(resourceStats.VMCount)
 	var activeInstances int64
-	if err := global.APP_DB.Model(&providerModel.Instance{}).
+	if err := global.GetDB().Model(&providerModel.Instance{}).
 		Where("user_id = ? AND deleted_at IS NULL AND status NOT IN (?)", userID, constant.GetTerminalStatuses()).
 		Count(&activeInstances).Error; err != nil {
 		return nil, fmt.Errorf("统计用户有效实例失败: %v", err)
@@ -269,7 +269,7 @@ func (s *UserDashboardService) GetUserLimits(userID uint) (*userModel.UserLimits
 
 func (s *UserDashboardService) getSnapshotQuotaSummary(userID uint, maxPerInstance int, activeInstances int) (used int, maxSlots int, remaining int, err error) {
 	var usedCount int64
-	if err = global.APP_DB.Model(&providerModel.InstanceSnapshot{}).
+	if err = global.GetDB().Model(&providerModel.InstanceSnapshot{}).
 		Where("user_id = ? AND status IN ?", userID, []string{"creating", "available"}).
 		Count(&usedCount).Error; err != nil {
 		return 0, 0, 0, fmt.Errorf("统计用户快照失败: %v", err)

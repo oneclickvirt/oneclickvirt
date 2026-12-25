@@ -222,8 +222,40 @@ func SetDBManagerStats(stats DBManagerStats) {
 	APP_DB_MANAGER_STATS.Store(&stats)
 }
 
+// GetJWTSecret and SetJWTSecret publish the process-wide signing secret through
+// an atomic snapshot. APP_JWT_SECRET remains as a compatibility field for
+// older extensions and tests, but runtime authentication must use these
+// accessors so secret rotation cannot race token validation.
+func GetJWTSecret() string {
+	if value := APP_JWT_SECRET_VALUE.Load(); value != nil {
+		return value.(string)
+	}
+	return APP_JWT_SECRET
+}
+
+func SetJWTSecret(secret string) {
+	APP_JWT_SECRET_VALUE.Store(secret)
+	APP_JWT_SECRET = secret
+}
+
+// GetDB and SetDB provide an atomic publication point for the active GORM
+// handle. The legacy APP_DB field remains for source compatibility, while new
+// runtime code should use these accessors during reconnects.
+func GetDB() *gorm.DB {
+	if value := APP_DB_VALUE.Load(); value != nil {
+		return value
+	}
+	return APP_DB
+}
+
+func SetDB(db *gorm.DB) {
+	APP_DB_VALUE.Store(db)
+	APP_DB = db
+}
+
 var (
-	APP_DB *gorm.DB
+	APP_DB       *gorm.DB
+	APP_DB_VALUE atomic.Pointer[gorm.DB]
 	// APP_DB_CONNECTION_ADOPTER is registered by initialize once the database
 	// manager exists.  It is used by the initialization endpoint when it has
 	// already validated a replacement endpoint outside the normal heartbeat
@@ -247,6 +279,7 @@ var (
 	APP_SHUTDOWN_CONTEXT          context.Context                         // 系统关闭上下文
 	APP_SHUTDOWN_CANCEL           context.CancelFunc                      // 系统关闭取消函数
 	APP_JWT_SECRET                string                                  // JWT密钥（从数据库加载，重启后保持不变）
+	APP_JWT_SECRET_VALUE          atomic.Value                            // atomic string snapshot for runtime readers
 	APP_DB_MANAGER_STATS          atomic.Pointer[DBManagerStats]          // 数据库管理器统计信息（由DatabaseManager定期更新）
 	APP_INIT_PROGRESS             = &InitProgress{Status: InitStatusIdle} // 系统初始化进度追踪
 )

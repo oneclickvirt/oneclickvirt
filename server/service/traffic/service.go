@@ -41,7 +41,7 @@ func (s *Service) GetUserTrafficLimitByLevel(level int) int64 {
 // InitUserTrafficQuota 初始化用户流量配额
 func (s *Service) InitUserTrafficQuota(userID uint) error {
 	var u user.User
-	if err := global.APP_DB.First(&u, userID).Error; err != nil {
+	if err := global.GetDB().First(&u, userID).Error; err != nil {
 		return err
 	}
 
@@ -49,7 +49,7 @@ func (s *Service) InitUserTrafficQuota(userID uint) error {
 	now := time.Now()
 	resetTime := time.Date(now.Year(), now.Month()+1, 1, 0, 0, 0, 0, now.Location())
 
-	return global.APP_DB.Model(&u).Updates(map[string]interface{}{
+	return global.GetDB().Model(&u).Updates(map[string]interface{}{
 		"total_traffic":    trafficLimit,
 		"traffic_reset_at": resetTime,
 		"traffic_limited":  false,
@@ -59,7 +59,7 @@ func (s *Service) InitUserTrafficQuota(userID uint) error {
 // CheckProviderTrafficLimit 检查Provider流量限制（使用QueryService）
 func (s *Service) CheckProviderTrafficLimit(providerID uint) (bool, error) {
 	var p provider.Provider
-	if err := global.APP_DB.First(&p, providerID).Error; err != nil {
+	if err := global.GetDB().First(&p, providerID).Error; err != nil {
 		return false, err
 	}
 
@@ -75,7 +75,7 @@ func (s *Service) CheckProviderTrafficLimit(providerID uint) (bool, error) {
 	if p.TrafficResetAt == nil {
 		nextReset := NextTrafficResetTime(p.TrafficResetDay, now)
 		p.TrafficResetAt = &nextReset
-		if err := global.APP_DB.Model(&p).Update("traffic_reset_at", nextReset).Error; err != nil {
+		if err := global.GetDB().Model(&p).Update("traffic_reset_at", nextReset).Error; err != nil {
 			global.APP_LOG.Warn("初始化Provider流量重置时间失败",
 				zap.Uint("providerID", providerID),
 				zap.Error(err))

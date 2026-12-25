@@ -22,7 +22,7 @@ const localQEMUProviderName = "本机"
 // It is intentionally skipped inside Docker/Podman style containers because
 // the controller container usually cannot manage the host hypervisor safely.
 func SeedLocalQEMUProviderIfAvailable() {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 	if isControllerRunningInContainer() {
@@ -42,7 +42,7 @@ func SeedLocalQEMUProviderIfAvailable() {
 	}
 
 	var existing providerModel.Provider
-	err := global.APP_DB.Where("name = ? OR (type = ? AND connection_type = ?)", localQEMUProviderName, "qemu", "local").First(&existing).Error
+	err := global.GetDB().Where("name = ? OR (type = ? AND connection_type = ?)", localQEMUProviderName, "qemu", "local").First(&existing).Error
 	if err == nil {
 		return
 	}
@@ -116,7 +116,7 @@ func SeedLocalQEMUProviderIfAvailable() {
 		InstanceExpiryAction:     providerModel.InstanceExpiryActionDelete,
 	}
 
-	if err := global.APP_DB.Create(&provider).Error; err != nil {
+	if err := global.GetDB().Create(&provider).Error; err != nil {
 		global.APP_LOG.Warn("自动创建本机QEMU节点失败", zap.Error(err))
 		return
 	}

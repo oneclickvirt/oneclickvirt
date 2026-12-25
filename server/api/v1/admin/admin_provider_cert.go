@@ -178,7 +178,7 @@ func GetProviderDetail(c *gin.Context) {
 	}
 
 	var providerObj providerModel.Provider
-	if err := global.APP_DB.First(&providerObj, id).Error; err != nil {
+	if err := global.GetDB().First(&providerObj, id).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
 		return
 	}
@@ -307,7 +307,7 @@ func ExportProviderConfigs(c *gin.Context) {
 				return
 			}
 		} else {
-			if err := global.APP_DB.Model(&providerModel.Provider{}).
+			if err := global.GetDB().Model(&providerModel.Provider{}).
 				Where("owner_admin_id = ?", ownerAdminID).
 				Pluck("id", &req.ProviderIDs).Error; err != nil {
 				common.ResponseWithError(c, common.NewError(common.CodeDatabaseError, "查询可导出Provider失败"))

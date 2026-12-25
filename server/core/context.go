@@ -23,6 +23,10 @@ type AppContext struct {
 	configMgr *config.ConfigManager
 }
 
+type appContextKey struct{}
+
+var appContextValueKey appContextKey
+
 var (
 	appCtx *AppContext
 	once   sync.Once
@@ -102,12 +106,12 @@ func (ctx *AppContext) ConfigManager() *config.ConfigManager {
 
 // WithContext 创建带有应用上下文的context.Context
 func (ctx *AppContext) WithContext(parent context.Context) context.Context {
-	return context.WithValue(parent, "app_context", ctx)
+	return context.WithValue(parent, appContextValueKey, ctx)
 }
 
 // FromContext 从context.Context中获取应用上下文
 func FromContext(ctx context.Context) *AppContext {
-	if appCtx, ok := ctx.Value("app_context").(*AppContext); ok {
+	if appCtx, ok := ctx.Value(appContextValueKey).(*AppContext); ok {
 		return appCtx
 	}
 	return GetAppContext()

@@ -2,7 +2,6 @@ package admin
 
 import (
 	"strconv"
-	"time"
 
 	"oneclickvirt/model/common"
 	"oneclickvirt/service/taskgate"
@@ -46,9 +45,6 @@ func SyncInstanceTraffic(c *gin.Context) {
 	// 触发同步
 	syncTrigger := trafficmanual.NewSyncService()
 	syncTrigger.TriggerInstanceTrafficSync(uint(instanceID), "管理员手动触发")
-	go func() {
-		_ = syncTrigger.Shutdown(30 * time.Minute)
-	}()
 
 	common.ResponseSuccess(c, nil, "实例流量同步已触发")
 }
@@ -88,9 +84,6 @@ func SyncUserTraffic(c *gin.Context) {
 	// 触发同步
 	syncTrigger := trafficmanual.NewSyncService()
 	syncTrigger.TriggerUserTrafficSync(uint(userID), "管理员手动触发")
-	go func() {
-		_ = syncTrigger.Shutdown(30 * time.Minute)
-	}()
 
 	common.ResponseSuccess(c, nil, "用户流量同步已触发")
 }
@@ -130,9 +123,6 @@ func SyncProviderTraffic(c *gin.Context) {
 	// 触发同步
 	syncTrigger := trafficmanual.NewSyncService()
 	syncTrigger.TriggerProviderTrafficSync(uint(providerID), "管理员手动触发")
-	go func() {
-		_ = syncTrigger.Shutdown(30 * time.Minute)
-	}()
 
 	common.ResponseSuccess(c, nil, "Provider流量同步已触发")
 }
@@ -162,9 +152,6 @@ func SyncAllTraffic(c *gin.Context) {
 	// 手动同步需要先拉取 Agent 的最新计数，再做三层级限额检查。
 	syncTrigger := trafficmanual.NewSyncService()
 	syncTrigger.TriggerAllTrafficSync("管理员手动触发")
-	go func() {
-		_ = syncTrigger.Shutdown(30 * time.Minute)
-	}()
 
 	common.ResponseSuccess(c, nil, "全系统流量同步已触发")
 }

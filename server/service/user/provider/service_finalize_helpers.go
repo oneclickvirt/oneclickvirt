@@ -192,13 +192,13 @@ func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID
 	}
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return fmt.Errorf("获取实例信息失败: %w", err)
 	}
 
 	// 获取Provider信息
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return fmt.Errorf("获取Provider信息失败: %w", err)
 	}
 
@@ -206,7 +206,7 @@ func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID
 	// verification; a provider default cannot override a guest's network mode.
 	var mapping providerModel.Port
 	var activeMapping *providerModel.Port
-	err := global.APP_DB.Where("instance_id = ? AND is_ssh = true AND status = 'active' AND protocol IN ?", instanceID, []string{"tcp", "both"}).First(&mapping).Error
+	err := global.GetDB().Where("instance_id = ? AND is_ssh = true AND status = 'active' AND protocol IN ?", instanceID, []string{"tcp", "both"}).First(&mapping).Error
 	if err == nil {
 		activeMapping = &mapping
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -292,12 +292,12 @@ func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID
 // generic "container not running" error.
 func (s *Service) ensureInstanceRunnableAfterCreate(ctx context.Context, instanceID, providerID, taskID uint, progress int) error {
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return fmt.Errorf("获取实例信息失败: %w", err)
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return fmt.Errorf("获取Provider信息失败: %w", err)
 	}
 	providerSvc := providerService.GetProviderService()
@@ -370,12 +370,12 @@ func (s *Service) ensureInstanceRunnableAfterCreate(ctx context.Context, instanc
 
 func (s *Service) ensureInstanceNetworkAddresses(ctx context.Context, instanceID, providerID uint) error {
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return fmt.Errorf("获取实例信息失败: %w", err)
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return fmt.Errorf("获取Provider信息失败: %w", err)
 	}
 	effectiveNetworkType := effectiveInstanceNetworkType(instance.NetworkType, dbProvider.NetworkType)
@@ -457,7 +457,7 @@ func (s *Service) ensureInstanceNetworkAddresses(ctx context.Context, instanceID
 		}
 
 		if len(updates) > 0 {
-			if err := global.APP_DB.Model(&providerModel.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
+			if err := global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
 				return fmt.Errorf("更新实例网络地址失败: %w", err)
 			}
 			if ipv6Only {

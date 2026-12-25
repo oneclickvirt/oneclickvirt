@@ -147,13 +147,28 @@
           />
         </el-form-item>
         <el-form-item :label="t('user.domain.domainVerification')">
-          <el-button :loading="verificationLoading" :disabled="!form.domainName" @click="loadVerification">
+          <el-button
+            :loading="verificationLoading"
+            :disabled="!form.domainName"
+            @click="loadVerification"
+          >
             {{ t('user.domain.getVerification') }}
           </el-button>
-          <div v-if="verification" class="verification-record">
-            <div class="form-tip">{{ t('user.domain.verificationTip') }}</div>
-            <el-input :model-value="verification.name" readonly />
-            <el-input :model-value="verification.value" readonly />
+          <div
+            v-if="verification"
+            class="verification-record"
+          >
+            <div class="form-tip">
+              {{ t('user.domain.verificationTip') }}
+            </div>
+            <el-input
+              :model-value="verification.name"
+              readonly
+            />
+            <el-input
+              :model-value="verification.value"
+              readonly
+            />
           </div>
         </el-form-item>
         <el-form-item

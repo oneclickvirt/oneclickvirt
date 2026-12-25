@@ -29,7 +29,7 @@ func (m *LifecycleManager) BatchDetectMonitoring(ctx context.Context, providerID
 
 	// 获取Provider信息
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		m.updateTaskStatus(taskID, "failed", 0, "Provider不存在", nil, &now)
 		return fmt.Errorf("Provider不存在: %w", err)
 	}
@@ -44,7 +44,7 @@ func (m *LifecycleManager) BatchDetectMonitoring(ctx context.Context, providerID
 	// 一次性查询所有需要的数据
 	// 1. 查询所有活跃实例，包含内网IP
 	var instances []providerModel.Instance
-	if err := global.APP_DB.
+	if err := global.GetDB().
 		Where("provider_id = ? AND status NOT IN (?)", providerID, []string{"deleted", "deleting"}).
 		Select("id, name, provider_id, status, private_ip").
 		Find(&instances).Error; err != nil {
@@ -68,7 +68,7 @@ func (m *LifecycleManager) BatchDetectMonitoring(ctx context.Context, providerID
 	// 2. 批量查询监控配置（一次查询）
 	var monitors []monitoringModel.PmacctMonitor
 	monitorMap := make(map[uint]*monitoringModel.PmacctMonitor)
-	if err := global.APP_DB.Where("instance_id IN ?", instanceIDs).Find(&monitors).Error; err != nil {
+	if err := global.GetDB().Where("instance_id IN ?", instanceIDs).Find(&monitors).Error; err != nil {
 		global.APP_LOG.Warn("批量查询监控配置失败", zap.Error(err))
 	} else {
 		for i := range monitors {
@@ -82,7 +82,7 @@ func (m *LifecycleManager) BatchDetectMonitoring(ctx context.Context, providerID
 		Count      int64
 	}
 	trafficExistsMap := make(map[uint]bool)
-	if err := global.APP_DB.Model(&monitoringModel.PmacctTrafficRecord{}).
+	if err := global.GetDB().Model(&monitoringModel.PmacctTrafficRecord{}).
 		Select("instance_id, COUNT(*) as count").
 		Where("instance_id IN ?", instanceIDs).
 		Group("instance_id").
@@ -102,7 +102,7 @@ func (m *LifecycleManager) BatchDetectMonitoring(ctx context.Context, providerID
 	processStatusMap := m.batchCheckPmacctProcesses(providerInstance, instanceNames)
 
 	// 更新任务总数
-	global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+	global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 		Update("total_count", totalCount)
 
 	var fullyEnabledCount, partialCount, disabledCount, errorCount int
@@ -216,7 +216,7 @@ func (m *LifecycleManager) BatchDetectMonitoring(ctx context.Context, providerID
 
 		// 定期更新输出（每10个实例更新一次，减少数据库写入）
 		if (i+1)%10 == 0 || i == totalCount-1 {
-			global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+			global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 				Update("output", outputBuilder.String())
 		}
 	}
@@ -235,7 +235,7 @@ func (m *LifecycleManager) BatchDetectMonitoring(ctx context.Context, providerID
 	outputBuilder.WriteString("\n提示: 新启用的监控需要等待1-5分钟后才会有流量记录\n")
 
 	m.updateTaskStatus(taskID, "completed", 100, finalMessage, nil, &completedAt)
-	global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+	global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 		Updates(map[string]interface{}{
 			"output":        outputBuilder.String(),
 			"success_count": fullyEnabledCount,

@@ -17,6 +17,7 @@ import (
 	userModel "oneclickvirt/model/user"
 	"oneclickvirt/service/database"
 	firewallService "oneclickvirt/service/firewall"
+	"oneclickvirt/utils"
 	"oneclickvirt/utils/dbcompat"
 
 	"go.uber.org/zap"
@@ -34,7 +35,7 @@ func Gorm() *gorm.DB {
 
 	// 获取数据库管理器
 	dbManager := GetDatabaseManager()
-	previousDB := global.APP_DB
+	previousDB := global.GetDB()
 	managedPreviousDB := dbManager.GetDB()
 
 	// 初始化数据库连接（包含自动重连和心跳检测）
@@ -53,8 +54,8 @@ func Gorm() *gorm.DB {
 		zap.String("engine", global.GetAppConfig().Mysql.Engine))
 
 	// 提前设置全局 APP_DB，使 RegisterTables 内部调用的服务（如 FixAllDuplicateData）
-	// 能通过 global.APP_DB 访问数据库连接，避免出现「数据库连接不可用」警告
-	global.APP_DB = db
+	// 能通过 global.GetDB() 访问数据库连接，避免出现「数据库连接不可用」警告
+	global.SetDB(db)
 	// The manager publishes its replacement before this function can update the
 	// global pointer. Retire the old pool only after the pointer is visible so a
 	// live request never receives a closed pool during first-run reinitialization.
@@ -197,6 +198,14 @@ func RegisterTables(db *gorm.DB) {
 	)
 	if err != nil {
 		global.APP_LOG.Error("register table failed", zap.Error(err))
+		return
+	}
+	if err := checkinModel.EnsureDailyCheckinUniqueness(db); err != nil {
+		global.APP_LOG.Error("签到每日唯一约束迁移失败", zap.Error(err))
+		return
+	}
+	if err := utils.EnsureSoftDeleteUniqueIndexes(db); err != nil {
+		global.APP_LOG.Error("软删除唯一索引迁移失败", zap.Error(err))
 		return
 	}
 	ensureAuditLogTextCharset(db)

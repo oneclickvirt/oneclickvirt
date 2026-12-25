@@ -64,14 +64,14 @@ func validateDomainTarget(domain *domainModel.Domain) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var instance providerModel.Instance
-	if err := global.APP_DB.WithContext(ctx).First(&instance, domain.InstanceID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&instance, domain.InstanceID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("实例不存在或归属已改变")
 		}
 		return fmt.Errorf("%w: %v", errDomainTargetUnavailable, err)
 	}
 	var provider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&provider, domain.ProviderID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&provider, domain.ProviderID).Error; err != nil {
 		return fmt.Errorf("%w: %v", errDomainTargetUnavailable, err)
 	}
 	return validateDomainTargetRow(domain, instance, provider)
@@ -96,11 +96,11 @@ func loadDomainTargets(providerID uint) (providerModel.Provider, map[uint]provid
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var provider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&provider, providerID).Error; err != nil {
 		return provider, nil, err
 	}
 	var rows []providerModel.Instance
-	if err := global.APP_DB.WithContext(ctx).Select("id", "user_id", "provider_id", "status", "private_ip", "public_ip", "ipv6_address", "public_ipv6", "network_type").
+	if err := global.GetDB().WithContext(ctx).Select("id", "user_id", "provider_id", "status", "private_ip", "public_ip", "ipv6_address", "public_ipv6", "network_type").
 		Where("provider_id = ?", providerID).Find(&rows).Error; err != nil {
 		return provider, nil, err
 	}

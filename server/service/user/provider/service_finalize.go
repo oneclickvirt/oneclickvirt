@@ -33,7 +33,7 @@ func (s *Service) gatherInstanceNetworkInfo(ctx context.Context, instance *provi
 	}
 
 	// 查询Provider信息（仅一次DB查询，在事务外执行）
-	if err := global.APP_DB.First(&dbProvider, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, instance.ProviderID).Error; err != nil {
 		global.APP_LOG.Warn("查询Provider信息失败，使用默认值",
 			zap.Uint("instanceId", instance.ID),
 			zap.Error(err))
@@ -122,7 +122,7 @@ func (s *Service) gatherInstanceNetworkInfo(ctx context.Context, instance *provi
 			}
 		}
 	}
-	if err := applyFinalizedSSHPort(global.APP_DB.WithContext(ctx), *instance, dbProvider, instanceUpdates); err != nil {
+	if err := applyFinalizedSSHPort(global.GetDB().WithContext(ctx), *instance, dbProvider, instanceUpdates); err != nil {
 		global.APP_LOG.Warn("读取实例SSH映射失败，保留已分配端口",
 			zap.Uint("instanceId", instance.ID), zap.Error(err))
 	}
@@ -271,7 +271,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 		global.APP_LOG.Debug("Provider创建实例成功，获取实例详细信息", zap.Uint("taskId", task.ID))
 		var node providerModel.Provider
 		instanceUpdates, node = s.gatherInstanceNetworkInfo(finalizeCtx, instance)
-		apiError = applyAllocatedPublicIPv4(global.APP_DB.WithContext(finalizeCtx), *instance, node, instanceUpdates)
+		apiError = applyAllocatedPublicIPv4(global.GetDB().WithContext(finalizeCtx), *instance, node, instanceUpdates)
 	}
 
 	dbCtx, dbCancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -346,7 +346,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 						zap.Any("panic", r))
 					panicErr := fmt.Errorf("实例创建后处理任务发生panic: %v", r)
 					utils.AppendTaskError(taskID, 95, "step.createPostProcessFailed", panicErr)
-					_ = global.APP_DB.Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
+					_ = global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
 					// 后处理包含密码设置/网络信息等关键步骤；发生 panic 时不能标记 completed。
 					stateManager := s.taskService.GetStateManager()
 					if stateManager != nil {
@@ -361,7 +361,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 
 			// 在开始后处理前，检查任务状态，确保没有被其他地方标记为失败
 			var currentTask adminModel.Task
-			if err := global.APP_DB.Where("id = ?", taskID).First(&currentTask).Error; err != nil {
+			if err := global.GetDB().Where("id = ?", taskID).First(&currentTask).Error; err != nil {
 				global.APP_LOG.Error("获取任务状态失败，跳过后处理", zap.Uint("taskId", taskID), zap.Error(err))
 				return
 			}
@@ -381,8 +381,8 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 			sshWaitTimeout := 30 * time.Second // 容器默认30s
 			var dbProviderForWait providerModel.Provider
 			var instanceForWait providerModel.Instance
-			_ = global.APP_DB.Select("instance_type").Where("id = ?", instanceID).First(&instanceForWait).Error
-			if err := global.APP_DB.Select("type, pve_kvm_available").Where("id = ?", providerID).First(&dbProviderForWait).Error; err == nil {
+			_ = global.GetDB().Select("instance_type").Where("id = ?", instanceID).First(&instanceForWait).Error
+			if err := global.GetDB().Select("type, pve_kvm_available").Where("id = ?", providerID).First(&dbProviderForWait).Error; err == nil {
 				sshWaitTimeout = providerCreateSSHWaitTimeout(dbProviderForWait, instanceForWait)
 			}
 
@@ -400,7 +400,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 			// 否则后续密码设置会失败，但任务可能被误判为完成。
 			if err := s.ensureInstanceRunnableAfterCreate(taskCtx, instanceID, providerID, taskID, 83); err != nil {
 				finalErr := fmt.Errorf("实例创建后状态检查失败: %w", err)
-				_ = global.APP_DB.Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
+				_ = global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
 				stateManager := s.taskService.GetStateManager()
 				if stateManager != nil {
 					if err := stateManager.CompleteMainTask(taskID, false, finalErr.Error(), nil); err != nil {
@@ -424,7 +424,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 			if err := portMappingService.ActivatePendingControllerPortMappings(taskCtx, instanceID, providerID); err != nil {
 				finalErr := fmt.Errorf("激活控制端端口映射失败: %w", err)
 				utils.AppendTaskError(taskID, 84, "step.createPostProcessFailed", finalErr)
-				_ = global.APP_DB.Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
+				_ = global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
 				stateManager := s.taskService.GetStateManager()
 				if stateManager != nil {
 					if err := stateManager.CompleteMainTask(taskID, false, finalErr.Error(), nil); err != nil {
@@ -461,7 +461,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 			var currentInstance providerModel.Instance
 			passwordSetSuccess := false
 			var passwordSetErr error
-			if err := global.APP_DB.Where("id = ?", instanceID).First(&currentInstance).Error; err != nil {
+			if err := global.GetDB().Where("id = ?", instanceID).First(&currentInstance).Error; err != nil {
 				passwordSetErr = fmt.Errorf("获取实例信息失败，无法设置SSH密码: %w", err)
 				global.APP_LOG.Error("获取实例信息失败，无法设置SSH密码",
 					zap.Uint("instanceId", instanceID),
@@ -511,9 +511,9 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 				if passwordSetSuccess {
 					s.updateTaskProgress(taskID, 93, "step.verifyingSSHPassword")
 					var sshVerifyProvider providerModel.Provider
-					if err := global.APP_DB.First(&sshVerifyProvider, providerID).Error; err == nil {
+					if err := global.GetDB().First(&sshVerifyProvider, providerID).Error; err == nil {
 						var sshPortMapping providerModel.Port
-						mappingErr := global.APP_DB.Where(
+						mappingErr := global.GetDB().Where(
 							"instance_id = ? AND is_ssh = ? AND status = ? AND protocol IN ?",
 							instanceID, true, "active", []string{"tcp", "both"},
 						).First(&sshPortMapping).Error
@@ -550,7 +550,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 					zap.Uint("instanceId", instanceID),
 					zap.String("instanceName", currentInstance.Name),
 					zap.Error(finalErr))
-				_ = global.APP_DB.Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
+				_ = global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
 
 				stateManager := s.taskService.GetStateManager()
 				if stateManager != nil {

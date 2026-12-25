@@ -21,7 +21,7 @@ type Service struct{}
 // CheckProviderOwnership 检查普通管理员是否拥有指定Provider
 func CheckProviderOwnership(providerID, ownerAdminID uint) error {
 	var count int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ? AND owner_admin_id = ?", providerID, ownerAdminID).
 		Count(&count).Error; err != nil {
 		return fmt.Errorf("检查Provider归属失败: %v", err)
@@ -40,7 +40,7 @@ func NewService() *Service {
 // GetProviderNameByID 根据Provider ID获取名称
 func (s *Service) GetProviderNameByID(id uint) (string, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("name").First(&provider, id).Error; err != nil {
+	if err := global.GetDB().Select("name").First(&provider, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", fmt.Errorf("Provider不存在")
 		}
@@ -52,9 +52,9 @@ func (s *Service) GetProviderNameByID(id uint) (string, error) {
 // GetProviderByID 根据Provider ID获取完整Provider对象（含敏感字段，仅内部使用）
 func (s *Service) GetProviderByID(id uint, ownerAdminID uint) (*providerModel.Provider, error) {
 	var p providerModel.Provider
-	query := global.APP_DB.First(&p, id)
+	query := global.GetDB().First(&p, id)
 	if ownerAdminID != 0 {
-		query = global.APP_DB.Where("id = ? AND owner_admin_id = ?", id, ownerAdminID).First(&p)
+		query = global.GetDB().Where("id = ? AND owner_admin_id = ?", id, ownerAdminID).First(&p)
 	}
 	if err := query.Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -77,7 +77,7 @@ func (s *Service) GetProviderList(req admin.ProviderListRequest, ownerAdminID ui
 	var providers []providerModel.Provider
 	var total int64
 
-	query := global.APP_DB.Model(&providerModel.Provider{})
+	query := global.GetDB().Model(&providerModel.Provider{})
 
 	// 普通管理员数据隔离：只能看到自己归属的Provider
 	if ownerAdminID > 0 {
@@ -121,7 +121,7 @@ func (s *Service) GetProviderList(req admin.ProviderListRequest, ownerAdminID ui
 	}
 	var instanceCounts []InstanceCountResult
 	if len(providerIDs) > 0 {
-		global.APP_DB.Model(&providerModel.Instance{}).
+		global.GetDB().Model(&providerModel.Instance{}).
 			Select(`provider_id,
 				COUNT(*) as total_count,
 				SUM(CASE WHEN instance_type = 'container' THEN 1 ELSE 0 END) as container_count,
@@ -139,7 +139,7 @@ func (s *Service) GetProviderList(req admin.ProviderListRequest, ownerAdminID ui
 	}
 	var taskCounts []TaskCountResult
 	if len(providerIDs) > 0 {
-		global.APP_DB.Model(&admin.Task{}).
+		global.GetDB().Model(&admin.Task{}).
 			Select("provider_id, COUNT(*) as running_tasks_count").
 			Where("provider_id IN ? AND status IN ?", providerIDs, []string{"running", "processing", "cancelling"}).
 			Group("provider_id").

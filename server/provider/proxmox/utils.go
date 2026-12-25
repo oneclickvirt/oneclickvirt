@@ -504,13 +504,13 @@ func (p *ProxmoxProvider) cleanupPmacctMonitoring(ctx context.Context, vmid stri
 	var instanceID uint
 
 	// 方法1: 通过实例名称匹配（如果VMID就是实例名称）
-	err := global.APP_DB.Where("name = ?", vmid).First(&instance).Error
+	err := global.GetDB().Where("name = ?", vmid).First(&instance).Error
 	if err == nil {
 		instanceID = instance.ID
 	} else {
 		// 方法2: 查找所有实例，通过VMID字段匹配（如果有的话）
 		var instances []providerModel.Instance
-		if err := global.APP_DB.Find(&instances).Error; err == nil {
+		if err := global.GetDB().Find(&instances).Error; err == nil {
 			for _, inst := range instances {
 				// 假设VMID存储在某个字段中，或者可以从实例配置中解析
 				// 这里先简单地通过名称匹配

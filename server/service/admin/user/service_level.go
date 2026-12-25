@@ -36,7 +36,7 @@ func validateConfiguredUserLevel(level int) error {
 // UpdateUserStatus 更新用户状态
 func (s *Service) UpdateUserStatus(userID uint, status int) error {
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return common.NewError(common.CodeUserNotFound, "用户不存在")
 		}
@@ -46,7 +46,7 @@ func (s *Service) UpdateUserStatus(userID uint, status int) error {
 	// 获取管理员信息用于日志记录
 	adminUserID := s.getCurrentAdminID() // 从上下文获取当前管理员ID
 
-	if err := global.APP_DB.Model(&user).Update("status", status).Error; err != nil {
+	if err := global.GetDB().Model(&user).Update("status", status).Error; err != nil {
 		return err
 	}
 
@@ -80,14 +80,14 @@ func (s *Service) BatchDeleteUsers(userIDs []uint) error {
 
 	// 检查是否有管理员用户
 	var adminCount int64
-	global.APP_DB.Model(&userModel.User{}).Where("id IN ? AND user_type = ?", userIDs, "admin").Count(&adminCount)
+	global.GetDB().Model(&userModel.User{}).Where("id IN ? AND user_type = ?", userIDs, "admin").Count(&adminCount)
 	if adminCount > 0 {
 		return errors.New("不能删除管理员用户")
 	}
 
 	// 检查是否有用户拥有活跃实例
 	var instanceCount int64
-	global.APP_DB.Model(&providerModel.Instance{}).
+	global.GetDB().Model(&providerModel.Instance{}).
 		Where("user_id IN ? AND status NOT IN ?", userIDs, []string{"deleted", "deleting"}).
 		Count(&instanceCount)
 	if instanceCount > 0 {
@@ -109,19 +109,19 @@ func (s *Service) BatchUpdateUserStatus(userIDs []uint, status int) error {
 
 	// 检查是否有管理员用户
 	var adminCount int64
-	global.APP_DB.Model(&userModel.User{}).Where("id IN ? AND user_type = ?", userIDs, "admin").Count(&adminCount)
+	global.GetDB().Model(&userModel.User{}).Where("id IN ? AND user_type = ?", userIDs, "admin").Count(&adminCount)
 	if adminCount > 0 {
 		return errors.New("不能修改管理员用户状态")
 	}
 
-	if err := global.APP_DB.Model(&userModel.User{}).Where("id IN ?", userIDs).Update("status", status).Error; err != nil {
+	if err := global.GetDB().Model(&userModel.User{}).Where("id IN ?", userIDs).Update("status", status).Error; err != nil {
 		return err
 	}
 
 	// 如果禁用用户，撤销其所有Token（批量更新，避免逐条查询）
 	if status == 0 {
 		now := time.Now()
-		if err := global.APP_DB.Model(&userModel.User{}).
+		if err := global.GetDB().Model(&userModel.User{}).
 			Where("id IN ?", userIDs).
 			UpdateColumn("tokens_invalidated_at", now).Error; err != nil {
 			global.APP_LOG.Error("批量撤销用户Token失败",
@@ -150,7 +150,7 @@ func (s *Service) BatchUpdateUserStatus(userIDs []uint, status int) error {
 
 // syncUserResourceLimits 同步用户资源限制到对应等级配置
 func (s *Service) syncUserResourceLimits(userIDs []uint) error {
-	return s.syncUserResourceLimitsWithDB(global.APP_DB, userIDs)
+	return s.syncUserResourceLimitsWithDB(global.GetDB(), userIDs)
 }
 
 // syncUserResourceLimitsWithDB 在指定 DB/事务中同步用户资源限制。
@@ -234,7 +234,7 @@ func (s *Service) BatchUpdateUserLevel(userIDs []uint, level int) error {
 	}
 
 	var specialUsers []userModel.User
-	if err := global.APP_DB.Select("id").Where("id IN ? AND user_type IN ?", userIDs, []string{"admin", "super_admin", "normal_admin"}).Find(&specialUsers).Error; err != nil {
+	if err := global.GetDB().Select("id").Where("id IN ? AND user_type IN ?", userIDs, []string{"admin", "super_admin", "normal_admin"}).Find(&specialUsers).Error; err != nil {
 		global.APP_LOG.Warn("检查管理员用户失败",
 			zap.Error(err),
 			zap.Int("userCount", len(userIDs)))
@@ -299,7 +299,7 @@ func (s *Service) UpdateUserLevel(userID uint, level int) error {
 	}
 
 	var user userModel.User
-	if err := global.APP_DB.Select("id, user_type").First(&user, userID).Error; err != nil {
+	if err := global.GetDB().Select("id, user_type").First(&user, userID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return common.NewError(common.CodeUserNotFound, "用户不存在")
 		}

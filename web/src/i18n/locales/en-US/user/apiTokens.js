@@ -33,6 +33,8 @@ export default {
   usageNote: 'Usage: Add "Bearer <token>" to the Authorization header in API requests',
   scopes: 'Scopes',
   scopesHint: 'Restrict API access scope. Leave blank to inherit all user permissions.',
+  scopesPlaceholder: 'One scope per line, for example GET /api/v1/user/instances/*',
+  unrestricted: 'Unrestricted',
   totalTokens: '{count} token(s) total',
   maxTokensWarning: 'Regular users can create at most 3 API Tokens',
 }

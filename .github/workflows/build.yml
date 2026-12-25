@@ -185,8 +185,21 @@ jobs:
         npm ci --include=optional
         npm run test:unit
         npm run build
-        cd dist
+        cd ..
+        python3 scripts/verify_release_consistency.py \
+          --web-dist web/dist \
+          --source-home web/src/view/home/index.vue \
+          --commit "$(git rev-parse HEAD)" \
+          --version "v${{ steps.date.outputs.date }}" \
+          --write-manifest
+        cd web/dist
         zip -r ../../build/web-dist.zip .
+        cd ../..
+        python3 scripts/verify_release_consistency.py \
+          --archive build/web-dist.zip \
+          --source-home web/src/view/home/index.vue \
+          --commit "$(git rev-parse HEAD)" \
+          --version "v${{ steps.date.outputs.date }}"
     - name: Build Go server binaries (Standalone - without embedded frontend)
       working-directory: ./server
       run: |

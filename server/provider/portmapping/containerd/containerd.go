@@ -92,7 +92,7 @@ func (c *ContainerdPortMapping) CreatePortMapping(ctx context.Context, req *port
 	}
 
 	portModel := c.BaseProvider.ToDBModel(result)
-	if err := global.APP_DB.Create(portModel).Error; err != nil {
+	if err := global.GetDB().Create(portModel).Error; err != nil {
 		global.APP_LOG.Error("Failed to save port mapping to database", zap.Error(err))
 		c.cleanupPortMapping(ctx, instance, hostPort, req.GuestPort, req.Protocol)
 		return nil, fmt.Errorf("failed to save port mapping: %v", err)
@@ -136,7 +136,7 @@ func (c *ContainerdPortMapping) DeletePortMapping(ctx context.Context, req *port
 		global.APP_LOG.Warn("Failed to remove containerd port mapping, but force delete is enabled", zap.Error(err))
 	}
 
-	if err := global.APP_DB.Delete(portModel).Error; err != nil {
+	if err := global.GetDB().Delete(portModel).Error; err != nil {
 		return fmt.Errorf("failed to delete port mapping from database: %v", err)
 	}
 
@@ -162,11 +162,11 @@ func (c *ContainerdPortMapping) UpdatePortMapping(ctx context.Context, req *port
 		"status":      req.Status,
 	}
 
-	if err := global.APP_DB.Model(portModel).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Model(portModel).Updates(updates).Error; err != nil {
 		return nil, fmt.Errorf("failed to update port mapping: %v", err)
 	}
 
-	if err := global.APP_DB.First(portModel, req.ID).Error; err != nil {
+	if err := global.GetDB().First(portModel, req.ID).Error; err != nil {
 		return nil, fmt.Errorf("failed to get updated port mapping: %v", err)
 	}
 
@@ -187,7 +187,7 @@ func (c *ContainerdPortMapping) UpdatePortMapping(ctx context.Context, req *port
 // ListPortMappings 列出Containerd端口映射
 func (c *ContainerdPortMapping) ListPortMappings(ctx context.Context, instanceID string) ([]*portmapping.PortMappingResult, error) {
 	var ports []provider.Port
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).Find(&ports).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).Find(&ports).Error; err != nil {
 		return nil, fmt.Errorf("failed to list port mappings: %v", err)
 	}
 
@@ -239,7 +239,7 @@ func (c *ContainerdPortMapping) getInstance(instanceID string) (*provider.Instan
 	if err != nil {
 		return nil, fmt.Errorf("invalid instance ID: %s", instanceID)
 	}
-	if err := global.APP_DB.First(&instance, uint(id)).Error; err != nil {
+	if err := global.GetDB().First(&instance, uint(id)).Error; err != nil {
 		return nil, fmt.Errorf("instance not found: %v", err)
 	}
 	return &instance, nil
@@ -247,7 +247,7 @@ func (c *ContainerdPortMapping) getInstance(instanceID string) (*provider.Instan
 
 func (c *ContainerdPortMapping) getProvider(providerID uint) (*provider.Provider, error) {
 	var providerInfo provider.Provider
-	if err := global.APP_DB.First(&providerInfo, providerID).Error; err != nil {
+	if err := global.GetDB().First(&providerInfo, providerID).Error; err != nil {
 		return nil, fmt.Errorf("provider not found: %v", err)
 	}
 	return &providerInfo, nil

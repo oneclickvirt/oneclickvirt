@@ -77,7 +77,7 @@ func (api *UserTrafficAPI) GetInstanceTrafficHistory(c *gin.Context) {
 
 	// 验证实例是否存在以及用户是否有权限访问
 	var access instanceTrafficAccess
-	tx := global.APP_DB.Table("instances").
+	tx := global.GetDB().Table("instances").
 		Select("instances.user_id, COALESCE(providers.traffic_quota_visible, 1) AS traffic_quota_visible").
 		Joins("LEFT JOIN providers ON providers.id = instances.provider_id").
 		Where("instances.id = ?", instanceID).

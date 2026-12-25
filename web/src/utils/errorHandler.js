@@ -44,8 +44,8 @@ export const errorHandler = {
       messageType = 'error'      // 消息类型
     } = options
 
-    let code = -1
-    let message = t('common.unknownError')
+    let code
+    let message
     let details = ''
 
     // 处理后端返回的业务错误

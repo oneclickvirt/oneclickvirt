@@ -109,7 +109,7 @@ func (s *InviteService) generateInviteCodeWithLength(length int) (string, error)
 
 // GetInviteCodeList 获取邀请码列表
 func (s *InviteService) GetInviteCodeList(pageInfo common.PageInfo, userID *uint) ([]system.InviteCode, int64, error) {
-	db := global.APP_DB.Model(&system.InviteCode{})
+	db := global.GetDB().Model(&system.InviteCode{})
 
 	// 如果指定了用户ID，只查询该用户创建的邀请码
 	if userID != nil {
@@ -140,7 +140,7 @@ func (s *InviteService) GetInviteCodeList(pageInfo common.PageInfo, userID *uint
 // DeleteInviteCode 删除邀请码
 func (s *InviteService) DeleteInviteCode(id uint, userID uint, isAdmin bool) error {
 	var inviteCode system.InviteCode
-	db := global.APP_DB
+	db := global.GetDB()
 
 	// 非管理员只能删除自己创建的邀请码
 	if !isAdmin {
@@ -171,7 +171,7 @@ func (s *InviteService) DeleteInviteCode(id uint, userID uint, isAdmin bool) err
 // UpdateInviteCodeStatus 更新邀请码状态
 func (s *InviteService) UpdateInviteCodeStatus(id uint, status int, userID uint, isAdmin bool) error {
 	var inviteCode system.InviteCode
-	db := global.APP_DB
+	db := global.GetDB()
 
 	// 非管理员只能操作自己创建的邀请码
 	if !isAdmin {
@@ -182,7 +182,7 @@ func (s *InviteService) UpdateInviteCodeStatus(id uint, status int, userID uint,
 		return common.NewError(common.CodeNotFound, "邀请码不存在")
 	}
 
-	if err := global.APP_DB.Model(&inviteCode).Update("status", status).Error; err != nil {
+	if err := global.GetDB().Model(&inviteCode).Update("status", status).Error; err != nil {
 		return common.NewError(common.CodeDatabaseError, "更新邀请码状态失败")
 	}
 

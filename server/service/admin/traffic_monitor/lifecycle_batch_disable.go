@@ -26,7 +26,7 @@ func (m *LifecycleManager) BatchDisableMonitoring(ctx context.Context, providerI
 
 	// 获取Provider信息
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		completedAt := time.Now()
 		m.updateTaskStatus(taskID, "failed", 0, "Provider不存在", nil, &completedAt)
 		return fmt.Errorf("Provider不存在: %w", err)
@@ -47,7 +47,7 @@ func (m *LifecycleManager) BatchDisableMonitoring(ctx context.Context, providerI
 		IsEnabled  bool
 	}
 	// 使用LEFT JOIN查询，包括已删除的实例
-	if err := global.APP_DB.Model(&monitoringModel.PmacctMonitor{}).
+	if err := global.GetDB().Model(&monitoringModel.PmacctMonitor{}).
 		Select("pmacct_monitors.id, pmacct_monitors.instance_id, pmacct_monitors.is_enabled").
 		Joins("LEFT JOIN instances ON instances.id = pmacct_monitors.instance_id").
 		Where("instances.provider_id = ? OR (instances.id IS NULL AND pmacct_monitors.instance_id IS NOT NULL)", providerID).
@@ -65,7 +65,7 @@ func (m *LifecycleManager) BatchDisableMonitoring(ctx context.Context, providerI
 	}
 
 	// 更新任务总数
-	global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+	global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 		Update("total_count", totalCount)
 
 	var successCount, failedCount int
@@ -86,7 +86,7 @@ func (m *LifecycleManager) BatchDisableMonitoring(ctx context.Context, providerI
 		ID   uint
 		Name string
 	}
-	global.APP_DB.Model(&providerModel.Instance{}).
+	global.GetDB().Model(&providerModel.Instance{}).
 		Unscoped().
 		Select("id, name").
 		Where("id IN ?", disableInstIDs).
@@ -140,7 +140,7 @@ func (m *LifecycleManager) BatchDisableMonitoring(ctx context.Context, providerI
 
 		// 每处理 5 个或者每 10% 的进度就更新一次输出
 		if (i+1)%5 == 0 || progress%10 == 0 {
-			global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+			global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 				Updates(map[string]interface{}{
 					"success_count": successCount,
 					"failed_count":  failedCount,
@@ -168,7 +168,7 @@ func (m *LifecycleManager) BatchDisableMonitoring(ctx context.Context, providerI
 	}
 
 	m.updateTaskStatus(taskID, status, 100, finalMessage, nil, &completedAt)
-	global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
+	global.GetDB().Model(&adminModel.TrafficMonitorTask{}).Where("id = ?", taskID).
 		Update("output", outputBuilder.String())
 
 	return nil

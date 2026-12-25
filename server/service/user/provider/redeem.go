@@ -25,7 +25,7 @@ func (s *Service) RedeemCode(userID uint, code string) error {
 		return fmt.Errorf("兑换码不能为空")
 	}
 	var currentUser userModel.User
-	if err := global.APP_DB.Select("id", "traffic_limited").First(&currentUser, userID).Error; err != nil {
+	if err := global.GetDB().Select("id", "traffic_limited").First(&currentUser, userID).Error; err != nil {
 		return fmt.Errorf("获取用户信息失败: %w", err)
 	}
 	if currentUser.TrafficLimited {

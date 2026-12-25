@@ -40,7 +40,7 @@ func GetJWTBlacklistService() *JWTBlacklistService {
 			stopCleanup: make(chan struct{}),
 		}
 		// 从数据库恢复未过期的黑名单记录（处理重启场景）
-		if global.APP_DB != nil {
+		if global.GetDB() != nil {
 			blacklistService.loadFromDB()
 		}
 		blacklistService.startCleanup()
@@ -51,7 +51,7 @@ func GetJWTBlacklistService() *JWTBlacklistService {
 // loadFromDB 从数据库加载未过期的黑名单记录到内存
 func (s *JWTBlacklistService) loadFromDB() {
 	var entries []userModel.JWTBlacklistedToken
-	if err := global.APP_DB.Where("expires_at > ?", time.Now()).Find(&entries).Error; err != nil {
+	if err := global.GetDB().Where("expires_at > ?", time.Now()).Find(&entries).Error; err != nil {
 		// 表不存在时（如首次部署或升级）降级为 Warn，避免误报为错误
 		global.APP_LOG.Warn("从数据库加载JWT黑名单失败（可忽略，如果是新数据库或刚升级）", zap.Error(err))
 		return
@@ -87,8 +87,8 @@ func (s *JWTBlacklistService) startCleanup() {
 			case <-ticker.C:
 				s.CleanExpiredTokens()
 				// 同步清理数据库过期记录（低优先级，忽略错误）
-				if global.APP_DB != nil {
-					global.APP_DB.Where("expires_at <= ?", time.Now()).Delete(&userModel.JWTBlacklistedToken{})
+				if global.GetDB() != nil {
+					global.GetDB().Where("expires_at <= ?", time.Now()).Delete(&userModel.JWTBlacklistedToken{})
 				}
 			case <-s.stopCleanup:
 				return
@@ -112,7 +112,7 @@ func (s *JWTBlacklistService) AddToBlacklist(tokenString string, userID uint, re
 	}
 
 	// 持久化到数据库（防止重启后黑名单丢失）
-	if global.APP_DB != nil {
+	if global.GetDB() != nil {
 		entry := &userModel.JWTBlacklistedToken{
 			JTI:       jti,
 			UserID:    userID,
@@ -120,7 +120,7 @@ func (s *JWTBlacklistService) AddToBlacklist(tokenString string, userID uint, re
 			Reason:    reason,
 			RevokedBy: revokedBy,
 		}
-		if err := global.APP_DB.Create(entry).Error; err != nil {
+		if err := global.GetDB().Create(entry).Error; err != nil {
 			global.APP_LOG.Warn("持久化JWT黑名单记录失败（内存黑名单仍有效）",
 				zap.String("jti", jti), zap.Error(err))
 		}
@@ -154,11 +154,11 @@ func (s *JWTBlacklistService) IsBlacklisted(jti string) bool {
 // RevokeUserTokens 将用户的所有存量 Token 设为无效
 // 通过更新 tokens_invalidated_at 时间戳实现，无需枚举已签发的 Token
 func (s *JWTBlacklistService) RevokeUserTokens(userID uint, reason string, revokedBy uint) error {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return fmt.Errorf("数据库未初始化")
 	}
 	now := time.Now()
-	if err := global.APP_DB.Model(&userModel.User{}).
+	if err := global.GetDB().Model(&userModel.User{}).
 		Where("id = ?", userID).
 		UpdateColumn("tokens_invalidated_at", now).Error; err != nil {
 		return err

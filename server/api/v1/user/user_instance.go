@@ -190,9 +190,7 @@ func ResetInstancePassword(c *gin.Context) {
 	}
 
 	var req user.ResetInstancePasswordRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		// 由于不需要参数，忽略绑定错误
-	}
+	_ = c.ShouldBindJSON(&req) // request body is intentionally optional
 
 	global.APP_LOG.Debug("用户创建重置实例密码任务",
 		zap.Uint("userID", userID),

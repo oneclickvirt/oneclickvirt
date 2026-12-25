@@ -30,7 +30,7 @@ func (s *TaskService) CreateSyncPortMappingsTask(userID uint, req *adminModel.Sy
 
 	// 获取需要同步的Provider列表
 	if len(req.ProviderIDs) == 0 && len(req.IncludedPortIDs) > 0 {
-		if err := global.APP_DB.Model(&providerModel.Port{}).
+		if err := global.GetDB().Model(&providerModel.Port{}).
 			Where("id IN ?", req.IncludedPortIDs).
 			Distinct("provider_id").
 			Pluck("provider_id", &req.ProviderIDs).Error; err != nil {
@@ -38,7 +38,7 @@ func (s *TaskService) CreateSyncPortMappingsTask(userID uint, req *adminModel.Sy
 		}
 	}
 	var providers []providerModel.Provider
-	query := global.APP_DB.Where("status = ?", "active")
+	query := global.GetDB().Where("status = ?", "active")
 	if ownerAdminID > 0 {
 		query = query.Where("owner_admin_id = ?", ownerAdminID)
 	}
@@ -119,7 +119,7 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 
 	// 获取端口映射记录
 	var port providerModel.Port
-	if err := global.APP_DB.First(&port, taskReq.PortID).Error; err != nil {
+	if err := global.GetDB().First(&port, taskReq.PortID).Error; err != nil {
 		return fmt.Errorf("端口映射记录不存在")
 	}
 	if err := validatePortTaskOwnership(task, port, taskReq.InstanceID, taskReq.ProviderID); err != nil {
@@ -131,9 +131,9 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, taskReq.InstanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, taskReq.InstanceID).Error; err != nil {
 		// 更新端口状态为失败
-		global.APP_DB.Model(&port).Update("status", "failed")
+		global.GetDB().Model(&port).Update("status", "failed")
 		return fmt.Errorf("实例不存在")
 	}
 
@@ -142,9 +142,9 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 
 	// 获取Provider信息
 	var providerInfo providerModel.Provider
-	if err := global.APP_DB.First(&providerInfo, taskReq.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&providerInfo, taskReq.ProviderID).Error; err != nil {
 		// 更新端口状态为失败
-		global.APP_DB.Model(&port).Update("status", "failed")
+		global.GetDB().Model(&port).Update("status", "failed")
 		return fmt.Errorf("Provider不存在")
 	}
 
@@ -165,7 +165,7 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 			zap.Uint("providerId", localProviderID),
 			zap.Error(err))
 		// 更新端口状态为失败
-		global.APP_DB.Model(&port).Update("status", "failed")
+		global.GetDB().Model(&port).Update("status", "failed")
 		return fmt.Errorf("获取Provider实例失败: %v", err)
 	}
 
@@ -225,7 +225,7 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 
 	// 如果获取到新的内网IP且与数据库不一致，更新数据库
 	if currentPrivateIP != "" && currentPrivateIP != instance.PrivateIP {
-		if err := global.APP_DB.Model(&instance).Update("private_ip", currentPrivateIP).Error; err != nil {
+		if err := global.GetDB().Model(&instance).Update("private_ip", currentPrivateIP).Error; err != nil {
 			global.APP_LOG.Error("更新实例内网IP到数据库失败",
 				zap.Uint("instanceId", instance.ID),
 				zap.String("oldPrivateIP", instance.PrivateIP),
@@ -254,12 +254,12 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 			targetHost, shouldPersist = agentSvc.ResolveControllerPortTarget(port.InternalHost, instance.PrivateIP)
 		}
 		if targetHost == "" {
-			global.APP_DB.Model(&port).Update("status", "failed")
+			global.GetDB().Model(&port).Update("status", "failed")
 			return fmt.Errorf("无法获取实例内网IP，无法启动控制端端口转发")
 		}
 
 		if shouldPersist {
-			if err := global.APP_DB.Model(&port).Update("internal_host", targetHost).Error; err != nil {
+			if err := global.GetDB().Model(&port).Update("internal_host", targetHost).Error; err != nil {
 				global.APP_LOG.Warn("更新控制端端口转发目标地址失败",
 					zap.Uint("portId", port.ID),
 					zap.String("targetHost", targetHost),
@@ -276,7 +276,7 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 				zap.Int("guestPort", port.GuestPort),
 				zap.String("targetHost", targetHost),
 				zap.Error(err))
-			global.APP_DB.Model(&port).Update("status", "failed")
+			global.GetDB().Model(&port).Update("status", "failed")
 			return fmt.Errorf("启动控制端端口转发失败: %v", err)
 		}
 
@@ -287,7 +287,7 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 			zap.String("targetHost", targetHost))
 
 		// 更新端口状态为active
-		if err := global.APP_DB.Model(&port).Updates(map[string]interface{}{
+		if err := global.GetDB().Model(&port).Updates(map[string]interface{}{
 			"status":         "active",
 			"mapping_method": "controller",
 		}).Error; err != nil {
@@ -328,12 +328,12 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 			zap.Error(err))
 
 		// 更新端口状态为失败
-		global.APP_DB.Model(&port).Update("status", "failed")
+		global.GetDB().Model(&port).Update("status", "failed")
 
 		return fmt.Errorf("添加端口映射失败: %v", err)
 	}
 	if err := applier.Finish(); err != nil {
-		global.APP_DB.Model(&port).Update("status", "failed")
+		global.GetDB().Model(&port).Update("status", "failed")
 		return fmt.Errorf("保存端口映射规则失败: %w", err)
 	}
 	s.updateTaskProgress(task.ID, 85, "step.applyingRemotePortMapping")
@@ -346,7 +346,7 @@ func (s *TaskService) executeCreatePortMappingTask(ctx context.Context, task *ad
 	if mappingMethod == "" {
 		mappingMethod = localIPv4PortMappingMethod
 	}
-	if err := global.APP_DB.Model(&port).Updates(map[string]interface{}{
+	if err := global.GetDB().Model(&port).Updates(map[string]interface{}{
 		"status":         "active",
 		"mapping_method": mappingMethod,
 	}).Error; err != nil {
@@ -391,7 +391,7 @@ func (s *TaskService) executeDeletePortMappingTask(ctx context.Context, task *ad
 
 	// 获取端口映射记录
 	var port providerModel.Port
-	if err := global.APP_DB.First(&port, taskReq.PortID).Error; err != nil {
+	if err := global.GetDB().First(&port, taskReq.PortID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// 端口已不存在，标记任务完成
 			stateManager := GetTaskStateManager()
@@ -412,7 +412,7 @@ func (s *TaskService) executeDeletePortMappingTask(ctx context.Context, task *ad
 
 	// 获取实例信息（可能实例已被删除）
 	var instance providerModel.Instance
-	if err := global.APP_DB.Unscoped().First(&instance, port.InstanceID).Error; err != nil {
+	if err := global.GetDB().Unscoped().First(&instance, port.InstanceID).Error; err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("读取端口所属实例失败: %w", err)
 		}
@@ -428,7 +428,7 @@ func (s *TaskService) executeDeletePortMappingTask(ctx context.Context, task *ad
 	// 控制端转发模式：直接停止 TCP 监听，跳过节点侧删除
 	if port.MappingType == "controller" {
 		agentSvc.StopControllerPortForward(port.ID)
-		if err := global.APP_DB.Unscoped().Delete(&port).Error; err != nil {
+		if err := global.GetDB().Unscoped().Delete(&port).Error; err != nil {
 			return fmt.Errorf("删除端口映射记录失败: %v", err)
 		}
 		stateManager := GetTaskStateManager()
@@ -441,7 +441,7 @@ func (s *TaskService) executeDeletePortMappingTask(ctx context.Context, task *ad
 	// 获取Provider信息
 	var providerInfo providerModel.Provider
 	providerDeleteSuccess := true
-	if err := global.APP_DB.First(&providerInfo, port.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&providerInfo, port.ProviderID).Error; err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("读取端口所属Provider失败: %w", err)
 		}
@@ -475,7 +475,7 @@ func (s *TaskService) executeDeletePortMappingTask(ctx context.Context, task *ad
 	s.updateTaskProgress(task.ID, 85, "step.cleaningDatabaseRecords")
 
 	// 删除数据库记录
-	if err := global.APP_DB.Unscoped().Delete(&port).Error; err != nil {
+	if err := global.GetDB().Unscoped().Delete(&port).Error; err != nil {
 		return fmt.Errorf("删除端口映射记录失败: %v", err)
 	}
 

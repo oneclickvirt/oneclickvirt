@@ -127,7 +127,7 @@ type Provider struct {
 	IPv6PortMappingMethod string `json:"ipv6PortMappingMethod" gorm:"size:16;default:device_proxy"` // IPv6端口映射方式：device_proxy, iptables, native
 
 	// 配额管理
-	UsedQuota      int        `json:"usedQuota" gorm:"default:0"`                     // 已使用配额（传统字段，兼容性保留）
+	UsedQuota      int        `json:"usedQuota" gorm:"default:0"`                     // 已使用配额（兼容旧数据，运行时按活跃实例派生）
 	TotalQuota     int        `json:"totalQuota" gorm:"default:0"`                    // 总配额（传统字段，兼容性保留）
 	Architecture   string     `json:"architecture" gorm:"size:16;default:amd64"`      // CPU架构：amd64, arm64, s390x等
 	ExpiresAt      *time.Time `json:"expiresAt" gorm:"index;column:expires_at"`       // Provider过期时间
@@ -347,6 +347,7 @@ type Provider struct {
 	AgentHostname    string     `json:"agentHostname" gorm:"size:128"`              // Agent 上报的主机名
 	AgentRemoteIP    string     `json:"agentRemoteIP" gorm:"size:64"`               // Agent 连接来源 IP（WebSocket 连接的 RemoteAddr）
 	AgentVersion     string     `json:"agentVersion" gorm:"size:32;default:''"`     // Agent 上报的版本号
+	Capabilities     string     `json:"capabilities,omitempty" gorm:"type:json"`    // Agent/主控探测到的宿主能力 JSON
 
 	// 非纯净节点实例发现配置。InstanceDiscoveryEnabled 是持久能力开关；
 	// PendingDiscovery 仅表示 Agent 尚未连接时仍有一次待入队的后台任务。
@@ -460,22 +461,22 @@ func (p Provider) IsReverseAgent() bool {
 // Instance 实例模型
 type Instance struct {
 	// 基础字段
-	ID        uint           `json:"id" gorm:"primarykey"`                                                            // 实例主键ID
-	UUID      string         `json:"uuid" gorm:"uniqueIndex;not null;size:36"`                                        // 实例唯一标识符
-	CreatedAt time.Time      `json:"createdAt"`                                                                       // 实例创建时间
-	UpdatedAt time.Time      `json:"updatedAt"`                                                                       // 实例信息更新时间
-	DeletedAt gorm.DeletedAt `json:"-" gorm:"index:idx_deleted_at;uniqueIndex:idx_instance_name_provider,priority:3"` // 软删除时间（参与复合唯一，避免软删除实例名称占坑）
+	ID        uint           `json:"id" gorm:"primarykey"`                     // 实例主键ID
+	UUID      string         `json:"uuid" gorm:"uniqueIndex;not null;size:36"` // 实例唯一标识符
+	CreatedAt time.Time      `json:"createdAt"`                                // 实例创建时间
+	UpdatedAt time.Time      `json:"updatedAt"`                                // 实例信息更新时间
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"index:idx_deleted_at"`            // 软删除时间（参与复合唯一，避免软删除实例名称占坑）
 
 	// 基本信息
 	// 添加覆盖索引，包含常用查询字段
-	Name         string `json:"name" gorm:"uniqueIndex:idx_instance_name_provider,priority:1;not null;size:128"`                                                         // 实例名称（与provider_id组合唯一）
-	Alias        string `json:"alias" gorm:"size:128;not null;default:'';<-:create"`                                                                                     // 面板备注别名；不参与宿主机操作和名称检索
-	Provider     string `json:"provider" gorm:"not null;size:64;index:idx_provider_name"`                                                                                // Provider名称
-	ProviderID   uint   `json:"providerId" gorm:"uniqueIndex:idx_instance_name_provider,priority:2;index:idx_provider_id;index:idx_provider_status,priority:1;not null"` // 关联的Provider ID（与name组合唯一）
-	Status       string `json:"status" gorm:"size:32;index:idx_status;index:idx_provider_status,priority:2"`                                                             // 实例状态：creating, running, stopped, failed等
-	DesiredState string `json:"desiredState" gorm:"column:desired_state;size:16;default:stopped"`                                                                        // 持久化运行意图：running / stopped；用于节点恢复时避免误启动手工停机实例
-	Image        string `json:"image" gorm:"size:512"`                                                                                                                   // 使用的镜像名称（多容器场景可包含多个镜像）
-	InstanceType string `json:"instance_type" gorm:"size:16;default:container;index:idx_instance_type"`                                                                  // 实例类型：container, vm
+	Name         string `json:"name" gorm:"not null;size:128"`                                                         // 实例名称（与provider_id组合唯一）
+	Alias        string `json:"alias" gorm:"size:128;not null;default:'';<-:create"`                                   // 面板备注别名；不参与宿主机操作和名称检索
+	Provider     string `json:"provider" gorm:"not null;size:64;index:idx_provider_name"`                              // Provider名称
+	ProviderID   uint   `json:"providerId" gorm:"index:idx_provider_id;index:idx_provider_status,priority:1;not null"` // 关联的Provider ID（与name组合唯一）
+	Status       string `json:"status" gorm:"size:32;index:idx_status;index:idx_provider_status,priority:2"`           // 实例状态：creating, running, stopped, failed等
+	DesiredState string `json:"desiredState" gorm:"column:desired_state;size:16;default:stopped"`                      // 持久化运行意图：running / stopped；用于节点恢复时避免误启动手工停机实例
+	Image        string `json:"image" gorm:"size:512"`                                                                 // 使用的镜像名称（多容器场景可包含多个镜像）
+	InstanceType string `json:"instance_type" gorm:"size:16;default:container;index:idx_instance_type"`                // 实例类型：container, vm
 
 	// ContainerCreateToken matches the immutable runtime label for managed OCI guests.
 	// Imported and older instances have no token.
@@ -592,16 +593,16 @@ func (i Instance) ProviderInstanceIdentifier() string {
 // Port 端口映射模型
 type Port struct {
 	// 基础字段
-	ID        uint           `json:"id" gorm:"primarykey"`                                         // 端口映射主键ID
-	CreatedAt time.Time      `json:"createdAt"`                                                    // 创建时间
-	UpdatedAt time.Time      `json:"updatedAt"`                                                    // 更新时间
-	DeletedAt gorm.DeletedAt `json:"-" gorm:"index;uniqueIndex:idx_provider_host_port,priority:3"` // 软删除时间（参与唯一索引避免软删除行占坑）
+	ID        uint           `json:"id" gorm:"primarykey"` // 端口映射主键ID
+	CreatedAt time.Time      `json:"createdAt"`            // 创建时间
+	UpdatedAt time.Time      `json:"updatedAt"`            // 更新时间
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`       // 软删除时间（参与唯一索引避免软删除行占坑）
 
 	// 端口映射信息
 	// 为常用查询添加复合索引
 	InstanceID   uint   `json:"instanceId" gorm:"index:idx_instance_ssh,priority:1;index:idx_instance_status,priority:1"` // 关联的实例ID
-	ProviderID   uint   `json:"providerId" gorm:"index:idx_provider_id;uniqueIndex:idx_provider_host_port,priority:1"`    // 关联的Provider ID
-	HostPort     int    `json:"hostPort" gorm:"not null;uniqueIndex:idx_provider_host_port,priority:2"`                   // 宿主机端口（起始端口）
+	ProviderID   uint   `json:"providerId" gorm:"index:idx_provider_id"`                                                  // 关联的Provider ID
+	HostPort     int    `json:"hostPort" gorm:"not null"`                                                                 // 宿主机端口（起始端口）
 	HostPortEnd  int    `json:"hostPortEnd" gorm:"default:0"`                                                             // 宿主机端口结束（0表示单端口）
 	GuestPort    int    `json:"guestPort" gorm:"not null"`                                                                // 容器/虚拟机内部端口（起始端口）
 	GuestPortEnd int    `json:"guestPortEnd" gorm:"default:0"`                                                            // 容器/虚拟机内部端口结束（0表示单端口）
@@ -642,8 +643,8 @@ type HardwareTestReport struct {
 	ID            uint           `json:"id" gorm:"primarykey"`
 	CreatedAt     time.Time      `json:"createdAt"`
 	UpdatedAt     time.Time      `json:"updatedAt"`
-	DeletedAt     gorm.DeletedAt `json:"-" gorm:"index;uniqueIndex:idx_hardware_report_provider_deleted,priority:2"`
-	ProviderID    uint           `json:"providerId" gorm:"uniqueIndex:idx_hardware_report_provider_deleted,priority:1"`
+	DeletedAt     gorm.DeletedAt `json:"-" gorm:"index"`
+	ProviderID    uint           `json:"providerId" `
 	PasteURL      string         `json:"pasteUrl" gorm:"size:512"`        // 粘贴板URL，如 https://paste.spiritlhl.net/#/show/xxx.txt
 	ReportText    string         `json:"reportText" gorm:"type:longtext"` // 从粘贴板URL下载的报告内容
 	VendorSummary string         `json:"vendorSummary" gorm:"type:text"`  // 从报告内容提取出的硬件厂商摘要

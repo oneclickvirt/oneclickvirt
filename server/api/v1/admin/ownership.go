@@ -14,14 +14,14 @@ import (
 
 func ensureProviderOwner(c *gin.Context, providerID uint) error {
 	return ensureOwnedCount(c, []uint{providerID}, func(ownerAdminID uint, ids []uint) *gorm.DB {
-		return global.APP_DB.Model(&providerModel.Provider{}).
+		return global.GetDB().Model(&providerModel.Provider{}).
 			Where("id IN ? AND owner_admin_id = ?", ids, ownerAdminID)
 	}, "Provider")
 }
 
 func ensureProviderOwners(c *gin.Context, providerIDs []uint) error {
 	return ensureOwnedCount(c, providerIDs, func(ownerAdminID uint, ids []uint) *gorm.DB {
-		return global.APP_DB.Model(&providerModel.Provider{}).
+		return global.GetDB().Model(&providerModel.Provider{}).
 			Where("id IN ? AND owner_admin_id = ?", ids, ownerAdminID)
 	}, "Provider")
 }
@@ -32,10 +32,10 @@ func ensureInstanceOwner(c *gin.Context, instanceID uint) error {
 
 func ensureInstanceOwners(c *gin.Context, instanceIDs []uint) error {
 	return ensureOwnedCount(c, instanceIDs, func(ownerAdminID uint, ids []uint) *gorm.DB {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
-		return global.APP_DB.Model(&providerModel.Instance{}).
+		return global.GetDB().Model(&providerModel.Instance{}).
 			Where("id IN ? AND provider_id IN (?)", ids, providerIDs)
 	}, "实例")
 }
@@ -46,10 +46,10 @@ func ensurePortMappingOwner(c *gin.Context, portID uint) error {
 
 func ensurePortMappingOwners(c *gin.Context, portIDs []uint) error {
 	return ensureOwnedCount(c, portIDs, func(ownerAdminID uint, ids []uint) *gorm.DB {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
-		return global.APP_DB.Model(&providerModel.Port{}).
+		return global.GetDB().Model(&providerModel.Port{}).
 			Where("id IN ? AND provider_id IN (?)", ids, providerIDs)
 	}, "端口映射")
 }
@@ -69,7 +69,7 @@ func ensureOwnedCount(
 	if len(uniqueIDs) == 0 {
 		return common.NewError(common.CodeValidationError, fmt.Sprintf("%s ID不能为空", resourceName))
 	}
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return common.NewError(common.CodeDatabaseError, "数据库连接不可用")
 	}
 

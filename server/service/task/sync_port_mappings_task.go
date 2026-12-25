@@ -55,7 +55,7 @@ func (s *TaskService) executeSyncPortMappingsTask(ctx context.Context, task *adm
 
 	// 获取Provider
 	var prov providerModel.Provider
-	if err := global.APP_DB.Where("id = ? AND status = ?", providerID, "active").First(&prov).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND status = ?", providerID, "active").First(&prov).Error; err != nil {
 		return fmt.Errorf("查询Provider失败: %v", err)
 	}
 
@@ -138,7 +138,7 @@ func (s *TaskService) syncProviderPortMappings(ctx context.Context, prov *provid
 
 	// 3. 批量查询数据库中该Provider的所有实例（避免N+1）
 	var dbInstances []providerModel.Instance
-	if err := global.APP_DB.Where("provider_id = ? AND status NOT IN ?", prov.ID,
+	if err := global.GetDB().Where("provider_id = ? AND status NOT IN ?", prov.ID,
 		[]string{"deleted", "deleting"}).Find(&dbInstances).Error; err != nil {
 		return 0, 0, fmt.Errorf("查询数据库实例失败: %v", err)
 	}
@@ -197,7 +197,7 @@ func (s *TaskService) syncProviderPortMappings(ctx context.Context, prov *provid
 	}
 	var syncPorts []providerModel.Port
 	if len(orphanInstanceIDs) > 0 {
-		if err := global.APP_DB.Where("provider_id = ? AND (is_automatic = ? OR port_type = ?)",
+		if err := global.GetDB().Where("provider_id = ? AND (is_automatic = ? OR port_type = ?)",
 			prov.ID, true, "range_mapped").Find(&syncPorts).Error; err != nil {
 			return 0, 0, fmt.Errorf("查询孤立实例自动端口映射失败: %v", err)
 		}
@@ -283,7 +283,7 @@ func (s *TaskService) excludeInstancesWithActiveTasks(instances []providerModel.
 		instanceIDs = append(instanceIDs, instance.ID)
 	}
 	var activeInstanceIDs []uint
-	if err := global.APP_DB.Model(&adminModel.Task{}).
+	if err := global.GetDB().Model(&adminModel.Task{}).
 		Where("instance_id IN ? AND status IN ?", instanceIDs, []string{"pending", "processing", "running", "cancelling"}).
 		Distinct().Pluck("instance_id", &activeInstanceIDs).Error; err != nil {
 		return nil, err
@@ -362,7 +362,7 @@ func (s *TaskService) deleteSyncPortBatchInShortTransaction(ctx context.Context,
 // PreviewSyncPortMappings 生成端口映射同步预览，不修改数据库或节点侧规则。
 func (s *TaskService) PreviewSyncPortMappings(ctx context.Context, req *adminModel.SyncPortMappingsTaskRequest, ownerAdminID uint) (*adminModel.SyncPortMappingsPreviewResponse, error) {
 	var providers []providerModel.Provider
-	query := global.APP_DB.Where("status = ?", "active")
+	query := global.GetDB().Where("status = ?", "active")
 	if ownerAdminID > 0 {
 		query = query.Where("owner_admin_id = ?", ownerAdminID)
 	}
@@ -415,7 +415,7 @@ func (s *TaskService) previewProviderPortMappings(ctx context.Context, prov *pro
 	remoteInstanceMap := buildRemoteInstanceIdentitySet(remoteInstances)
 
 	var dbInstances []providerModel.Instance
-	if err := global.APP_DB.Where("provider_id = ? AND status NOT IN ?", prov.ID,
+	if err := global.GetDB().Where("provider_id = ? AND status NOT IN ?", prov.ID,
 		[]string{"deleted", "deleting"}).Find(&dbInstances).Error; err != nil {
 		preview.Error = fmt.Sprintf("查询数据库实例失败: %v", err)
 		preview.Healthy = false
@@ -468,7 +468,7 @@ func (s *TaskService) previewProviderPortMappings(ctx context.Context, prov *pro
 	}
 
 	var candidatePorts []providerModel.Port
-	if err := global.APP_DB.Where("provider_id = ? AND (is_automatic = ? OR port_type = ?)",
+	if err := global.GetDB().Where("provider_id = ? AND (is_automatic = ? OR port_type = ?)",
 		prov.ID, true, "range_mapped").Find(&candidatePorts).Error; err != nil {
 		preview.Error = fmt.Sprintf("查询同步候选失败: %v", err)
 		preview.Healthy = false
@@ -504,7 +504,7 @@ func shouldDeleteSyncCandidate(portID uint, includedPortIDs map[uint]bool, exclu
 func (s *TaskService) cleanNoPortMappingAutoPorts(ctx context.Context, provInstance provider.Provider, prov *providerModel.Provider, includedPortIDs map[uint]bool, excludedPortIDs map[uint]bool) (int, error) {
 	// 查找该Provider下所有自动端口映射（IsAutomatic=true 或 PortType="range_mapped"）
 	var autoPorts []providerModel.Port
-	if err := global.APP_DB.Where("provider_id = ? AND (is_automatic = ? OR port_type = ?)",
+	if err := global.GetDB().Where("provider_id = ? AND (is_automatic = ? OR port_type = ?)",
 		prov.ID, true, "range_mapped").Find(&autoPorts).Error; err != nil {
 		return 0, fmt.Errorf("查询自动端口映射失败: %w", err)
 	}
@@ -539,7 +539,7 @@ func (s *TaskService) cleanNoPortMappingAutoPorts(ctx context.Context, provInsta
 	}
 	instanceMap := make(map[uint]providerModel.Instance)
 	if len(idList) > 0 {
-		if err := global.APP_DB.Where("id IN ?", idList).Find(&instances).Error; err == nil {
+		if err := global.GetDB().Where("id IN ?", idList).Find(&instances).Error; err == nil {
 			for _, inst := range instances {
 				instanceMap[inst.ID] = inst
 			}
@@ -574,7 +574,7 @@ func (s *TaskService) removeNodeSidePortMappingsBestEffort(ctx context.Context, 
 
 	// 获取该实例的所有端口映射记录
 	var ports []providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ?", instance.ID).Find(&ports).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instance.ID).Find(&ports).Error; err != nil {
 		global.APP_LOG.Warn("获取孤立实例端口映射失败，跳过节点侧清理",
 			zap.Uint("instanceId", instance.ID),
 			zap.Error(err))

@@ -70,12 +70,12 @@ func (s *PortMappingService) GetPortMappingList(req admin.PortMappingListRequest
 	var ports []provider.Port
 	var total int64
 
-	query := global.APP_DB.Model(&provider.Port{})
+	query := global.GetDB().Model(&provider.Port{})
 
 	// 普通管理员数据隔离：只能看到归属自己的Provider的端口映射
 	if ownerAdminID > 0 {
 		var providerIDs []uint
-		if err := global.APP_DB.Model(&provider.Provider{}).
+		if err := global.GetDB().Model(&provider.Provider{}).
 			Where("owner_admin_id = ?", ownerAdminID).
 			Pluck("id", &providerIDs).Error; err != nil {
 			return nil, 0, err
@@ -90,7 +90,7 @@ func (s *PortMappingService) GetPortMappingList(req admin.PortMappingListRequest
 	if req.Keyword != "" {
 		// 子查询：查找名称匹配的实例ID列表
 		var instanceIDs []uint
-		if err := global.APP_DB.Model(&provider.Instance{}).
+		if err := global.GetDB().Model(&provider.Instance{}).
 			Where("name LIKE ?", "%"+req.Keyword+"%").
 			Pluck("id", &instanceIDs).Error; err != nil {
 			global.APP_LOG.Warn("搜索实例失败", zap.Error(err))
@@ -141,13 +141,13 @@ func (s *PortMappingService) CreatePortMappingWithTask(req admin.CreatePortMappi
 	}
 
 	// 防御：检查数据库连接是否可用
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return 0, nil, fmt.Errorf("数据库连接不可用")
 	}
 
 	// 获取实例信息
 	var instance provider.Instance
-	if err := global.APP_DB.Where("id = ?", req.InstanceID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", req.InstanceID).First(&instance).Error; err != nil {
 		return 0, nil, fmt.Errorf("实例不存在")
 	}
 	if err := ensureInstanceReadyForPortMapping(instance); err != nil {
@@ -156,7 +156,7 @@ func (s *PortMappingService) CreatePortMappingWithTask(req admin.CreatePortMappi
 
 	// 获取Provider信息
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", instance.ProviderID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", instance.ProviderID).First(&providerInfo).Error; err != nil {
 		return 0, nil, fmt.Errorf("Provider不存在")
 	}
 
@@ -257,7 +257,7 @@ func (s *PortMappingService) CreatePortMappingWithTask(req admin.CreatePortMappi
 			// 检查控制端端口是否已被占用。pending/deleting 期间监听器或恢复流程可能仍在运行，
 			// 不能把这些端口重新分配给其他控制端转发。
 			var occupiedRecords []provider.Port
-			err := global.APP_DB.
+			err := global.GetDB().
 				Where("(mapping_type = 'controller' OR provider_id = ?) AND host_port <= ?", providerInfo.ID, hostPort+portCount-1).
 				Select("host_port", "host_port_end", "port_count").
 				Find(&occupiedRecords).Error
@@ -347,7 +347,7 @@ func (s *PortMappingService) CreatePortMappingWithTask(req admin.CreatePortMappi
 		InternalHost:  internalHost,
 	}
 
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		var lockedProvider provider.Provider
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", providerInfo.ID).First(&lockedProvider).Error; err != nil {
 			return fmt.Errorf("锁定Provider失败: %w", err)
@@ -386,20 +386,20 @@ func (s *PortMappingService) CreatePortMappingWithTask(req admin.CreatePortMappi
 			targetHost = instance.PrivateIP // 使用实例私有IP
 		}
 		if targetHost == "" {
-			global.APP_DB.Unscoped().Delete(&port)
+			global.GetDB().Unscoped().Delete(&port)
 			return 0, nil, fmt.Errorf("控制端转发模式需要指定目标地址（internalHost）或实例须有私有IP")
 		}
 		if ControllerPortForwardFunc == nil {
-			global.APP_DB.Unscoped().Delete(&port)
+			global.GetDB().Unscoped().Delete(&port)
 			return 0, nil, fmt.Errorf("控制端转发功能未初始化")
 		}
 		if err := ControllerPortForwardFunc(port.ID, providerInfo.ID, hostPort, targetHost, req.GuestPort); err != nil {
 			// 回滚端口记录（硬删除，释放唯一索引槽位）
-			global.APP_DB.Unscoped().Delete(&port)
+			global.GetDB().Unscoped().Delete(&port)
 			return 0, nil, fmt.Errorf("启动控制端端口转发失败: %v", err)
 		}
 		// 标记为 active（控制端模式不需要任务）
-		global.APP_DB.Model(&port).Update("status", "active")
+		global.GetDB().Model(&port).Update("status", "active")
 		global.APP_LOG.Info("控制端端口转发已启动",
 			zap.Uint("port_id", port.ID), zap.Int("host_port", hostPort))
 		return port.ID, nil, nil
@@ -440,7 +440,7 @@ func (s *PortMappingService) CreatePortMappingWithTask(req admin.CreatePortMappi
 // UpdateProviderPortConfig 更新Provider端口配置
 func (s *PortMappingService) UpdateProviderPortConfig(providerID uint, req admin.ProviderPortConfigRequest) error {
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 		return fmt.Errorf("Provider不存在")
 	}
 
@@ -488,7 +488,7 @@ func (s *PortMappingService) UpdateProviderPortConfig(providerID uint, req admin
 		providerInfo.NextAvailablePort = req.PortRangeStart
 	}
 
-	if err := global.APP_DB.Save(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Save(&providerInfo).Error; err != nil {
 		global.APP_LOG.Error("更新Provider端口配置失败", zap.Error(err))
 		return fmt.Errorf("更新Provider端口配置失败: %v", err)
 	}
@@ -500,7 +500,7 @@ func (s *PortMappingService) UpdateProviderPortConfig(providerID uint, req admin
 // CreateDefaultPortMappings 为实例创建默认端口映射
 func (s *PortMappingService) CreateDefaultPortMappings(instanceID uint, providerID uint) error {
 	var instance provider.Instance
-	if err := global.APP_DB.Select("id", "network_type").Where("id = ? AND provider_id = ?", instanceID, providerID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Select("id", "network_type").Where("id = ? AND provider_id = ?", instanceID, providerID).First(&instance).Error; err != nil {
 		return fmt.Errorf("读取实例网络模式失败: %w", err)
 	}
 	return s.createDefaultPortMappings(context.Background(), instanceID, providerID, strings.TrimSpace(instance.NetworkType), "active")
@@ -523,7 +523,7 @@ func (s *PortMappingService) createDefaultPortMappings(ctx context.Context, inst
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	db := global.APP_DB.WithContext(ctx)
+	db := global.GetDB().WithContext(ctx)
 	// 获取Provider配置
 	var providerInfo provider.Provider
 	if err := db.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
@@ -800,10 +800,10 @@ func (s *PortMappingService) ActivatePendingControllerPortMappings(ctx context.C
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return gorm.ErrInvalidDB
 	}
-	db := global.APP_DB.WithContext(ctx)
+	db := global.GetDB().WithContext(ctx)
 
 	var pending []provider.Port
 	if err := db.Where(
@@ -937,14 +937,14 @@ func (s *PortMappingService) ActivatePendingControllerPortMappings(ctx context.C
 func (s *PortMappingService) GetInstancePortMappings(instanceID uint) ([]provider.Port, error) {
 	var ports []provider.Port
 	var instance provider.Instance
-	if err := global.APP_DB.Select("id", "status").Where("id = ?", instanceID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Select("id", "status").Where("id = ?", instanceID).First(&instance).Error; err != nil {
 		return nil, fmt.Errorf("实例不存在")
 	}
 	if err := ensureInstanceReadyForPortMapping(instance); err != nil {
 		return nil, err
 	}
 
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).Find(&ports).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).Find(&ports).Error; err != nil {
 		global.APP_LOG.Error("获取实例端口映射失败", zap.Error(err), zap.Uint("instanceID", instanceID))
 		return nil, err
 	}
@@ -957,7 +957,7 @@ func (s *PortMappingService) GetInstancePortMappings(instanceID uint) ([]provide
 // flows that need the ports while the instance is still in a busy status.
 func (s *PortMappingService) GetActivePortMappingsForInstance(instanceID uint) ([]provider.Port, error) {
 	var ports []provider.Port
-	if err := global.APP_DB.
+	if err := global.GetDB().
 		Where("instance_id = ? AND status = 'active'", instanceID).
 		Order("is_ssh DESC, host_port ASC").
 		Find(&ports).Error; err != nil {
@@ -976,7 +976,7 @@ func (s *PortMappingService) GetPortMappingsByInstanceID(instanceID uint) ([]pro
 func (s *PortMappingService) GetUserPortMappings(userID uint, page, limit int, keyword, controllerHost string) ([]map[string]interface{}, int64, error) {
 	// 首先获取用户的所有实例
 	var instances []provider.Instance
-	instanceQuery := global.APP_DB.Where("user_id = ?", userID)
+	instanceQuery := global.GetDB().Where("user_id = ?", userID)
 
 	if keyword != "" {
 		instanceQuery = instanceQuery.Where("name LIKE ?", "%"+keyword+"%")
@@ -1013,7 +1013,7 @@ func (s *PortMappingService) GetUserPortMappings(userID uint, page, limit int, k
 		}
 
 		var providers []provider.Provider
-		if err := global.APP_DB.Where("id IN ?", providerIDs).Find(&providers).Error; err == nil {
+		if err := global.GetDB().Where("id IN ?", providerIDs).Find(&providers).Error; err == nil {
 			for _, prov := range providers {
 				providerMap[prov.ID] = prov
 			}
@@ -1022,7 +1022,7 @@ func (s *PortMappingService) GetUserPortMappings(userID uint, page, limit int, k
 
 	// 查询这些实例的端口映射
 	var allPorts []provider.Port
-	if err := global.APP_DB.Where("instance_id IN (?)", instanceIDs).
+	if err := global.GetDB().Where("instance_id IN (?)", instanceIDs).
 		Order("instance_id ASC, is_ssh DESC, created_at ASC").
 		Find(&allPorts).Error; err != nil {
 		global.APP_LOG.Error("获取端口映射失败", zap.Error(err))
@@ -1045,16 +1045,28 @@ func (s *PortMappingService) GetUserPortMappings(userID uint, page, limit int, k
 
 		// 分离SSH端口和其他端口
 		var sshPort *provider.Port
-		var otherPorts []provider.Port
-		var samePortMappings []int // 内外端口相同的映射
+		var samePortMappings []string   // 内外端口相同的映射
+		var mappedPortDisplays []string // 内外端口不同的映射
+		formatPortRange := func(start, end int) string {
+			if end > start && end > 0 {
+				return fmt.Sprintf("%d-%d", start, end)
+			}
+			return fmt.Sprintf("%d", start)
+		}
 
 		for _, port := range ports {
 			if port.IsSSH {
 				sshPort = &port
 			} else {
-				otherPorts = append(otherPorts, port)
-				if port.HostPort == port.GuestPort {
-					samePortMappings = append(samePortMappings, port.HostPort)
+				hostDisplay := formatPortRange(port.HostPort, port.HostPortEnd)
+				guestDisplay := formatPortRange(port.GuestPort, port.GuestPortEnd)
+				if port.HostPort == port.GuestPort && port.HostPortEnd == port.GuestPortEnd {
+					samePortMappings = append(samePortMappings, hostDisplay)
+				} else {
+					// Keep the host-to-guest direction explicit. Previously these
+					// mappings were appended to an unused slice and disappeared from
+					// the response entirely.
+					mappedPortDisplays = append(mappedPortDisplays, hostDisplay+":"+guestDisplay)
 				}
 			}
 		}
@@ -1066,15 +1078,12 @@ func (s *PortMappingService) GetUserPortMappings(userID uint, page, limit int, k
 		}
 
 		// 如果有其他内外端口相同的映射，用逗号分隔显示
-		if len(samePortMappings) > 0 {
-			portsStr := make([]string, len(samePortMappings))
-			for i, port := range samePortMappings {
-				portsStr[i] = fmt.Sprintf("%d", port)
-			}
+		displays := append(samePortMappings, mappedPortDisplays...)
+		if len(displays) > 0 {
 			if portDisplay != "" {
-				portDisplay += ", " + strings.Join(portsStr, ", ")
+				portDisplay += ", " + strings.Join(displays, ", ")
 			} else {
-				portDisplay = strings.Join(portsStr, ", ")
+				portDisplay = strings.Join(displays, ", ")
 			}
 		}
 
@@ -1149,7 +1158,7 @@ func (s *PortMappingService) GetUserPortMappings(userID uint, page, limit int, k
 // GetProviderPortUsage 获取Provider端口使用情况
 func (s *PortMappingService) GetProviderPortUsage(providerID uint) (map[string]interface{}, error) {
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在")
 	}
 
@@ -1157,7 +1166,7 @@ func (s *PortMappingService) GetProviderPortUsage(providerID uint) (map[string]i
 	var totalPorts, usedPorts int64
 	totalPorts = int64(providerInfo.PortRangeEnd - providerInfo.PortRangeStart + 1)
 
-	global.APP_DB.Model(&provider.Port{}).
+	global.GetDB().Model(&provider.Port{}).
 		Where("provider_id = ? AND status = 'active'", providerID).
 		Count(&usedPorts)
 

@@ -88,11 +88,11 @@ var hubStartupTime time.Time
 func MarkAgentProvidersOfflineOnStartup() {
 	hubStartupTime = time.Now()
 
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 
-	result := global.APP_DB.Model(&providerModel.Provider{}).
+	result := global.GetDB().Model(&providerModel.Provider{}).
 		Where("LOWER(connection_type) = ? AND LOWER(COALESCE(execution_rule, '')) <> ? AND agent_status = ?", "agent", "api_only", "online").
 		Updates(map[string]interface{}{
 			"agent_status":           "offline",
@@ -120,7 +120,7 @@ func GenerateAgentSecret(providerID uint) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", providerID).
 		Update("agent_secret", secret).Error; err != nil {
 		return "", err
@@ -134,7 +134,7 @@ func LookupProviderBySecret(secret string) (uint, error) {
 		return 0, fmt.Errorf("agent_secret 为空")
 	}
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("id").
+	if err := global.GetDB().Select("id").
 		Where("agent_secret = ? AND connection_type = ?", secret, "agent").
 		First(&provider).Error; err != nil {
 		return 0, fmt.Errorf("无效的 agent_secret")

@@ -20,7 +20,7 @@ func (s *Service) GetUserInstances(userID uint, req userModel.UserInstanceListRe
 	// 获取可显示的状态：隐藏删除/失败等终止状态，保留操作中过渡态，避免实例短暂从列表消失
 	displayableStatuses := constant.GetDisplayableStatuses()
 
-	query := global.APP_DB.Model(&providerModel.Instance{}).
+	query := global.GetDB().Model(&providerModel.Instance{}).
 		Where("user_id = ? AND deleted_at IS NULL AND status IN (?)", userID, displayableStatuses)
 
 	if req.Name != "" {
@@ -52,7 +52,7 @@ func (s *Service) GetUserInstances(userID uint, req userModel.UserInstanceListRe
 
 	var currentUser userModel.User
 	userTrafficLimited := false
-	if err := global.APP_DB.Select("traffic_limited").First(&currentUser, userID).Error; err == nil {
+	if err := global.GetDB().Select("traffic_limited").First(&currentUser, userID).Error; err == nil {
 		userTrafficLimited = currentUser.TrafficLimited
 	}
 
@@ -65,7 +65,7 @@ func (s *Service) GetUserInstances(userID uint, req userModel.UserInstanceListRe
 	// 批量查询所有实例的端口映射
 	var allPorts []providerModel.Port
 	if len(instanceIDs) > 0 {
-		if err := global.APP_DB.Where("instance_id IN ? AND status = 'active'", instanceIDs).
+		if err := global.GetDB().Where("instance_id IN ? AND status = 'active'", instanceIDs).
 			Order("instance_id, is_ssh DESC, created_at ASC").Find(&allPorts).Error; err != nil {
 			return nil, 0, fmt.Errorf("查询端口映射失败: %v", err)
 		}
@@ -89,7 +89,7 @@ func (s *Service) GetUserInstances(userID uint, req userModel.UserInstanceListRe
 
 	var providers []providerModel.Provider
 	if len(providerIDs) > 0 {
-		if err := global.APP_DB.Select("id, name, type, status, port_ip, endpoint, connection_type, network_type, traffic_quota_visible, traffic_limited").
+		if err := global.GetDB().Select("id, name, type, status, port_ip, endpoint, connection_type, network_type, traffic_quota_visible, traffic_limited").
 			Where("id IN ?", providerIDs).
 			Limit(1000).
 			Find(&providers).Error; err != nil {

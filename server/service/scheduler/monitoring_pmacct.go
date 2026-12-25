@@ -38,7 +38,7 @@ func (s *MonitoringSchedulerService) startPmacctCollection(ctx context.Context) 
 	global.APP_LOG.Info("启动pmacct流量数据收集任务")
 
 	// 等待数据库初始化
-	for global.APP_DB == nil {
+	for global.GetDB() == nil {
 		timer := time.NewTimer(10 * time.Second)
 		select {
 		case <-ctx.Done():
@@ -76,7 +76,7 @@ func (s *MonitoringSchedulerService) startPmacctCollection(ctx context.Context) 
 
 			// 从数据库查询有效的provider ID并清理已删除的
 			var validProviderIDs []uint
-			if err := global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).
+			if err := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).
 				Pluck("id", &validProviderIDs).Error; err == nil {
 				s.providerStateManager.CleanupDeleted(validProviderIDs)
 			}
@@ -93,7 +93,7 @@ func (s *MonitoringSchedulerService) startPmacctCollection(ctx context.Context) 
 				TrafficCollectBatchSize int
 			}
 
-			err := global.APP_DB.Model(&providerModel.Provider{}).
+			err := global.GetDB().Model(&providerModel.Provider{}).
 				Where("enable_traffic_control = ? AND (traffic_sync_method = ? OR traffic_sync_method = '' OR traffic_sync_method IS NULL)", true, "pmacct").
 				Select("id, name, traffic_collect_interval, traffic_collect_batch_size").
 				Find(&providers).Error
@@ -217,7 +217,7 @@ func (s *MonitoringSchedulerService) startInstanceRepairTask(ctx context.Context
 	global.APP_LOG.Info("启动实例状态修复任务")
 
 	// 等待数据库初始化
-	for global.APP_DB == nil {
+	for global.GetDB() == nil {
 		timer := time.NewTimer(10 * time.Second)
 		select {
 		case <-ctx.Done():
@@ -273,7 +273,7 @@ func (s *MonitoringSchedulerService) startPmacctResetTask(ctx context.Context) {
 	global.APP_LOG.Info("启动pmacct守护进程重置任务")
 
 	// 等待数据库初始化
-	for global.APP_DB == nil {
+	for global.GetDB() == nil {
 		timer := time.NewTimer(10 * time.Second)
 		select {
 		case <-s.stopChan:
@@ -313,7 +313,7 @@ func (s *MonitoringSchedulerService) startPmacctResetTask(ctx context.Context) {
 				Name string
 			}
 
-			if err := global.APP_DB.Model(&providerModel.Provider{}).
+			if err := global.GetDB().Model(&providerModel.Provider{}).
 				Where("enable_traffic_control = ?", true).
 				Select("id, name").
 				Find(&providers).Error; err != nil {
@@ -346,7 +346,7 @@ func (s *MonitoringSchedulerService) startPmacctResetTask(ctx context.Context) {
 
 				// 获取该Provider下所有启用监控的实例
 				var monitors []monitoringModel.PmacctMonitor
-				if err := global.APP_DB.WithContext(ctx).Where("provider_id = ? AND is_enabled = ?", p.ID, true).
+				if err := global.GetDB().WithContext(ctx).Where("provider_id = ? AND is_enabled = ?", p.ID, true).
 					Find(&monitors).Error; err != nil {
 					global.APP_LOG.Error("查询Provider监控实例失败",
 						zap.Uint("providerID", p.ID),
@@ -443,13 +443,13 @@ func (s *MonitoringSchedulerService) cleanupDeletedInstanceResetTime() {
 	}
 
 	// 然后尝试按数据库有效性清理（可选，允许失败）
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Debug("数据库未初始化，跳过数据库验证清理")
 		return
 	}
 
 	var validProviderIDs []uint
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Pluck("id", &validProviderIDs).Error; err != nil {
 		global.APP_LOG.Warn("查询有效Provider列表失败，跳过数据库验证清理", zap.Error(err))
 		return
@@ -514,7 +514,7 @@ func (s *MonitoringSchedulerService) collectProviderTrafficInBatches(ctx context
 	if batchSize <= 0 {
 		batchSize = 10
 	}
-	db := global.APP_DB.WithContext(ctx)
+	db := global.GetDB().WithContext(ctx)
 	// 获取该Provider下所有启用的监控实例（只查询需要的字段，避免加载所有数据）
 	var boundary struct {
 		Total int64

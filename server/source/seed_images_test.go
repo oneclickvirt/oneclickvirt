@@ -18,11 +18,13 @@ func TestParseDockerRuntimeImageURL(t *testing.T) {
 		name      string
 		osType    string
 		osVersion string
+		arch      string
 	}{
-		{"docker://spiritlhl/wds:10", "windows-10", "windows", "10"},
-		{"docker://spiritlhl/wds:2022", "windows-2022", "windows", "2022"},
-		{"docker://redroid/redroid:12.0.0-latest", "android-12.0.0-latest", "android", "12.0.0-latest"},
-		{"docker://dockurr/macos:15", "macos-15", "macos", "15"},
+		{"docker://spiritlhl/wds:10", "windows-10", "windows", "10", "amd64"},
+		{"docker://spiritlhl/wds:2022", "windows-2022", "windows", "2022", "amd64"},
+		{"docker://redroid/redroid:12.0.0-latest", "android-12.0.0-latest", "android", "12.0.0-latest", "multi"},
+		{"docker://ghcr.io/tiann/idroid:latest", "idroid-latest", "ios", "latest", "arm64"},
+		{"docker://dockurr/macos:15", "macos-15", "macos", "15", "amd64"},
 	}
 
 	for _, tt := range tests {
@@ -30,7 +32,7 @@ func TestParseDockerRuntimeImageURL(t *testing.T) {
 		if got == nil {
 			t.Fatalf("parseImageURL(%q) returned nil", tt.url)
 		}
-		if got.ProviderType != "docker" || got.InstanceType != "container" || got.Architecture != "amd64" {
+		if got.ProviderType != "docker" || got.InstanceType != "container" || got.Architecture != tt.arch {
 			t.Fatalf("parseImageURL(%q) provider/type/arch = %s/%s/%s", tt.url, got.ProviderType, got.InstanceType, got.Architecture)
 		}
 		if got.Name != tt.name || got.OSType != tt.osType || got.OSVersion != tt.osVersion {
@@ -43,10 +45,11 @@ func TestDockerRuntimeImagesDefaultInactiveAndHighRequirement(t *testing.T) {
 	images := buildDesiredSystemImages([]string{
 		"docker://spiritlhl/wds:2022",
 		"docker://redroid/redroid:12.0.0-latest",
+		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://dockurr/macos:15",
 	})
-	if len(images) != 3 {
-		t.Fatalf("len(images) = %d, want 3", len(images))
+	if len(images) != 5 {
+		t.Fatalf("len(images) = %d, want 5 (including both Redroid architectures)", len(images))
 	}
 
 	for _, img := range images {
@@ -62,9 +65,33 @@ func TestDockerRuntimeImagesDefaultInactiveAndHighRequirement(t *testing.T) {
 			if img.MinMemoryMB < 2048 || img.MinDiskMB < 15360 {
 				t.Fatalf("%s requirement = %d/%d, want Android runtime limits", img.Name, img.MinMemoryMB, img.MinDiskMB)
 			}
+			if img.Architecture != "amd64" && img.Architecture != "arm64" {
+				t.Fatalf("%s architecture = %s, want amd64 or arm64", img.Name, img.Architecture)
+			}
+		case "ios":
+			if img.Architecture != "arm64" || img.MinMemoryMB < 8192 || img.MinDiskMB < 40960 {
+				t.Fatalf("%s requirement = arch:%s memory:%d disk:%d, want arm64 and iDroid limits", img.Name, img.Architecture, img.MinMemoryMB, img.MinDiskMB)
+			}
 		default:
 			t.Fatalf("unexpected OS type: %s", img.OSType)
 		}
+	}
+}
+
+func TestRedroidMultiArchitectureRows(t *testing.T) {
+	images := buildDesiredSystemImages([]string{"docker://redroid/redroid:12.0.0-latest"})
+	if len(images) != 2 {
+		t.Fatalf("Redroid rows = %d, want 2: %#v", len(images), images)
+	}
+	seen := map[string]bool{}
+	for _, image := range images {
+		if image.ProviderType != "docker" || image.InstanceType != "container" || image.OSType != "android" {
+			t.Fatalf("unexpected Redroid identity: %#v", image)
+		}
+		seen[image.Architecture] = true
+	}
+	if !seen["amd64"] || !seen["arm64"] {
+		t.Fatalf("Redroid architectures = %#v, want amd64 and arm64", seen)
 	}
 }
 
@@ -227,6 +254,7 @@ func TestDefaultImageURLsIncludeDockerRuntimeRefs(t *testing.T) {
 		"docker://redroid/redroid:10.0.0-latest",
 		"docker://redroid/redroid:11.0.0-latest",
 		"docker://redroid/redroid:12.0.0-latest",
+		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://dockurr/macos:11",
 		"docker://dockurr/macos:12",
 		"docker://dockurr/macos:13",
@@ -254,6 +282,7 @@ func TestMergeDefaultImageURLsBackfillsNewBuiltInTypes(t *testing.T) {
 	for _, want := range []string{
 		"docker://spiritlhl/wds:2022",
 		"docker://redroid/redroid:12.0.0-latest",
+		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://dockurr/macos:15",
 		"https://download.testip.xyz/Windows-VirtIO/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
 	} {

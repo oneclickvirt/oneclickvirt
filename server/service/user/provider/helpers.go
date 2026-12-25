@@ -108,7 +108,7 @@ func (s *Service) delayedDeleteFailedInstance(instanceID uint) {
 
 func (s *Service) cleanupFailedInstanceDirect(instanceID uint) error {
 	var instance providerModel.Instance
-	if err := global.APP_DB.Unscoped().First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().Unscoped().First(&instance, instanceID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -146,7 +146,7 @@ func (s *Service) cleanupFailedInstanceDirect(instanceID uint) error {
 	}
 
 	agentCtx, agentCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	agentLifecycle.OnInstanceDeleted(agentCtx, global.APP_DB, instance.ID)
+	agentLifecycle.OnInstanceDeleted(agentCtx, global.GetDB(), instance.ID)
 	agentCancel()
 
 	firewall.CleanupInstanceApplications(instance.ID)
@@ -165,7 +165,7 @@ func (s *Service) cleanupFailedInstanceDirect(instanceID uint) error {
 			zap.Error(domainErr))
 	}
 
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		var freshStatus struct{ Status string }
 		if err := tx.Model(&providerModel.Instance{}).Unscoped().
 			Select("status").Where("id = ?", instance.ID).
@@ -241,7 +241,7 @@ func (s *Service) cleanupFailedInstanceDirect(instanceID uint) error {
 		return err
 	}
 
-	if err := global.APP_DB.Model(&providerModel.ProviderIPv4Pool{}).
+	if err := global.GetDB().Model(&providerModel.ProviderIPv4Pool{}).
 		Where("instance_id = ?", instance.ID).
 		Updates(map[string]interface{}{"is_allocated": false, "instance_id": nil}).Error; err != nil {
 		global.APP_LOG.Warn("直接清理失败实例IPv4池地址失败",
@@ -264,7 +264,7 @@ func (s *Service) cleanupFailedInstanceDirect(instanceID uint) error {
 func (s *Service) executeAdminDeleteInstance(instanceID uint, taskService interfaces.TaskServiceInterface) error {
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
@@ -278,7 +278,7 @@ func (s *Service) executeAdminDeleteInstance(instanceID uint, taskService interf
 
 	// 检查是否已有进行中的删除任务
 	var existingTask adminModel.Task
-	if err := global.APP_DB.Where("instance_id = ? AND task_type = 'delete' AND status IN ('pending', 'processing', 'running', 'cancelling')", instance.ID).First(&existingTask).Error; err == nil {
+	if err := global.GetDB().Where("instance_id = ? AND task_type = 'delete' AND status IN ('pending', 'processing', 'running', 'cancelling')", instance.ID).First(&existingTask).Error; err == nil {
 		return nil
 	}
 

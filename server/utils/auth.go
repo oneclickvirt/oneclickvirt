@@ -24,8 +24,8 @@ func GetJWTKey() string {
 	}
 
 	// 使用全局缓存的密钥（从数据库加载）
-	if global.APP_JWT_SECRET != "" {
-		return global.APP_JWT_SECRET
+	if key := global.GetJWTSecret(); key != "" {
+		return key
 	}
 
 	// 兜底使用配置文件中的密钥

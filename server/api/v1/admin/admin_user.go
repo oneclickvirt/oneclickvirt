@@ -396,9 +396,7 @@ func ResetUserPassword(c *gin.Context) {
 	}
 
 	var req admin.ResetUserPasswordRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		// 由于不再需要密码参数，这里可以忽略绑定错误
-	}
+	_ = c.ShouldBindJSON(&req) // request body is intentionally optional
 
 	userService := user.NewService()
 	newPassword, err := userService.ResetUserPassword(uint(userID))
@@ -443,9 +441,7 @@ func ResetUserPasswordAndNotify(c *gin.Context) {
 	}
 
 	var req admin.ResetUserPasswordRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		// 由于不再需要密码参数，这里可以忽略绑定错误
-	}
+	_ = c.ShouldBindJSON(&req) // request body is intentionally optional
 
 	userService := user.NewService()
 	err = userService.ResetUserPasswordAndNotify(uint(userID))

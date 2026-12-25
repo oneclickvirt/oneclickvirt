@@ -154,8 +154,8 @@ func (s *MonitoringService) getDatabaseStats() system.DatabaseStats {
 		Uptime: time.Since(startTime).String(),
 	}
 
-	if global.APP_DB != nil {
-		sqlDB, err := global.APP_DB.DB()
+	if global.GetDB() != nil {
+		sqlDB, err := global.GetDB().DB()
 		if err == nil {
 			stats.Connections = sqlDB.Stats().OpenConnections
 			stats.MaxConnections = sqlDB.Stats().MaxOpenConnections
@@ -184,11 +184,11 @@ func (s *MonitoringService) getRuntimeStats() system.RuntimeStats {
 
 // checkDatabaseHealth 检查数据库健康状态
 func (s *MonitoringService) checkDatabaseHealth() string {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return "unhealthy"
 	}
 
-	sqlDB, err := global.APP_DB.DB()
+	sqlDB, err := global.GetDB().DB()
 	if err != nil {
 		return "unhealthy"
 	}
@@ -318,11 +318,11 @@ func (s *MonitoringService) readSystemLogs(level string, limit, offset int) ([]m
 }
 
 func (s *MonitoringService) queryOperationLogs(userID, action, startTimeValue, endTimeValue string, limit, offset int) ([]map[string]interface{}, int64, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, 0, fmt.Errorf("database is not initialized")
 	}
 
-	db := global.APP_DB.Model(&adminModel.AuditLog{})
+	db := global.GetDB().Model(&adminModel.AuditLog{})
 	if parsedUserID, ok := parseUintFilter(userID); ok {
 		db = db.Where("user_id = ?", parsedUserID)
 	}

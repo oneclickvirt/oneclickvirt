@@ -36,7 +36,7 @@ func (s *AuthService) ForgotPassword(req auth.ForgotPasswordRequest) error {
 
 	// 查询用户
 	var user userModel.User
-	query := global.APP_DB.Where("email = ?", req.Email)
+	query := global.GetDB().Where("email = ?", req.Email)
 	if req.UserType != "" {
 		query = query.Where("user_type = ?", req.UserType)
 	}
@@ -82,7 +82,7 @@ func (s *AuthService) ForgotPassword(req auth.ForgotPasswordRequest) error {
 func (s *AuthService) ResetPassword(token, newPassword string) error {
 	// 获取用户信息（在事务外做密码强度验证，避免长事务）
 	var passwordReset userModel.PasswordReset
-	err := global.APP_DB.Where("token = ? AND expires_at > ?", token, time.Now()).First(&passwordReset).Error
+	err := global.GetDB().Where("token = ? AND expires_at > ?", token, time.Now()).First(&passwordReset).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return errors.New("重置链接无效或已过期")
@@ -91,7 +91,7 @@ func (s *AuthService) ResetPassword(token, newPassword string) error {
 	}
 
 	var user userModel.User
-	if err := global.APP_DB.Where("uuid = ?", passwordReset.UserUUID).First(&user).Error; err != nil {
+	if err := global.GetDB().Where("uuid = ?", passwordReset.UserUUID).First(&user).Error; err != nil {
 		return err
 	}
 
@@ -127,7 +127,7 @@ func (s *AuthService) ResetPassword(token, newPassword string) error {
 // ResetPasswordWithToken 使用令牌重置密码（自动生成新密码并发送到用户通信渠道）
 func (s *AuthService) ResetPasswordWithToken(token string) error {
 	var passwordReset userModel.PasswordReset
-	err := global.APP_DB.Where("token = ? AND expires_at > ?", token, time.Now()).First(&passwordReset).Error
+	err := global.GetDB().Where("token = ? AND expires_at > ?", token, time.Now()).First(&passwordReset).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return errors.New("重置链接无效或已过期")
@@ -137,7 +137,7 @@ func (s *AuthService) ResetPasswordWithToken(token string) error {
 
 	// 获取用户信息
 	var user userModel.User
-	if err := global.APP_DB.Where("uuid = ?", passwordReset.UserUUID).First(&user).Error; err != nil {
+	if err := global.GetDB().Where("uuid = ?", passwordReset.UserUUID).First(&user).Error; err != nil {
 		return err
 	}
 
@@ -285,7 +285,7 @@ func (s *AuthService) sendPasswordBySMS(phone, username, newPassword string) err
 // ChangePassword 修改密码
 func (s *AuthService) ChangePassword(userID uint, oldPassword, newPassword string) error {
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return errors.New("用户不存在")
 	}
 	// 验证旧密码
@@ -298,7 +298,7 @@ func (s *AuthService) ChangePassword(userID uint, oldPassword, newPassword strin
 		return err
 	}
 	// 更新密码
-	if err := global.APP_DB.Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
+	if err := global.GetDB().Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
 		return err
 	}
 	cache.GetUserCacheService().InvalidateUserCache(user.ID)

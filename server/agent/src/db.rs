@@ -4,6 +4,16 @@ use rusqlite::{Connection, params};
 pub const AUTO_CLEANUP_SECONDS: i64 = 30 * 24 * 60 * 60;
 pub const RESOURCE_RETENTION_SECONDS: i64 = 24 * 60 * 60; // 24 hours
 
+// SQLite INTEGER is signed 64-bit. Keep unsigned traffic counters in memory
+// and convert only at the database boundary for rusqlite 0.44.
+pub(crate) fn sqlite_i64(value: u64) -> i64 {
+    value.min(i64::MAX as u64) as i64
+}
+
+pub(crate) fn sqlite_u64(value: i64) -> u64 {
+    value.max(0) as u64
+}
+
 pub fn init_db(conn: &Connection) -> Result<(), ApiError> {
     conn.execute("PRAGMA foreign_keys = ON", [])
         .map_err(|e| ApiError::internal(format!("sqlite pragma error: {e}")))?;

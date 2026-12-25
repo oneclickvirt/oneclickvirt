@@ -174,7 +174,7 @@ func init() {
 // Reverse Agent domain routes use the authenticated WebSocket API directly.
 func getAgentClient(providerID uint) *agent.Client {
 	var p providerModel.Provider
-	if err := global.APP_DB.First(&p, providerID).Error; err != nil {
+	if err := global.GetDB().First(&p, providerID).Error; err != nil {
 		return nil
 	}
 	return getAgentClientForProvider(p)
@@ -188,7 +188,7 @@ func getAgentClientForProvider(p providerModel.Provider) *agent.Client {
 	if p.AgentSecret == "" {
 		return nil
 	}
-	config, err := agent.GetMonitoringConfig(global.APP_DB, providerID)
+	config, err := agent.GetMonitoringConfig(global.GetDB(), providerID)
 	if err != nil {
 		return nil
 	}
@@ -323,7 +323,7 @@ func applyValidatedDomainProxy(domain *domainModel.Domain, client *agent.Client)
 	if err != nil {
 		domain.Status = "error"
 		domain.ErrorMsg = fmt.Sprintf("agent proxy error: %v", err)
-		updateErr := global.APP_DB.Model(domain).Updates(map[string]interface{}{
+		updateErr := global.GetDB().Model(domain).Updates(map[string]interface{}{
 			"status":    "error",
 			"error_msg": domain.ErrorMsg,
 		}).Error
@@ -336,7 +336,7 @@ func applyValidatedDomainProxy(domain *domainModel.Domain, client *agent.Client)
 	}
 	domain.Status = "active"
 	domain.ErrorMsg = ""
-	updateErr := global.APP_DB.Model(domain).Updates(map[string]interface{}{
+	updateErr := global.GetDB().Model(domain).Updates(map[string]interface{}{
 		"status":    "active",
 		"error_msg": "",
 	}).Error
@@ -355,7 +355,7 @@ func removeDomainProxy(domain *domainModel.Domain) error {
 	client := getAgentClient(domain.ProviderID)
 	if client == nil {
 		var provider providerModel.Provider
-		if err := global.APP_DB.Select("connection_type", "execution_rule").First(&provider, domain.ProviderID).Error; err == nil && !provider.IsReverseAgent() {
+		if err := global.GetDB().Select("connection_type", "execution_rule").First(&provider, domain.ProviderID).Error; err == nil && !provider.IsReverseAgent() {
 			// Legacy records created before Agent-only domain binding have no
 			// controller-side route to remove. They can be deleted safely.
 			return nil
@@ -373,7 +373,7 @@ func markDomainProxyDeletionPending(domain *domainModel.Domain, cause error) err
 	if cause != nil {
 		message = fmt.Sprintf("%s: %v", message, cause)
 	}
-	if err := global.APP_DB.Model(domain).Updates(map[string]interface{}{
+	if err := global.GetDB().Model(domain).Updates(map[string]interface{}{
 		"status":    domainStatusDeleting,
 		"error_msg": message,
 	}).Error; err != nil {
@@ -388,7 +388,7 @@ func markDomainProxyDeletionPending(domain *domainModel.Domain, cause error) err
 // GetUserDomains 获取用户域名列表
 func (s *Service) GetUserDomains(userID uint) ([]domainModel.Domain, error) {
 	var domains []domainModel.Domain
-	err := global.APP_DB.Where("user_id = ?", userID).Find(&domains).Error
+	err := global.GetDB().Where("user_id = ?", userID).Find(&domains).Error
 	return domains, err
 }
 
@@ -422,12 +422,12 @@ func (s *Service) CreateDomain(userID uint, req *CreateDomainRequest) (*domainMo
 	}
 	// 验证实例归属
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", req.InstanceID, userID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", req.InstanceID, userID).First(&instance).Error; err != nil {
 		return nil, fmt.Errorf("实例不存在或无权限")
 	}
 	// 检查节点是否开启了域名绑定
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&provider, instance.ProviderID).Error; err != nil {
 		return nil, fmt.Errorf("节点不存在")
 	}
 	if err := ensureDomainProxyProvider(&provider); err != nil {
@@ -470,7 +470,7 @@ func (s *Service) CreateDomain(userID uint, req *CreateDomainRequest) (*domainMo
 		HasCert:        req.SSLCertContent != "" && req.SSLKeyContent != "",
 		Status:         "active",
 	}
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 检查配额
 		var count int64
 		if err := tx.Model(&domainModel.Domain{}).Where("user_id = ? AND provider_id = ?", userID, provider.ID).Count(&count).Error; err != nil {
@@ -511,7 +511,7 @@ func (s *Service) CreateDomain(userID uint, req *CreateDomainRequest) (*domainMo
 func (s *Service) DeleteDomain(userID, domainID uint) error {
 	// Fetch domain first for agent cleanup
 	var domain domainModel.Domain
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", domainID, userID).First(&domain).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", domainID, userID).First(&domain).Error; err != nil {
 		return fmt.Errorf("域名绑定不存在或无权限")
 	}
 	unlockProvider := lockDomainProxyProviders(domain.ProviderID)
@@ -532,7 +532,7 @@ func (s *Service) DeleteDomain(userID, domainID uint) error {
 	}
 
 	// 硬删除：確保域名可被重新注册
-	if err := global.APP_DB.Delete(&domain).Error; err != nil {
+	if err := global.GetDB().Delete(&domain).Error; err != nil {
 		markDomainProxyDeletionPending(&domain, err)
 		return err
 	}
@@ -541,7 +541,7 @@ func (s *Service) DeleteDomain(userID, domainID uint) error {
 
 func (s *Service) GetInstanceDomains(instanceID uint) ([]domainModel.Domain, error) {
 	var domains []domainModel.Domain
-	err := global.APP_DB.Where("instance_id = ?", instanceID).Find(&domains).Error
+	err := global.GetDB().Where("instance_id = ?", instanceID).Find(&domains).Error
 	return domains, err
 }
 
@@ -593,7 +593,7 @@ func (s *Service) removeDomainProxies(domains []domainModel.Domain, strict bool)
 		if domain.ID == 0 {
 			continue
 		}
-		if err := global.APP_DB.Where("id = ?", domain.ID).Delete(&domainModel.Domain{}).Error; err != nil {
+		if err := global.GetDB().Where("id = ?", domain.ID).Delete(&domainModel.Domain{}).Error; err != nil {
 			_ = markDomainProxyDeletionPending(domain, err)
 			global.APP_LOG.Warn("删除已清理域名记录失败",
 				zap.Uint("domainID", domain.ID),
@@ -612,7 +612,7 @@ func (s *Service) removeDomainProxies(domains []domainModel.Domain, strict bool)
 			if domain.ID == 0 {
 				continue
 			}
-			if err := global.APP_DB.Where("id = ?", domain.ID).Delete(&domainModel.Domain{}).Error; err != nil {
+			if err := global.GetDB().Where("id = ?", domain.ID).Delete(&domainModel.Domain{}).Error; err != nil {
 				_ = markDomainProxyDeletionPending(domain, err)
 				return err
 			}
@@ -640,7 +640,7 @@ func (s *Service) UpdateDomain(userID, domainID uint, req *UpdateDomainRequest) 
 		return fmt.Errorf("更新参数不能为空")
 	}
 	var domain domainModel.Domain
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", domainID, userID).First(&domain).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", domainID, userID).First(&domain).Error; err != nil {
 		return fmt.Errorf("域名绑定不存在或无权限")
 	}
 	unlockProvider := lockDomainProxyProviders(domain.ProviderID)
@@ -655,7 +655,7 @@ func (s *Service) UpdateDomain(userID, domainID uint, req *UpdateDomainRequest) 
 		return fmt.Errorf("域名代理正在清理，请等待清理完成")
 	}
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, domain.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&provider, domain.ProviderID).Error; err != nil {
 		return fmt.Errorf("节点不存在")
 	}
 	if err := ensureDomainProxyProvider(&provider); err != nil {
@@ -708,11 +708,11 @@ func (s *Service) UpdateDomain(userID, domainID uint, req *UpdateDomainRequest) 
 		updates["ownership_verified"] = true
 	}
 
-	if err := global.APP_DB.Model(&domain).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Model(&domain).Updates(updates).Error; err != nil {
 		return err
 	}
 
-	if err := global.APP_DB.First(&domain, domain.ID).Error; err != nil {
+	if err := global.GetDB().First(&domain, domain.ID).Error; err != nil {
 		return err
 	}
 	if err := applyDomainProxy(&domain); err != nil {
@@ -728,11 +728,11 @@ func (s *Service) UpdateDomain(userID, domainID uint, req *UpdateDomainRequest) 
 // AdminGetAllDomains 管理员获取所有域名(支持按节点过滤)
 func (s *Service) AdminGetAllDomains(ownerAdminID uint) ([]domainModel.Domain, error) {
 	var domains []domainModel.Domain
-	query := global.APP_DB.Model(&domainModel.Domain{})
+	query := global.GetDB().Model(&domainModel.Domain{})
 	if ownerAdminID > 0 {
 		// 普通管理员只看自己节点的域名
 		var providerIDs []uint
-		global.APP_DB.Model(&providerModel.Provider{}).Where("owner_admin_id = ?", ownerAdminID).Pluck("id", &providerIDs)
+		global.GetDB().Model(&providerModel.Provider{}).Where("owner_admin_id = ?", ownerAdminID).Pluck("id", &providerIDs)
 		if len(providerIDs) == 0 {
 			return domains, nil
 		}
@@ -753,7 +753,7 @@ func (s *Service) AdminGetDomainList(ownerAdminID uint, req AdminDomainListReque
 		req.PageSize = 10
 	}
 
-	query := global.APP_DB.Table("domains AS d").
+	query := global.GetDB().Table("domains AS d").
 		Joins("LEFT JOIN users AS u ON u.id = d.user_id").
 		Joins("LEFT JOIN instances AS i ON i.id = d.instance_id").
 		Joins("LEFT JOIN providers AS p ON p.id = d.provider_id")
@@ -820,7 +820,7 @@ func (s *Service) ensureAdminCanAccessDomain(domain *domainModel.Domain, ownerAd
 		return nil
 	}
 	var count int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ? AND owner_admin_id = ?", domain.ProviderID, ownerAdminID).
 		Count(&count).Error; err != nil {
 		return err
@@ -835,7 +835,7 @@ func (s *Service) ensureAdminCanAccessDomain(domain *domainModel.Domain, ownerAd
 // ownerAdminID > 0 时校验域名所在节点是否属于该管理员（普通管理员隔离）
 func (s *Service) AdminDeleteDomain(domainID, ownerAdminID uint) error {
 	var domain domainModel.Domain
-	if err := global.APP_DB.First(&domain, domainID).Error; err != nil {
+	if err := global.GetDB().First(&domain, domainID).Error; err != nil {
 		return fmt.Errorf("域名不存在")
 	}
 	unlockProvider := lockDomainProxyProviders(domain.ProviderID)
@@ -851,7 +851,7 @@ func (s *Service) AdminDeleteDomain(domainID, ownerAdminID uint) error {
 			markDomainProxyDeletionPending(&domain, err)
 			return fmt.Errorf("域名代理尚未清理，已保留记录供重试: %w", err)
 		}
-		if err := global.APP_DB.Delete(&domain).Error; err != nil {
+		if err := global.GetDB().Delete(&domain).Error; err != nil {
 			markDomainProxyDeletionPending(&domain, err)
 			return err
 		}
@@ -865,7 +865,7 @@ func (s *Service) AdminDeleteDomain(domainID, ownerAdminID uint) error {
 		return fmt.Errorf("域名代理尚未清理，已保留记录供重试: %w", err)
 	}
 	// 硬删除：确保域名可被重新注册
-	if err := global.APP_DB.Delete(&domain).Error; err != nil {
+	if err := global.GetDB().Delete(&domain).Error; err != nil {
 		markDomainProxyDeletionPending(&domain, err)
 		return err
 	}
@@ -877,7 +877,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 		return fmt.Errorf("更新参数不能为空")
 	}
 	var domain domainModel.Domain
-	if err := global.APP_DB.First(&domain, domainID).Error; err != nil {
+	if err := global.GetDB().First(&domain, domainID).Error; err != nil {
 		return fmt.Errorf("域名不存在")
 	}
 	if err := s.ensureAdminCanAccessDomain(&domain, ownerAdminID); err != nil {
@@ -888,7 +888,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 	targetProviderID := domain.ProviderID
 	if req.InstanceID > 0 && req.InstanceID != domain.InstanceID {
 		var targetInstance providerModel.Instance
-		if err := global.APP_DB.Select("provider_id").First(&targetInstance, req.InstanceID).Error; err != nil {
+		if err := global.GetDB().Select("provider_id").First(&targetInstance, req.InstanceID).Error; err != nil {
 			return fmt.Errorf("实例不存在")
 		}
 		targetProviderID = targetInstance.ProviderID
@@ -909,7 +909,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 	updates := map[string]interface{}{}
 	providerChanged := false
 	var targetProvider providerModel.Provider
-	if err := global.APP_DB.First(&targetProvider, targetProviderID).Error; err != nil {
+	if err := global.GetDB().First(&targetProvider, targetProviderID).Error; err != nil {
 		return fmt.Errorf("节点不存在")
 	}
 	if err := ensureDomainProxyProvider(&targetProvider); err != nil {
@@ -918,12 +918,12 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 
 	if req.InstanceID > 0 && req.InstanceID != domain.InstanceID {
 		var instance providerModel.Instance
-		if err := global.APP_DB.First(&instance, req.InstanceID).Error; err != nil {
+		if err := global.GetDB().First(&instance, req.InstanceID).Error; err != nil {
 			return fmt.Errorf("实例不存在")
 		}
 		if ownerAdminID > 0 {
 			var providerCount int64
-			if err := global.APP_DB.Model(&providerModel.Provider{}).
+			if err := global.GetDB().Model(&providerModel.Provider{}).
 				Where("id = ? AND owner_admin_id = ?", instance.ProviderID, ownerAdminID).
 				Count(&providerCount).Error; err != nil {
 				return err
@@ -936,7 +936,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 			return fmt.Errorf("实例归属已改变，请刷新后重试")
 		}
 		providerChanged = targetProviderID != domain.ProviderID
-		if err := global.APP_DB.First(&targetProvider, targetProviderID).Error; err != nil {
+		if err := global.GetDB().First(&targetProvider, targetProviderID).Error; err != nil {
 			return fmt.Errorf("节点不存在")
 		}
 		if err := ensureDomainProxyProvider(&targetProvider); err != nil {
@@ -947,7 +947,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 			return fmt.Errorf("读取节点域名配置失败: %w", err)
 		}
 		var count int64
-		if err := global.APP_DB.Model(&domainModel.Domain{}).
+		if err := global.GetDB().Model(&domainModel.Domain{}).
 			Where("user_id = ? AND provider_id = ? AND id <> ?", instance.UserID, instance.ProviderID, domain.ID).
 			Count(&count).Error; err != nil {
 			return fmt.Errorf("查询域名配额失败: %w", err)
@@ -970,7 +970,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 			return fmt.Errorf("域名长度不能超过253个字符")
 		}
 		var existing int64
-		if err := global.APP_DB.Model(&domainModel.Domain{}).
+		if err := global.GetDB().Model(&domainModel.Domain{}).
 			Where("domain_name = ? AND id <> ?", domainName, domain.ID).
 			Count(&existing).Error; err != nil {
 			return fmt.Errorf("查询域名唯一性失败: %w", err)
@@ -1079,7 +1079,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 		}
 	}
 
-	if err := global.APP_DB.Model(&domain).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Model(&domain).Updates(updates).Error; err != nil {
 		if routeChanged && oldClient != nil {
 			if restoreErr := applyValidatedDomainProxy(&oldDomain, oldClient); restoreErr != nil {
 				global.APP_LOG.Warn("管理员更新域名回滚旧代理失败",
@@ -1089,7 +1089,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 		}
 		return err
 	}
-	if err := global.APP_DB.First(&domain, domain.ID).Error; err != nil {
+	if err := global.GetDB().First(&domain, domain.ID).Error; err != nil {
 		return err
 	}
 	if err := applyDomainProxy(&domain); err != nil {
@@ -1101,7 +1101,7 @@ func (s *Service) AdminUpdateDomain(domainID, ownerAdminID uint, req *AdminUpdat
 
 func (s *Service) AdminSyncDomainProxy(domainID, ownerAdminID uint) error {
 	var domain domainModel.Domain
-	if err := global.APP_DB.First(&domain, domainID).Error; err != nil {
+	if err := global.GetDB().First(&domain, domainID).Error; err != nil {
 		return fmt.Errorf("域名不存在")
 	}
 	unlockProvider := lockDomainProxyProviders(domain.ProviderID)
@@ -1124,10 +1124,10 @@ func (s *Service) AdminSyncDomainProxy(domainID, ownerAdminID uint) error {
 // GetDomainConfig 获取节点域名配置
 func (s *Service) GetDomainConfig(providerID uint) (*domainModel.DomainConfig, error) {
 	var config domainModel.DomainConfig
-	err := global.APP_DB.Where("provider_id = ?", providerID).First(&config).Error
+	err := global.GetDB().Where("provider_id = ?", providerID).First(&config).Error
 	if err == gorm.ErrRecordNotFound {
 		var provider providerModel.Provider
-		if dbErr := global.APP_DB.Select("enable_domain_binding").First(&provider, providerID).Error; dbErr != nil {
+		if dbErr := global.GetDB().Select("enable_domain_binding").First(&provider, providerID).Error; dbErr != nil {
 			if errors.Is(dbErr, gorm.ErrRecordNotFound) {
 				return nil, fmt.Errorf("节点不存在")
 			}
@@ -1165,12 +1165,12 @@ func (s *Service) UpdateDomainConfig(providerID uint, req *UpdateDomainConfigReq
 	}
 
 	var config domainModel.DomainConfig
-	err = global.APP_DB.Where("provider_id = ?", providerID).First(&config).Error
+	err = global.GetDB().Where("provider_id = ?", providerID).First(&config).Error
 	if err != nil && err != gorm.ErrRecordNotFound {
 		return err
 	}
 
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		var providerCount int64
 		if err := tx.Model(&providerModel.Provider{}).
 			Where("id = ?", providerID).
@@ -1263,7 +1263,7 @@ func (s *Service) SyncProviderDomainProxies(providerID uint) (*SyncDomainProxies
 
 func (s *Service) getVisibleDomainProviderIDs(ownerAdminID uint) ([]uint, error) {
 	var providerIDs []uint
-	query := global.APP_DB.Model(&providerModel.Provider{})
+	query := global.GetDB().Model(&providerModel.Provider{})
 	if ownerAdminID > 0 {
 		query = query.Where("owner_admin_id = ?", ownerAdminID)
 	}
@@ -1275,7 +1275,7 @@ func (s *Service) getVisibleDomainProviderIDs(ownerAdminID uint) ([]uint, error)
 
 func (s *Service) getProviderDomains(providerID uint) ([]domainModel.Domain, error) {
 	var domains []domainModel.Domain
-	if err := global.APP_DB.Where("provider_id = ?", providerID).Find(&domains).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ?", providerID).Find(&domains).Error; err != nil {
 		return nil, err
 	}
 	return domains, nil
@@ -1377,7 +1377,7 @@ func (s *Service) syncProviderDomainProxyRows(providerID uint, domains []domainM
 				zap.Error(err))
 			continue
 		}
-		if err := global.APP_DB.Delete(domain).Error; err != nil {
+		if err := global.GetDB().Delete(domain).Error; err != nil {
 			result.Failed++
 			_ = markDomainProxyDeletionPending(domain, err)
 			global.APP_LOG.Warn("删除已清理域名记录失败",
@@ -1489,7 +1489,7 @@ func markDomainProxyActive(domain *domainModel.Domain) {
 		return
 	}
 	domain.ErrorMsg = ""
-	if err := global.APP_DB.Model(domain).Updates(map[string]interface{}{
+	if err := global.GetDB().Model(domain).Updates(map[string]interface{}{
 		"status":    "active",
 		"error_msg": "",
 	}).Error; err != nil {
@@ -1549,7 +1549,7 @@ func rejectDomainProxy(domain *domainModel.Domain, cause error) error {
 
 func rejectDomainProxyWithClient(domain *domainModel.Domain, cause error, client *agent.Client) error {
 	domain.Status, domain.ErrorMsg = "error", cause.Error()
-	if err := global.APP_DB.Model(domain).Updates(map[string]interface{}{"status": "error", "error_msg": cause.Error()}).Error; err != nil {
+	if err := global.GetDB().Model(domain).Updates(map[string]interface{}{"status": "error", "error_msg": cause.Error()}).Error; err != nil {
 		return fmt.Errorf("%v: %w", cause, err)
 	}
 	var err error
@@ -1568,7 +1568,7 @@ func rejectDomainProxyWithClient(domain *domainModel.Domain, cause error, client
 // and assigned to another tenant. The desired rows remain available for reset.
 func (s *Service) SuspendInstanceDomains(instanceID uint) error {
 	var providerIDs []uint
-	if err := global.APP_DB.Model(&domainModel.Domain{}).
+	if err := global.GetDB().Model(&domainModel.Domain{}).
 		Where("instance_id = ?", instanceID).
 		Distinct("provider_id").Pluck("provider_id", &providerIDs).Error; err != nil {
 		return err
@@ -1576,7 +1576,7 @@ func (s *Service) SuspendInstanceDomains(instanceID uint) error {
 	unlockProviders := lockDomainProxyProviders(providerIDs...)
 	defer unlockProviders()
 	var domains []domainModel.Domain
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).Find(&domains).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).Find(&domains).Error; err != nil {
 		return err
 	}
 	lockedProviders := make(map[uint]struct{}, len(providerIDs))
@@ -1621,7 +1621,7 @@ func (s *Service) SuspendInstanceDomains(instanceID uint) error {
 		for _, domain := range activeDomains {
 			ids = append(ids, domain.ID)
 		}
-		if err := global.APP_DB.Model(&domainModel.Domain{}).
+		if err := global.GetDB().Model(&domainModel.Domain{}).
 			Where("id IN ? AND instance_id = ? AND status IN ?", ids, instanceID, []string{"active", "error"}).
 			Update("status", "pending").Error; err != nil {
 			return fmt.Errorf("保存域名暂停状态失败: %w", restoreActiveRoutes(err))
@@ -1643,7 +1643,7 @@ func (s *Service) RestoreInstanceDomainsAfterDeleteFailure(instanceID uint) erro
 
 func (s *Service) restoreInstanceDomains(instanceID uint, allowBusy bool) error {
 	var providerIDs []uint
-	if err := global.APP_DB.Model(&domainModel.Domain{}).
+	if err := global.GetDB().Model(&domainModel.Domain{}).
 		Where("instance_id = ?", instanceID).
 		Distinct("provider_id").Pluck("provider_id", &providerIDs).Error; err != nil {
 		return err
@@ -1651,7 +1651,7 @@ func (s *Service) restoreInstanceDomains(instanceID uint, allowBusy bool) error 
 	unlockProviders := lockDomainProxyProviders(providerIDs...)
 	defer unlockProviders()
 	var domains []domainModel.Domain
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).Find(&domains).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).Find(&domains).Error; err != nil {
 		return err
 	}
 	lockedProviders := make(map[uint]struct{}, len(providerIDs))
@@ -1740,7 +1740,7 @@ func validateDomainRestoreTarget(domain *domainModel.Domain, instance providerMo
 // provider lock. Never act on the stale copy, especially for route deletion.
 func reloadLockedDomain(domain *domainModel.Domain) error {
 	var current domainModel.Domain
-	if err := global.APP_DB.First(&current, domain.ID).Error; err != nil {
+	if err := global.GetDB().First(&current, domain.ID).Error; err != nil {
 		return err
 	}
 	if current.ProviderID != domain.ProviderID {

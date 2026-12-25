@@ -43,7 +43,7 @@ func (s *AggregationService) AggregateMonthlyTraffic(year, month int) error {
 
 	// 获取所有有流量记录的实例ID
 	var instanceIDs []uint
-	err := global.APP_DB.Table("pmacct_traffic_records").
+	err := global.GetDB().Table("pmacct_traffic_records").
 		Select("DISTINCT instance_id").
 		Where("year = ? AND month = ?", year, month).
 		Pluck("instance_id", &instanceIDs).Error
@@ -62,7 +62,7 @@ func (s *AggregationService) AggregateMonthlyTraffic(year, month int) error {
 
 	// 预加载所有实例的provider_id和user_id
 	var instanceInfos []aggregationInstanceInfo
-	err = global.APP_DB.Unscoped().Table("instances").
+	err = global.GetDB().Unscoped().Table("instances").
 		Select("id, provider_id, user_id").
 		Where("id IN ?", instanceIDs).
 		Find(&instanceInfos).Error
@@ -175,7 +175,7 @@ func (s *AggregationService) saveBatchToCacheWithInfo(
 	}
 
 	valuesClause := strings.Join(placeholders, ", ")
-	database := global.APP_DB
+	database := global.GetDB()
 	var sql string
 	if dbcompat.UseRowAlias(database) {
 		// MySQL 9.0+: row-alias syntax (VALUES() removed)
@@ -256,7 +256,7 @@ func (s *AggregationService) saveToCacheWithInfo(instanceID, providerID, userID 
 			updated_at = NOW()
 	`
 
-	return global.APP_DB.Exec(sql,
+	return global.GetDB().Exec(sql,
 		record.InstanceID, record.ProviderID, record.UserID,
 		record.TrafficIn, record.TrafficOut, record.TotalUsed,
 		record.Year, record.Month, record.Day, record.Hour,
@@ -274,7 +274,7 @@ func (s *AggregationService) saveToCache(instanceID uint, year, month int, stats
 		ProviderID uint
 		UserID     uint
 	}
-	err := global.APP_DB.Unscoped().Table("instances").
+	err := global.GetDB().Unscoped().Table("instances").
 		Select("provider_id, user_id").
 		Where("id = ?", instanceID).
 		First(&instance).Error
@@ -302,7 +302,7 @@ func (s *AggregationService) AggregateDailyTraffic(year, month, day int) error {
 
 	// 获取当天有流量记录的实例ID
 	var instanceIDs []uint
-	err := global.APP_DB.Table("pmacct_traffic_records").
+	err := global.GetDB().Table("pmacct_traffic_records").
 		Select("DISTINCT instance_id").
 		Where("year = ? AND month = ? AND day = ?", year, month, day).
 		Pluck("instance_id", &instanceIDs).Error
@@ -322,7 +322,7 @@ func (s *AggregationService) AggregateDailyTraffic(year, month, day int) error {
 		UserID     uint
 	}
 	var instanceInfos []InstanceInfo
-	err = global.APP_DB.Unscoped().Table("instances").
+	err = global.GetDB().Unscoped().Table("instances").
 		Select("id, provider_id, user_id").
 		Where("id IN ?", instanceIDs).
 		Find(&instanceInfos).Error
@@ -407,7 +407,7 @@ func (s *AggregationService) saveDailyCacheWithInfo(instanceID, providerID, user
 			updated_at = NOW()
 	`
 	now := time.Now()
-	return global.APP_DB.Exec(sql,
+	return global.GetDB().Exec(sql,
 		instanceID, providerID, userID,
 		trafficInMB, trafficOutMB, totalUsedMB,
 		year, month, day, 0, now,
@@ -423,7 +423,7 @@ func (s *AggregationService) saveDailyCache(instanceID uint, year, month, day in
 		ProviderID uint
 		UserID     uint
 	}
-	err := global.APP_DB.Unscoped().Table("instances").
+	err := global.GetDB().Unscoped().Table("instances").
 		Select("provider_id, user_id").
 		Where("id = ?", instanceID).
 		Scan(&instance).Error
@@ -440,7 +440,7 @@ func (s *AggregationService) CleanOldCache(retentionMonths int) error {
 	cutoffYear := cutoffDate.Year()
 	cutoffMonth := int(cutoffDate.Month())
 
-	result := global.APP_DB.
+	result := global.GetDB().
 		Where("year < ? OR (year = ? AND month < ?)", cutoffYear, cutoffYear, cutoffMonth).
 		Delete(&monitoringModel.InstanceTrafficHistory{})
 

@@ -28,7 +28,7 @@ func (s *Service) CleanupPmacctData(instanceID uint) error {
 func (s *Service) CleanupPmacctDataWithContext(ctx context.Context, instanceID uint) error {
 	// 第一步：从数据库获取实例和监控信息
 	var instance providerModel.Instance
-	instanceErr := global.APP_DB.Unscoped().First(&instance, instanceID).Error
+	instanceErr := global.GetDB().Unscoped().First(&instance, instanceID).Error
 	if instanceErr == nil {
 		collector := NewServiceWithContext(ctx)
 		if err := collector.CollectInstanceTraffic(instanceID); err != nil {
@@ -57,7 +57,7 @@ func (s *Service) CleanupPmacctDataWithContext(ctx context.Context, instanceID u
 	// 第三步：清理数据库记录
 	// 不删除 pmacct_traffic_records，保留流量历史数据用于统计
 	// 只删除监控配置，停止后续的流量采集
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 
 		// 删除监控记录（彻底删除，不走软删除），停止后续流量采集
 		if err := tx.Unscoped().Where("instance_id = ?", instanceID).Delete(&monitoringModel.PmacctMonitor{}).Error; err != nil {
@@ -106,7 +106,7 @@ func (s *Service) cleanupPmacctOnHostWithContext(ctx context.Context, instanceID
 
 	// 获取实例信息（用于构建路径）
 	var instance providerModel.Instance
-	if err := global.APP_DB.Unscoped().First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().Unscoped().First(&instance, instanceID).Error; err != nil {
 		global.APP_LOG.Warn("未找到实例记录，跳过宿主机清理",
 			zap.Uint("instanceID", instanceID),
 			zap.Error(err))
@@ -115,7 +115,7 @@ func (s *Service) cleanupPmacctOnHostWithContext(ctx context.Context, instanceID
 
 	// 获取provider配置
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.First(&providerRecord, providerID).Error; err != nil {
+	if err := global.GetDB().First(&providerRecord, providerID).Error; err != nil {
 		return fmt.Errorf("failed to find provider: %w", err)
 	}
 
@@ -373,7 +373,7 @@ func (s *Service) ResetPmacctDaemonWithContext(ctx context.Context, instanceID u
 
 func (s *Service) resetPmacctDaemon(instanceID uint) error {
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return fmt.Errorf("failed to find instance: %w", err)
 	}
 	if err := validatePmacctInstanceName(instance.Name); err != nil {
@@ -381,7 +381,7 @@ func (s *Service) resetPmacctDaemon(instanceID uint) error {
 	}
 
 	var monitor monitoringModel.PmacctMonitor
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).First(&monitor).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).First(&monitor).Error; err != nil {
 		return fmt.Errorf("pmacct monitor not found: %w", err)
 	}
 

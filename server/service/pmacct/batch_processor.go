@@ -518,7 +518,7 @@ func (bp *BatchProcessor) groupByProvider(instanceIDs []uint) map[uint][]uint {
 	var instances []InstanceProviderInfo
 
 	if len(instanceIDs) > 0 {
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Select("id, provider_id").
 			Where("id IN ?", instanceIDs).
 			Find(&instances).Error; err != nil {

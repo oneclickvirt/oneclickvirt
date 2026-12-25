@@ -157,7 +157,7 @@ func RetryableDBOperation(ctx context.Context, operation func() error, maxRetrie
 func SafeTransaction(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	return RetryableDBOperation(ctx, func() error {
 		// MySQL 支持并发的数据库直接使用事务
-		return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+		return global.GetDB().Transaction(func(tx *gorm.DB) error {
 			return fn(tx)
 		})
 	}, 8)
@@ -172,8 +172,8 @@ func SafeQuery(ctx context.Context, fn func() error) error {
 func GetDBStats() map[string]interface{} {
 	stats := make(map[string]interface{})
 
-	if global.APP_DB != nil {
-		sqlDB, err := global.APP_DB.DB()
+	if global.GetDB() != nil {
+		sqlDB, err := global.GetDB().DB()
 		if err == nil {
 			dbStats := sqlDB.Stats()
 			stats["max_open_connections"] = dbStats.MaxOpenConnections
@@ -199,11 +199,11 @@ func CheckDBHealth() error {
 }
 
 func CheckDBHealthContext(ctx context.Context) error {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return errors.New("数据库连接为空")
 	}
 
-	sqlDB, err := global.APP_DB.DB()
+	sqlDB, err := global.GetDB().DB()
 	if err != nil {
 		return err
 	}
@@ -213,14 +213,14 @@ func CheckDBHealthContext(ctx context.Context) error {
 // UpdateLastLogin records non-critical login metadata without allowing a
 // locked database row to delay a successful authentication request.
 func UpdateLastLogin(userID uint) error {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return errors.New("数据库连接为空")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 
-	return global.APP_DB.WithContext(ctx).
+	return global.GetDB().WithContext(ctx).
 		Table("users").
 		Where("id = ? AND deleted_at IS NULL", userID).
 		UpdateColumn("last_login_at", time.Now()).Error
@@ -229,17 +229,17 @@ func UpdateLastLogin(userID uint) error {
 // GetDB 安全地获取数据库连接
 // 如果数据库未初始化或连接断开，返回错误
 func GetDB() (*gorm.DB, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, errors.New("数据库未初始化或连接已断开")
 	}
-	return global.APP_DB, nil
+	return global.GetDB(), nil
 }
 
 // MustGetDB 获取数据库连接，如果失败则panic
 // 仅在确定数据库必须可用的场景使用（如系统初始化后的正常流程）
 func MustGetDB() *gorm.DB {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		panic("数据库连接不可用")
 	}
-	return global.APP_DB
+	return global.GetDB()
 }

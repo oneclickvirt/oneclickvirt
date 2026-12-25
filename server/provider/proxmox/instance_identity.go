@@ -19,7 +19,7 @@ func (p *ProxmoxProvider) persistCreatedRuntimeID(instanceName string, vmid int)
 		return
 	}
 	runtimeID := strconv.Itoa(vmid)
-	result := global.APP_DB.Model(&providerModel.Instance{}).
+	result := global.GetDB().Model(&providerModel.Instance{}).
 		Where("provider_id = ? AND name = ?", p.config.ID, instanceName).
 		Where("provider_vm_id IS NULL OR provider_vm_id = '' OR provider_vm_id = ?", instanceName).
 		Update("provider_vm_id", runtimeID)

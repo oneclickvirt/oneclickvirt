@@ -36,7 +36,7 @@ func (s *Service) GetCheckinConfig(providerID uint) (*checkinModel.CheckinConfig
 		return nil, err
 	}
 	var config checkinModel.CheckinConfig
-	err := global.APP_DB.Where("provider_id = ?", providerID).First(&config).Error
+	err := global.GetDB().Where("provider_id = ?", providerID).First(&config).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// 返回默认配置
@@ -72,7 +72,7 @@ func (s *Service) UpdateCheckinConfig(providerID uint, req *UpdateCheckinConfigR
 		"pow_difficulty":      req.PowDifficulty,
 	}
 
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&providerModel.Provider{}).Where("id = ?", providerID).Update("enable_checkin", req.Enabled).Error; err != nil {
 			return err
 		}
@@ -108,7 +108,7 @@ func (s *Service) GetCheckinChallenge(userID, instanceID uint) (map[string]inter
 		IsFrozen   bool
 	}
 	var instance InstanceInfo
-	dbResult := global.APP_DB.Table("instances").
+	dbResult := global.GetDB().Table("instances").
 		Select("provider_id, is_frozen").
 		Where("id = ? AND user_id = ? AND status NOT IN ?", instanceID, userID, []string{"deleted", "deleting"}).
 		Take(&instance)
@@ -166,7 +166,7 @@ func (s *Service) generateCaptchaCode(userID, instanceID uint) (*checkinModel.Ch
 		Code:       code,
 		ExpiredAt:  time.Now().Add(5 * time.Minute),
 	}
-	if err := global.APP_DB.Create(verification).Error; err != nil {
+	if err := global.GetDB().Create(verification).Error; err != nil {
 		return nil, err
 	}
 	return verification, nil
@@ -194,7 +194,7 @@ func (s *Service) generatePowChallenge(userID, instanceID uint, difficulty int) 
 		Code:       challenge,
 		ExpiredAt:  time.Now().Add(10 * time.Minute),
 	}
-	if err := global.APP_DB.Create(verification).Error; err != nil {
+	if err := global.GetDB().Create(verification).Error; err != nil {
 		return "", err
 	}
 	return challenge, nil
@@ -208,7 +208,7 @@ func (s *Service) DoCheckin(userID, instanceID uint, req *DoCheckinRequest) erro
 		ExpiresAt  *time.Time
 	}
 	var instance InstanceInfo
-	result := global.APP_DB.Table("instances").
+	result := global.GetDB().Table("instances").
 		Select("id, provider_id, expires_at").
 		Where("id = ? AND user_id = ?", instanceID, userID).
 		Take(&instance)
@@ -291,7 +291,7 @@ func (s *Service) DoCheckin(userID, instanceID uint, req *DoCheckinRequest) erro
 			}
 		}
 
-		renewalDays := config.RenewalDays + s.getStreakBonusForNextCheckin(userID)
+		renewalDays := config.RenewalDays + s.getStreakBonusForNextCheckinTx(tx, userID)
 		appliedRenewalDays = renewalDays
 		newExpireAt = baseTime.Add(time.Duration(renewalDays) * 24 * time.Hour)
 		if config.MaxExpireDays > 0 {
@@ -323,12 +323,16 @@ func (s *Service) DoCheckin(userID, instanceID uint, req *DoCheckinRequest) erro
 			UserID:      userID,
 			InstanceID:  lockedInstance.ID,
 			ProviderID:  lockedInstance.ProviderID,
+			CheckinDate: time.Now().Format("2006-01-02"),
 			Method:      config.CheckinMethod,
 			RenewalDays: renewalDays,
 			NewExpireAt: newExpireAt,
 			OldExpireAt: oldExpireAt,
 		}
 		if err := tx.Create(record).Error; err != nil {
+			if errors.Is(err, gorm.ErrDuplicatedKey) {
+				return fmt.Errorf("今日已签到")
+			}
 			return err
 		}
 
@@ -360,7 +364,7 @@ func (s *Service) verifyCaptchaCode(userID, instanceID uint, code string) error 
 		return fmt.Errorf("验证码不能为空")
 	}
 	// 原子操作：查找未使用的验证码并标记为已使用，防止TOCTOU竞争
-	result := global.APP_DB.Model(&checkinModel.CheckinVerification{}).
+	result := global.GetDB().Model(&checkinModel.CheckinVerification{}).
 		Where("user_id = ? AND instance_id = ? AND code = ? AND used = ? AND expired_at > ?",
 			userID, instanceID, code, false, time.Now()).
 		Update("used", true)
@@ -438,7 +442,7 @@ func (s *Service) verifyPow(userID, instanceID uint, challenge, nonce string, di
 	}
 
 	// 原子操作：查找未使用的challenge并标记为已使用，防止TOCTOU竞争
-	result := global.APP_DB.Model(&checkinModel.CheckinVerification{}).
+	result := global.GetDB().Model(&checkinModel.CheckinVerification{}).
 		Where("user_id = ? AND instance_id = ? AND method = ? AND code = ? AND used = ? AND expired_at > ?",
 			userID, instanceID, "pow", challenge, false, time.Now()).
 		Update("used", true)
@@ -461,7 +465,7 @@ func (s *Service) GenerateVerification(userID, instanceID uint) (*checkinModel.C
 func (s *Service) GetCheckinRecords(userID uint, page, pageSize int) ([]checkinModel.CheckinRecord, int64, error) {
 	var records []checkinModel.CheckinRecord
 	var total int64
-	query := global.APP_DB.Model(&checkinModel.CheckinRecord{}).Where("user_id = ?", userID)
+	query := global.GetDB().Model(&checkinModel.CheckinRecord{}).Where("user_id = ?", userID)
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -471,7 +475,7 @@ func (s *Service) GetCheckinRecords(userID uint, page, pageSize int) ([]checkinM
 
 func (s *Service) isProviderCheckinEnabled(providerID uint) bool {
 	var count int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ? AND enable_checkin = ? AND is_frozen = ?", providerID, true, false).
 		Count(&count).Error; err != nil {
 		return false
@@ -490,7 +494,7 @@ type EligibleCheckinInstance struct {
 
 func (s *Service) GetEligibleCheckinInstances(userID uint) ([]EligibleCheckinInstance, error) {
 	instances := make([]EligibleCheckinInstance, 0)
-	err := global.APP_DB.Table("instances i").
+	err := global.GetDB().Table("instances i").
 		Select("i.id, i.name, i.provider_id, p.name AS provider_name, i.status, i.expires_at").
 		Joins("JOIN providers p ON p.id = i.provider_id").
 		Joins("JOIN checkin_configs c ON c.provider_id = p.id").
@@ -505,7 +509,7 @@ func (s *Service) ensureProviderExists(providerID uint) error {
 		return fmt.Errorf("无效的Provider ID")
 	}
 	var count int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", providerID).Count(&count).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", providerID).Count(&count).Error; err != nil {
 		return fmt.Errorf("查询Provider失败: %w", err)
 	}
 	if count == 0 {
@@ -594,11 +598,11 @@ func normalizeUpdateRequest(req *UpdateCheckinConfigRequest) error {
 }
 
 func (s *Service) cleanupVerificationRecords(userID, instanceID uint, method string) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 	cutoff := time.Now().Add(-24 * time.Hour)
-	result := global.APP_DB.Unscoped().
+	result := global.GetDB().Unscoped().
 		Where("user_id = ? AND instance_id = ? AND method = ? AND (used = ? OR expired_at < ? OR created_at < ?)",
 			userID, instanceID, method, true, time.Now(), cutoff).
 		Delete(&checkinModel.CheckinVerification{})
@@ -729,7 +733,7 @@ func (s *Service) BatchCheckin(userID uint, req *BatchCheckinRequest) (*BatchChe
 			ID        uint
 			ExpiresAt *time.Time
 		}
-		global.APP_DB.Table("instances").
+		global.GetDB().Table("instances").
 			Select("id, expires_at").
 			Where("id IN ?", successIDs).
 			Find(&instances)
@@ -752,20 +756,20 @@ func (s *Service) GetCheckinStats(userID uint) (*CheckinStats, error) {
 	stats := &CheckinStats{}
 
 	// Total checkins
-	global.APP_DB.Model(&checkinModel.CheckinRecord{}).
+	global.GetDB().Model(&checkinModel.CheckinRecord{}).
 		Where("user_id = ?", userID).
 		Count(&stats.TotalCheckins)
 
 	// This month checkins
 	now := time.Now()
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
-	global.APP_DB.Model(&checkinModel.CheckinRecord{}).
+	global.GetDB().Model(&checkinModel.CheckinRecord{}).
 		Where("user_id = ? AND created_at >= ?", userID, monthStart).
 		Count(&stats.ThisMonthCheckins)
 
 	// Total renewal days
 	var totalDays sql.NullInt64
-	global.APP_DB.Model(&checkinModel.CheckinRecord{}).
+	global.GetDB().Model(&checkinModel.CheckinRecord{}).
 		Where("user_id = ?", userID).
 		Select("COALESCE(SUM(renewal_days), 0)").
 		Scan(&totalDays)
@@ -775,7 +779,7 @@ func (s *Service) GetCheckinStats(userID uint) (*CheckinStats, error) {
 
 	// Last checkin date
 	var lastRecord checkinModel.CheckinRecord
-	err := global.APP_DB.Where("user_id = ?", userID).
+	err := global.GetDB().Where("user_id = ?", userID).
 		Order("created_at DESC").
 		First(&lastRecord).Error
 	if err == nil {
@@ -790,8 +794,12 @@ func (s *Service) GetCheckinStats(userID uint) (*CheckinStats, error) {
 
 // calculateStreaks 计算连续签到天数和最长连续天数
 func (s *Service) calculateStreaks(userID uint) (current, longest int) {
+	return s.calculateStreaksWithDB(global.GetDB(), userID)
+}
+
+func (s *Service) calculateStreaksWithDB(db *gorm.DB, userID uint) (current, longest int) {
 	var records []checkinModel.CheckinRecord
-	global.APP_DB.Where("user_id = ?", userID).
+	db.Where("user_id = ?", userID).
 		Order("created_at DESC").
 		Limit(365). // Look at last year
 		Find(&records)
@@ -866,12 +874,16 @@ func (s *Service) GetStreakBonus(userID uint) int {
 }
 
 func (s *Service) getStreakBonusForNextCheckin(userID uint) int {
-	streak, _ := s.calculateStreaks(userID)
+	return s.getStreakBonusForNextCheckinTx(global.GetDB(), userID)
+}
+
+func (s *Service) getStreakBonusForNextCheckinTx(db *gorm.DB, userID uint) int {
+	streak, _ := s.calculateStreaksWithDB(db, userID)
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	var todayRecords int64
-	global.APP_DB.Model(&checkinModel.CheckinRecord{}).
-		Where("user_id = ? AND created_at >= ?", userID, dayStart).
+	db.Model(&checkinModel.CheckinRecord{}).
+		Where("user_id = ? AND checkin_date = ?", userID, dayStart.Format("2006-01-02")).
 		Count(&todayRecords)
 	if todayRecords == 0 {
 		streak++
@@ -901,7 +913,7 @@ func (s *Service) GetCheckinRecordsFiltered(userID uint, page, pageSize int, fil
 	var records []checkinModel.CheckinRecord
 	var total int64
 
-	query := global.APP_DB.Model(&checkinModel.CheckinRecord{}).Where("user_id = ?", userID)
+	query := global.GetDB().Model(&checkinModel.CheckinRecord{}).Where("user_id = ?", userID)
 
 	// Apply date range filter
 	if filter != nil && filter.StartDate != "" {

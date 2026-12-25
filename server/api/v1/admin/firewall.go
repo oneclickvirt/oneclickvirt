@@ -269,7 +269,7 @@ func RemoveBlockRuleApplications(c *gin.Context) {
 	if ownerAdminID > 0 {
 		// 查询这些application的scope和target_id
 		var apps []firewallModel.BlockRuleApplication
-		if err := global.APP_DB.Where("id IN ?", req.ApplicationIDs).Find(&apps).Error; err != nil {
+		if err := global.GetDB().Where("id IN ?", req.ApplicationIDs).Find(&apps).Error; err != nil {
 			common.ResponseWithError(c, common.ClassifyError(err))
 			return
 		}

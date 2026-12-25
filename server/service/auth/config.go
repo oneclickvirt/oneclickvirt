@@ -180,7 +180,7 @@ func (s *ConfigService) getOtherConfigs() (map[string]interface{}, error) {
 		Value string `gorm:"column:value"`
 	}
 
-	err := global.APP_DB.Table("system_configs").
+	err := global.GetDB().Table("system_configs").
 		Select("key, value").
 		Where("category = ? AND deleted_at IS NULL", "other").
 		Find(&configs).Error
@@ -227,7 +227,7 @@ func (s *ConfigService) updateOtherConfigs(other configModel.OtherConfig) error 
 	// 更新 max_avatar_size
 	if other.MaxAvatarSize > 0 {
 		var existingConfig admin.SystemConfig
-		err := global.APP_DB.Where("key = ?", "max_avatar_size").First(&existingConfig).Error
+		err := global.GetDB().Where("key = ?", "max_avatar_size").First(&existingConfig).Error
 
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
@@ -244,14 +244,14 @@ func (s *ConfigService) updateOtherConfigs(other configModel.OtherConfig) error 
 				Type:        "number",
 				IsPublic:    false,
 			}
-			if err := global.APP_DB.Create(&newConfig).Error; err != nil {
+			if err := global.GetDB().Create(&newConfig).Error; err != nil {
 				return err
 			}
 			global.APP_LOG.Debug("创建max_avatar_size配置", zap.String("value", valueStr))
 		} else {
 			// 更新配置
 			existingConfig.Value = valueStr
-			if err := global.APP_DB.Save(&existingConfig).Error; err != nil {
+			if err := global.GetDB().Save(&existingConfig).Error; err != nil {
 				return err
 			}
 			global.APP_LOG.Debug("更新max_avatar_size配置", zap.String("value", valueStr))
@@ -260,7 +260,7 @@ func (s *ConfigService) updateOtherConfigs(other configModel.OtherConfig) error 
 
 	// 更新 default_language
 	var existingConfig admin.SystemConfig
-	err := global.APP_DB.Where("key = ?", "default_language").First(&existingConfig).Error
+	err := global.GetDB().Where("key = ?", "default_language").First(&existingConfig).Error
 
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
@@ -276,14 +276,14 @@ func (s *ConfigService) updateOtherConfigs(other configModel.OtherConfig) error 
 			Type:        "string",
 			IsPublic:    true,
 		}
-		if err := global.APP_DB.Create(&newConfig).Error; err != nil {
+		if err := global.GetDB().Create(&newConfig).Error; err != nil {
 			return err
 		}
 		global.APP_LOG.Debug("创建default_language配置", zap.String("value", other.DefaultLanguage))
 	} else {
 		// 更新配置
 		existingConfig.Value = other.DefaultLanguage
-		if err := global.APP_DB.Save(&existingConfig).Error; err != nil {
+		if err := global.GetDB().Save(&existingConfig).Error; err != nil {
 			return err
 		}
 		global.APP_LOG.Debug("更新default_language配置",
@@ -295,7 +295,7 @@ func (s *ConfigService) updateOtherConfigs(other configModel.OtherConfig) error 
 
 	// 更新 logo_url
 	var existingLogoConfig admin.SystemConfig
-	errLogo := global.APP_DB.Where("key = ?", "logo_url").First(&existingLogoConfig).Error
+	errLogo := global.GetDB().Where("key = ?", "logo_url").First(&existingLogoConfig).Error
 	if errLogo != nil && !errors.Is(errLogo, gorm.ErrRecordNotFound) {
 		return errLogo
 	}
@@ -308,13 +308,13 @@ func (s *ConfigService) updateOtherConfigs(other configModel.OtherConfig) error 
 			Type:        "string",
 			IsPublic:    true,
 		}
-		if err := global.APP_DB.Create(&newConfig).Error; err != nil {
+		if err := global.GetDB().Create(&newConfig).Error; err != nil {
 			return err
 		}
 		global.APP_LOG.Debug("创建logo_url配置", zap.String("value", other.LogoURL))
 	} else {
 		existingLogoConfig.Value = other.LogoURL
-		if err := global.APP_DB.Save(&existingLogoConfig).Error; err != nil {
+		if err := global.GetDB().Save(&existingLogoConfig).Error; err != nil {
 			return err
 		}
 		global.APP_LOG.Debug("更新logo_url配置", zap.String("value", other.LogoURL))
@@ -322,7 +322,7 @@ func (s *ConfigService) updateOtherConfigs(other configModel.OtherConfig) error 
 
 	// 更新 site_name
 	var existingSiteNameConfig admin.SystemConfig
-	errSiteName := global.APP_DB.Where("key = ?", "site_name").First(&existingSiteNameConfig).Error
+	errSiteName := global.GetDB().Where("key = ?", "site_name").First(&existingSiteNameConfig).Error
 	if errSiteName != nil && !errors.Is(errSiteName, gorm.ErrRecordNotFound) {
 		return errSiteName
 	}
@@ -335,13 +335,13 @@ func (s *ConfigService) updateOtherConfigs(other configModel.OtherConfig) error 
 			Type:        "string",
 			IsPublic:    true,
 		}
-		if err := global.APP_DB.Create(&newSiteNameConfig).Error; err != nil {
+		if err := global.GetDB().Create(&newSiteNameConfig).Error; err != nil {
 			return err
 		}
 		global.APP_LOG.Debug("创建site_name配置", zap.String("value", other.SiteName))
 	} else {
 		existingSiteNameConfig.Value = other.SiteName
-		if err := global.APP_DB.Save(&existingSiteNameConfig).Error; err != nil {
+		if err := global.GetDB().Save(&existingSiteNameConfig).Error; err != nil {
 			return err
 		}
 		global.APP_LOG.Debug("更新site_name配置", zap.String("value", other.SiteName))

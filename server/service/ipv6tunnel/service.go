@@ -75,7 +75,7 @@ type checkState struct {
 }
 
 func NewService() *Service {
-	return &Service{db: global.APP_DB, execute: executeOnProvider}
+	return &Service{db: global.GetDB(), execute: executeOnProvider}
 }
 
 func executeOnProvider(ctx context.Context, providerID uint, command string) (string, error) {

@@ -54,7 +54,7 @@ func CreateAgentMonitoringAdminTask(providerID uint, userID uint, taskType strin
 		IsForceStoppable:  true,
 		StatusMessage:     "agent.pending",
 	}
-	if err := global.APP_DB.Create(task).Error; err != nil {
+	if err := global.GetDB().Create(task).Error; err != nil {
 		return nil, err
 	}
 	if global.APP_SCHEDULER != nil {
@@ -91,19 +91,19 @@ func (s *TaskService) executeAgentDeployTask(ctx context.Context, taskID uint, p
 	}
 	utils.UpdateTaskProgress(taskID, 5, "agent.deployStarted")
 
-	config, err := agentService.GetMonitoringConfig(global.APP_DB, providerID)
+	config, err := agentService.GetMonitoringConfig(global.GetDB(), providerID)
 	if err != nil {
 		return fmt.Errorf("读取监控配置失败: %w", err)
 	}
 	if config.AgentToken == "" {
 		config.AgentToken = agentService.GenerateAgentToken()
-		if err := global.APP_DB.Save(config).Error; err != nil {
+		if err := global.GetDB().Save(config).Error; err != nil {
 			return fmt.Errorf("保存Agent token失败: %w", err)
 		}
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return fmt.Errorf("读取Provider失败: %w", err)
 	}
 	if dbProvider.ConnectionType == "agent" {
@@ -127,7 +127,7 @@ func (s *TaskService) executeAgentDeployTask(ctx context.Context, taskID uint, p
 			}
 		} else if !kernelOK {
 			config.TrafficCollectMethod = "ipt"
-			if err := global.APP_DB.Save(config).Error; err != nil {
+			if err := global.GetDB().Save(config).Error; err != nil {
 				return fmt.Errorf("切换到iptables采集模式失败: %w", err)
 			}
 		}
@@ -176,7 +176,7 @@ func (s *TaskService) executeAgentDeployTask(ctx context.Context, taskID uint, p
 	config.AgentInstalled = true
 	config.AgentVersion = installedAgentVersion
 	config.MonitoringMode = "agent"
-	if err := global.APP_DB.Save(config).Error; err != nil {
+	if err := global.GetDB().Save(config).Error; err != nil {
 		return fmt.Errorf("保存Agent配置失败: %w", err)
 	}
 	utils.UpdateTaskProgress(taskID, 100, "agent.deployCompleted")
@@ -186,7 +186,7 @@ func (s *TaskService) executeAgentDeployTask(ctx context.Context, taskID uint, p
 func (s *TaskService) executeAgentUninstallTask(ctx context.Context, taskID uint, providerID uint) error {
 	utils.UpdateTaskProgress(taskID, 10, "agent.uninstallStarted")
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return fmt.Errorf("读取Provider失败: %w", err)
 	}
 	if dbProvider.ConnectionType == "agent" {
@@ -206,11 +206,11 @@ func (s *TaskService) executeAgentUninstallTask(ctx context.Context, taskID uint
 	}
 
 	utils.UpdateTaskProgress(taskID, 90, "agent.updateConfig")
-	config, _ := agentService.GetMonitoringConfig(global.APP_DB, providerID)
+	config, _ := agentService.GetMonitoringConfig(global.GetDB(), providerID)
 	if config != nil {
 		config.AgentInstalled = false
 		config.MonitoringMode = "pmacct"
-		_ = global.APP_DB.Save(config).Error
+		_ = global.GetDB().Save(config).Error
 	}
 	utils.UpdateTaskProgress(taskID, 100, "agent.uninstallCompleted")
 	return nil

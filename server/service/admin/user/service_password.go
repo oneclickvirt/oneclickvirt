@@ -25,7 +25,7 @@ import (
 func (s *Service) ResetUserPassword(userID uint) (string, error) {
 	// 获取用户信息
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", common.NewError(common.CodeUserNotFound, "用户不存在")
 		}
@@ -58,7 +58,7 @@ func (s *Service) ResetUserPassword(userID uint) (string, error) {
 	}
 
 	// 更新密码
-	if err := global.APP_DB.Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
+	if err := global.GetDB().Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
 		return "", err
 	}
 
@@ -77,7 +77,7 @@ func (s *Service) ResetUserPassword(userID uint) (string, error) {
 func (s *Service) ResetUserPasswordAndNotify(userID uint) error {
 	// 获取用户信息
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return common.NewError(common.CodeUserNotFound, "用户不存在")
 		}
@@ -102,7 +102,7 @@ func (s *Service) ResetUserPasswordAndNotify(userID uint) error {
 	}
 
 	// 更新密码
-	if err := global.APP_DB.Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
+	if err := global.GetDB().Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
 		return err
 	}
 
@@ -262,7 +262,7 @@ func (s *Service) syncSingleUserResourceLimits(level int, userID uint) error {
 	if err != nil {
 		return err
 	}
-	if err := global.APP_DB.Model(&userModel.User{}).
+	if err := global.GetDB().Model(&userModel.User{}).
 		Where("id = ?", userID).
 		Updates(updateData).Error; err != nil {
 		return err
@@ -280,7 +280,7 @@ func (s *Service) syncSingleUserResourceLimits(level int, userID uint) error {
 func (s *Service) isEmailConfigured() bool {
 	// 检查系统配置中是否配置了邮箱服务
 	var emailConfig admin.SystemConfig
-	if err := global.APP_DB.Where("key = ?", "email_enabled").First(&emailConfig).Error; err != nil {
+	if err := global.GetDB().Where("key = ?", "email_enabled").First(&emailConfig).Error; err != nil {
 		return false
 	}
 	return emailConfig.Value == "true"

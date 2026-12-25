@@ -1,11 +1,13 @@
 package resources
 
 import (
+	"oneclickvirt/constant"
 	"oneclickvirt/global"
 	"oneclickvirt/model/dashboard"
 	"oneclickvirt/model/provider"
 	"oneclickvirt/model/user"
 	"oneclickvirt/utils"
+	"sort"
 	"sync"
 	"time"
 
@@ -133,42 +135,62 @@ func (s *DashboardService) GetDashboardStats() (*dashboard.DashboardStats, error
 }
 
 func (s *DashboardService) getRegionStats() ([]dashboard.RegionStat, error) {
-	type RegionAggregation struct {
-		Region     string
-		Count      int64
-		UsedQuota  int64
-		TotalQuota int64
-	}
-
-	var results []RegionAggregation
-	// 使用单次聚合查询替代遍历
-	err := global.APP_DB.Model(&provider.Provider{}).
-		Select("region, COUNT(*) as count, COALESCE(SUM(used_quota), 0) as used_quota, COALESCE(SUM(total_quota), 0) as total_quota").
-		Group("region").
-		Find(&results).Error
-
-	if err != nil {
+	var providers []provider.Provider
+	if err := global.GetDB().Select("id, region, total_quota").Find(&providers).Error; err != nil {
 		return nil, err
 	}
-
-	regionStats := make([]dashboard.RegionStat, 0, len(results))
-	for _, r := range results {
-		regionStats = append(regionStats, dashboard.RegionStat{
-			Region: r.Region,
-			Count:  int(r.Count),
-			Used:   int(r.UsedQuota),
-			Total:  int(r.TotalQuota),
-		})
+	providerIDs := make([]uint, 0, len(providers))
+	for _, item := range providers {
+		providerIDs = append(providerIDs, item.ID)
 	}
+	usedByProvider := make(map[uint]int64, len(providerIDs))
+	if len(providerIDs) > 0 {
+		type usageRow struct {
+			ProviderID uint
+			Count      int64
+		}
+		var rows []usageRow
+		if err := global.GetDB().Model(&provider.Instance{}).
+			Select("provider_id, COUNT(*) AS count").
+			Where("provider_id IN ? AND status IN ? AND deleted_at IS NULL", providerIDs, constant.GetQuotaCountableStatuses()).
+			Group("provider_id").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			usedByProvider[row.ProviderID] = row.Count
+		}
+	}
+	regions := make(map[string]*dashboard.RegionStat)
+	for _, item := range providers {
+		stat := regions[item.Region]
+		if stat == nil {
+			stat = &dashboard.RegionStat{Region: item.Region}
+			regions[item.Region] = stat
+		}
+		stat.Count++
+		stat.Used += int(usedByProvider[item.ID])
+		stat.Total += item.TotalQuota
+	}
+	regionStats := make([]dashboard.RegionStat, 0, len(regions))
+	for _, stat := range regions {
+		regionStats = append(regionStats, *stat)
+	}
+	sort.Slice(regionStats, func(i, j int) bool { return regionStats[i].Region < regionStats[j].Region })
 
 	return regionStats, nil
 }
 
 func (s *DashboardService) getQuotaStats() (*dashboard.QuotaStat, error) {
-	var totalQuota, usedQuota int64
-
-	global.APP_DB.Model(&provider.Provider{}).Select("COALESCE(SUM(total_quota), 0)").Scan(&totalQuota)
-	global.APP_DB.Model(&provider.Provider{}).Select("COALESCE(SUM(used_quota), 0)").Scan(&usedQuota)
+	var totalQuota int64
+	if err := global.GetDB().Model(&provider.Provider{}).Select("COALESCE(SUM(total_quota), 0)").Scan(&totalQuota).Error; err != nil {
+		return nil, err
+	}
+	var usedQuota int64
+	if err := global.GetDB().Model(&provider.Instance{}).
+		Where("status IN ? AND deleted_at IS NULL", constant.GetQuotaCountableStatuses()).
+		Count(&usedQuota).Error; err != nil {
+		return nil, err
+	}
 
 	return &dashboard.QuotaStat{
 		Used:      int(usedQuota),
@@ -180,9 +202,9 @@ func (s *DashboardService) getQuotaStats() (*dashboard.QuotaStat, error) {
 func (s *DashboardService) getUserStats() (*dashboard.UserStat, error) {
 	var totalUsers, activeUsers, adminUsers int64
 
-	global.APP_DB.Model(&user.User{}).Count(&totalUsers)
-	global.APP_DB.Model(&user.User{}).Where("status = ?", 1).Count(&activeUsers)
-	global.APP_DB.Model(&user.User{}).Where("user_type = ?", "admin").Count(&adminUsers)
+	global.GetDB().Model(&user.User{}).Count(&totalUsers)
+	global.GetDB().Model(&user.User{}).Where("status = ?", 1).Count(&activeUsers)
+	global.GetDB().Model(&user.User{}).Where("user_type = ?", "admin").Count(&adminUsers)
 
 	return &dashboard.UserStat{
 		TotalUsers:  int(totalUsers),
@@ -206,7 +228,7 @@ func (s *DashboardService) getResourceUsageStats() (*dashboard.ResourceUsageStat
 	}
 
 	// 使用条件聚合一次性获取两种实例数量（排除deleted、deleting、failed状态）
-	global.APP_DB.Model(&provider.Instance{}).
+	global.GetDB().Model(&provider.Instance{}).
 		Select("SUM(CASE WHEN instance_type = 'vm' AND status NOT IN ('deleting', 'deleted', 'failed') THEN 1 ELSE 0 END) as vm_count, SUM(CASE WHEN instance_type = 'container' AND status NOT IN ('deleting', 'deleted', 'failed') THEN 1 ELSE 0 END) as container_count").
 		Scan(&instanceCounts)
 
@@ -217,7 +239,7 @@ func (s *DashboardService) getResourceUsageStats() (*dashboard.ResourceUsageStat
 	}
 
 	// 一次性获取所有provider的资源统计
-	global.APP_DB.Model(&provider.Provider{}).
+	global.GetDB().Model(&provider.Provider{}).
 		Select("COALESCE(SUM(used_cpu_cores), 0) as used_cpu_cores, COALESCE(SUM(used_memory), 0) as used_memory, COALESCE(SUM(used_disk), 0) as used_disk").
 		Scan(&providerStats)
 

@@ -48,7 +48,7 @@ func GetInstanceEgress(c *gin.Context) {
 	if !ok {
 		return
 	}
-	service := agentService.NewInstanceEgressService(global.APP_DB)
+	service := agentService.NewInstanceEgressService(global.GetDB())
 	status, err := service.GetStatus(c.Request.Context(), instanceID)
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -83,7 +83,7 @@ func BindInstanceEgress(c *gin.Context) {
 		common.ResponseWithError(c, common.NewError(common.CodeValidationError, "请求参数错误: "+err.Error()))
 		return
 	}
-	service := agentService.NewInstanceEgressService(global.APP_DB)
+	service := agentService.NewInstanceEgressService(global.GetDB())
 	result, err := service.Bind(c.Request.Context(), instanceID, req)
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -126,7 +126,7 @@ func UnbindInstanceEgress(c *gin.Context) {
 		}
 		apply = value
 	}
-	service := agentService.NewInstanceEgressService(global.APP_DB)
+	service := agentService.NewInstanceEgressService(global.GetDB())
 	result, err := service.Unbind(c.Request.Context(), instanceID, apply)
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -166,7 +166,7 @@ func ReconcileInstanceEgress(c *gin.Context) {
 	if req.Apply != nil {
 		apply = *req.Apply
 	}
-	service := agentService.NewInstanceEgressService(global.APP_DB)
+	service := agentService.NewInstanceEgressService(global.GetDB())
 	result, err := service.Reconcile(c.Request.Context(), instanceID, apply)
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -202,7 +202,7 @@ func EnsureInstanceEgressDependencies(c *gin.Context) {
 		common.ResponseWithError(c, common.NewError(common.CodeValidationError, "请求参数错误: "+err.Error()))
 		return
 	}
-	service := agentService.NewInstanceEgressService(global.APP_DB)
+	service := agentService.NewInstanceEgressService(global.GetDB())
 	result, err := service.EnsureDependencies(c.Request.Context(), instanceID, req.PackageSet)
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))

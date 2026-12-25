@@ -55,7 +55,7 @@ func loadTrafficSeriesRecords(scope trafficSeriesScope, start, end time.Time) ([
 	}
 
 	var records []trafficRawPoint
-	query := global.APP_DB.Table("pmacct_traffic_records").
+	query := global.GetDB().Table("pmacct_traffic_records").
 		Select("instance_id, provider_id, user_id, timestamp, year, month, day, hour, minute, rx_bytes, tx_bytes").
 		Where("timestamp >= ? AND timestamp <= ? AND deleted_at IS NULL", start, end)
 	if err := scope.apply(query).
@@ -81,13 +81,13 @@ func loadTrafficSeriesBaselines(instanceIDs []uint, start time.Time) ([]trafficR
 		return nil, nil
 	}
 
-	subQuery := global.APP_DB.Table("pmacct_traffic_records").
+	subQuery := global.GetDB().Table("pmacct_traffic_records").
 		Select("instance_id, MAX(timestamp) AS max_timestamp").
 		Where("instance_id IN ? AND timestamp < ? AND deleted_at IS NULL", instanceIDs, start).
 		Group("instance_id")
 
 	var baselines []trafficRawPoint
-	if err := global.APP_DB.Table("pmacct_traffic_records r").
+	if err := global.GetDB().Table("pmacct_traffic_records r").
 		Select("r.instance_id, r.provider_id, r.user_id, r.timestamp, r.year, r.month, r.day, r.hour, r.minute, r.rx_bytes, r.tx_bytes").
 		Joins("INNER JOIN (?) latest ON latest.instance_id = r.instance_id AND latest.max_timestamp = r.timestamp", subQuery).
 		Where("r.deleted_at IS NULL").

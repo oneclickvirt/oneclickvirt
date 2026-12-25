@@ -111,7 +111,7 @@ func (s *PortMappingService) allocateHostPort(providerID uint, rangeStart, range
 	var providerInfo provider.Provider
 
 	// 第一步：事务外查询已使用的端口（减少事务持有时间）
-	if err := global.APP_DB.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 		return 0, fmt.Errorf("Provider不存在: %v", err)
 	}
 
@@ -123,7 +123,7 @@ func (s *PortMappingService) allocateHostPort(providerID uint, rangeStart, range
 	// 一次性查询该Provider所有端口，构建已用端口集合
 	// 不过滤status：unique index 在 (provider_id, host_port) 上，任何status的记录都占用该端口
 	var usedRecords []provider.Port
-	if err := global.APP_DB.
+	if err := global.GetDB().
 		Where("provider_id = ?", providerID).
 		Where("mapping_type IS NULL OR mapping_type = '' OR mapping_type <> 'controller'").
 		Select("host_port", "host_port_end", "port_count").
@@ -166,7 +166,7 @@ func (s *PortMappingService) allocateHostPort(providerID uint, rangeStart, range
 	}
 
 	// 第二步：使用短事务进行最终分配（仅更新操作）
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 获取Provider信息并锁定
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 			return fmt.Errorf("Provider不存在: %v", err)
@@ -232,7 +232,7 @@ func (s *PortMappingService) allocateHostPortWithRetry(providerID uint, rangeSta
 	var providerInfo provider.Provider
 
 	// 重新查询已用端口
-	if err := global.APP_DB.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 		return 0, fmt.Errorf("Provider不存在: %v", err)
 	}
 
@@ -243,7 +243,7 @@ func (s *PortMappingService) allocateHostPortWithRetry(providerID uint, rangeSta
 
 	// 不过滤status：unique index 在 (provider_id, host_port) 上，任何status的记录都占用该端口
 	var usedRecords []provider.Port
-	if err := global.APP_DB.
+	if err := global.GetDB().
 		Where("provider_id = ?", providerID).
 		Where("mapping_type IS NULL OR mapping_type = '' OR mapping_type <> 'controller'").
 		Select("host_port", "host_port_end", "port_count").
@@ -282,7 +282,7 @@ func (s *PortMappingService) allocateHostPortWithRetry(providerID uint, rangeSta
 	}
 
 	// 使用短事务进行分配
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 			return fmt.Errorf("Provider不存在: %v", err)
 		}
@@ -331,7 +331,7 @@ func (s *PortMappingService) allocateConsecutivePorts(providerID uint, rangeStar
 	}
 
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 		return 0, fmt.Errorf("Provider不存在: %v", err)
 	}
 
@@ -347,7 +347,7 @@ func (s *PortMappingService) allocateConsecutivePorts(providerID uint, rangeStar
 	}
 
 	var allocatedPort int
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 			return fmt.Errorf("Provider不存在: %v", err)
 		}
@@ -416,7 +416,7 @@ func (s *PortMappingService) OptimizeNextAvailablePortInTx(tx *gorm.DB, provider
 // allocateControllerPort 在控制端分配可用端口（不受节点端口范围限制）
 // 查找 rangeStart-rangeEnd 范围内未被其他控制端转发占用的连续端口
 func (s *PortMappingService) allocateControllerPort(providerID uint, rangeStart, rangeEnd, portCount int) (int, error) {
-	return s.allocateControllerPortWithDB(global.APP_DB, providerID, rangeStart, rangeEnd, portCount)
+	return s.allocateControllerPortWithDB(global.GetDB(), providerID, rangeStart, rangeEnd, portCount)
 }
 
 func (s *PortMappingService) allocateControllerPortInTx(tx *gorm.DB, providerID uint, rangeStart, rangeEnd, portCount int) (int, error) {

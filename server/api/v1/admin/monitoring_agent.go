@@ -48,7 +48,7 @@ func DeployAgent(c *gin.Context) {
 
 	// 验证Provider是否存在
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
 		return
 	}
@@ -93,7 +93,7 @@ func UninstallAgent(c *gin.Context) {
 
 	// 验证Provider是否存在
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
 		return
 	}
@@ -131,18 +131,18 @@ func GetAgentStatus(c *gin.Context) {
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, uint(providerID)).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, uint(providerID)).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
 
 	if dbProvider.ConnectionType == "agent" {
-		config, _ := agentService.GetMonitoringConfig(global.APP_DB, uint(providerID))
+		config, _ := agentService.GetMonitoringConfig(global.GetDB(), uint(providerID))
 		runtimeHealth := agentService.GetHub().GetRuntimeHealth(uint(providerID))
 		isRunning := runtimeHealth.Connected
 
 		var monitorCount int64
-		global.APP_DB.Model(&monitoringModel.AgentMonitor{}).Where("provider_id = ?", providerID).Count(&monitorCount)
+		global.GetDB().Model(&monitoringModel.AgentMonitor{}).Where("provider_id = ?", providerID).Count(&monitorCount)
 
 		common.ResponseSuccess(c, gin.H{
 			"is_running":        isRunning,
@@ -166,11 +166,11 @@ func GetAgentStatus(c *gin.Context) {
 
 	isRunning, version := agentService.CheckAgentStatus(ctx, providerInstance)
 
-	config, _ := agentService.GetMonitoringConfig(global.APP_DB, uint(providerID))
+	config, _ := agentService.GetMonitoringConfig(global.GetDB(), uint(providerID))
 
 	// Count monitors
 	var monitorCount int64
-	global.APP_DB.Model(&monitoringModel.AgentMonitor{}).Where("provider_id = ?", providerID).Count(&monitorCount)
+	global.GetDB().Model(&monitoringModel.AgentMonitor{}).Where("provider_id = ?", providerID).Count(&monitorCount)
 
 	common.ResponseSuccess(c, gin.H{
 		"is_running":    isRunning,

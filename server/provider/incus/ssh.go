@@ -449,11 +449,11 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 	var instanceID uint
 	var instance providerModel.Instance
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", i.config.ID).First(&providerRecord).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", i.config.ID).First(&providerRecord).Error; err != nil {
 		global.APP_LOG.Warn("查找provider记录失败，跳过pmacct初始化",
 			zap.Uint("provider_id", i.config.ID),
 			zap.Error(err))
-	} else if err := global.APP_DB.Where("name = ? AND provider_id = ?", config.Name, i.config.ID).First(&instance).Error; err != nil {
+	} else if err := global.GetDB().Where("name = ? AND provider_id = ?", config.Name, i.config.ID).First(&instance).Error; err != nil {
 		global.APP_LOG.Warn("查找实例记录失败，跳过pmacct初始化",
 			zap.String("instance_name", config.Name),
 			zap.Uint("provider_id", i.config.ID),
@@ -464,7 +464,7 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 		// IPv6-only deliberately masks the inherited IPv4 NIC. Do not rediscover
 		// or persist an address that would violate that network contract.
 		if instance.NetworkType == "ipv6_only" {
-			if err := global.APP_DB.Model(&instance).Updates(map[string]interface{}{
+			if err := global.GetDB().Model(&instance).Updates(map[string]interface{}{
 				"private_ip": "", "pmacct_interface_v4": "",
 			}).Error; err != nil {
 				global.APP_LOG.Warn("清理IPv6-only实例IPv4信息失败", zap.Error(err))
@@ -475,7 +475,7 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 			ctx2, cancel2 := context.WithTimeout(ctx, 30*time.Second)
 			defer cancel2()
 			if privateIP, err := i.GetInstanceIPv4(ctx2, config.Name); err == nil && privateIP != "" {
-				if err := global.APP_DB.Model(&instance).Update("private_ip", privateIP).Error; err == nil {
+				if err := global.GetDB().Model(&instance).Update("private_ip", privateIP).Error; err == nil {
 					global.APP_LOG.Debug("已更新Incus实例内网IP",
 						zap.String("instanceName", config.Name),
 						zap.String("privateIP", privateIP))
@@ -496,7 +496,7 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 			if instance.NetworkType != "ipv6_only" {
 				// 获取IPv4的veth接口
 				if vethV4, err := i.GetVethInterfaceName(ctx3, config.Name); err == nil && vethV4 != "" {
-					if err := global.APP_DB.Model(&instance).Update("pmacct_interface_v4", vethV4).Error; err == nil {
+					if err := global.GetDB().Model(&instance).Update("pmacct_interface_v4", vethV4).Error; err == nil {
 						global.APP_LOG.Debug("已更新Incus实例IPv4网络接口",
 							zap.String("instanceName", config.Name),
 							zap.String("interfaceV4", vethV4))
@@ -513,7 +513,7 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 				ctx4, cancel4 := context.WithTimeout(ctx, 15*time.Second)
 				defer cancel4()
 				if vethV6, err := i.GetVethInterfaceNameV6(ctx4, config.Name); err == nil && vethV6 != "" {
-					if err := global.APP_DB.Model(&instance).Update("pmacct_interface_v6", vethV6).Error; err == nil {
+					if err := global.GetDB().Model(&instance).Update("pmacct_interface_v6", vethV6).Error; err == nil {
 						global.APP_LOG.Debug("已更新Incus实例IPv6网络接口",
 							zap.String("instanceName", config.Name),
 							zap.String("interfaceV6", vethV6))

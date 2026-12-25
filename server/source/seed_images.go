@@ -51,7 +51,7 @@ func SyncSystemImagesFromURL(sourceURL string) (*SystemImageSyncResult, error) {
 	// 先记录当前数量，但不再因为已有数据而直接跳过。
 	// 主控从老版本升级时，数据库里可能已有旧初始化镜像，但新版本新增的系统镜像仍需自动补齐。
 	var count int64
-	if err := global.APP_DB.Model(&system.SystemImage{}).Count(&count).Error; err != nil {
+	if err := global.GetDB().Model(&system.SystemImage{}).Count(&count).Error; err != nil {
 		return nil, fmt.Errorf("统计已有系统镜像失败: %w", err)
 	}
 	global.APP_LOG.Debug("当前系统镜像数量", zap.Int64("count", count))
@@ -153,13 +153,13 @@ func SyncSystemImagesFromURL(sourceURL string) (*SystemImageSyncResult, error) {
 	result.Desired = len(desiredImages)
 
 	// 修正旧版本内置地址；仅处理系统生成的已知条目。
-	if err := repairSeededImageURLs(global.APP_DB, desiredImages); err != nil {
+	if err := repairSeededImageURLs(global.GetDB(), desiredImages); err != nil {
 		return nil, fmt.Errorf("修正旧系统镜像地址失败: %w", err)
 	}
 
 	// 一次性加载已有镜像身份，避免逐条查询导致 N+1。
 	var existingImages []system.SystemImage
-	if err := global.APP_DB.Select("id", "provider_type", "instance_type", "architecture", "os_type", "os_version", "url").Find(&existingImages).Error; err != nil {
+	if err := global.GetDB().Select("id", "provider_type", "instance_type", "architecture", "os_type", "os_version", "url").Find(&existingImages).Error; err != nil {
 		return nil, fmt.Errorf("查询已有系统镜像失败: %w", err)
 	}
 	existingKeys := make(map[string]struct{}, len(existingImages)+len(desiredImages))
@@ -181,7 +181,7 @@ func SyncSystemImagesFromURL(sourceURL string) (*SystemImageSyncResult, error) {
 		return result, nil
 	}
 
-	if err := global.APP_DB.CreateInBatches(&missingImages, 100).Error; err != nil {
+	if err := global.GetDB().CreateInBatches(&missingImages, 100).Error; err != nil {
 		return nil, fmt.Errorf("批量创建遗漏系统镜像失败: %w", err)
 	}
 
@@ -301,6 +301,11 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 				zap.String("url", imageInfo.URL))
 			continue
 		}
+		// Keep the multi-platform marker only while parsing. SystemImage rows
+		// must carry one concrete architecture so scheduling can filter them.
+		if imageInfo.Architecture == "multi" {
+			imageInfo.Architecture = "amd64"
+		}
 
 		baseImageKey := fmt.Sprintf("%s-%s-%s-%s-%s-%s",
 			imageInfo.ProviderType, imageInfo.InstanceType, imageInfo.Architecture,
@@ -361,6 +366,24 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 				zap.String("provider", imageInfo.ProviderType),
 				zap.String("url", imageURL),
 				zap.String("variant", currentVariant))
+		}
+
+		// Redroid publishes one OCI manifest for both amd64 and arm64. Keep
+		// separate image records so provider architecture validation and image
+		// lookup remain explicit instead of relying on Docker's implicit
+		// platform selection. The URL and tag stay identical because the
+		// registry resolves the correct platform at pull time.
+		if imageInfo.ProviderType == "docker" && imageInfo.InstanceType == "container" &&
+			imageInfo.OSType == "android" && strings.HasPrefix(strings.ToLower(imageInfo.URL), "docker://redroid/redroid:") &&
+			imageInfo.Architecture == "amd64" {
+			armImage := baseImage
+			armImage.Architecture = "arm64"
+			if appendSystemImageIfNew(&desiredImages, desiredKeys, armImage) {
+				global.APP_LOG.Debug("准备导入 Redroid arm64 镜像",
+					zap.String("name", armImage.Name),
+					zap.String("provider", armImage.ProviderType),
+					zap.String("url", armImage.URL))
+			}
 		}
 
 		// 对于 PVE/QEMU 通用 qcow2 虚拟机镜像，同时为 QEMU 和 KubeVirt 创建镜像记录。
@@ -838,15 +861,30 @@ func parseDockerRuntimeImageURL(imageURL string) *ImageInfo {
 			Description:  fmt.Sprintf("Docker Windows %s runtime image", tagLower),
 		}
 	case "redroid/redroid":
+		// Redroid publishes a multi-platform manifest. The system-image row is
+		// duplicated per supported host architecture so the normal provider
+		// architecture filter can select it without forcing --platform or
+		// accidentally offering an amd64 image on arm64.
 		return &ImageInfo{
 			Name:         "android-" + tagLower,
 			ProviderType: "docker",
 			InstanceType: "container",
-			Architecture: "amd64",
+			Architecture: "multi",
 			URL:          cleanURL,
 			OSType:       "android",
 			OSVersion:    tagLower,
-			Description:  fmt.Sprintf("Docker Android %s runtime image", tagLower),
+			Description:  fmt.Sprintf("Docker Android %s runtime image (amd64/arm64)", tagLower),
+		}
+	case "ghcr.io/tiann/idroid":
+		return &ImageInfo{
+			Name:         "idroid-" + tagLower,
+			ProviderType: "docker",
+			InstanceType: "container",
+			Architecture: "arm64",
+			URL:          cleanURL,
+			OSType:       "ios",
+			OSVersion:    tagLower,
+			Description:  "Browser-accessible iOS runtime powered by iDroid. Apple firmware is downloaded by the upstream image during initialization.",
 		}
 	case "dockurr/macos":
 		return &ImageInfo{

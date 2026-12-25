@@ -31,7 +31,7 @@ func (s *ThreeTierLimitService) CheckAllProvidersTrafficLimit(ctx context.Contex
 		}
 
 		var providers []provider.Provider
-		if err := global.APP_DB.
+		if err := global.GetDB().
 			Where("id > ? AND ((connection_type <> ? AND status IN (?, ?)) OR (connection_type = ? AND agent_status = ?))",
 				lastID, "agent", "active", "partial", "agent", "online").
 			Order("id ASC").
@@ -97,7 +97,7 @@ func (s *ThreeTierLimitService) CheckAllProvidersTrafficLimit(ctx context.Contex
 // 如果需要确保数据最新，调用方应先调用SyncProviderInstancesTraffic
 func (s *ThreeTierLimitService) CheckProviderTrafficLimit(providerID uint) (bool, error) {
 	var p provider.Provider
-	if err := global.APP_DB.First(&p, providerID).Error; err != nil {
+	if err := global.GetDB().First(&p, providerID).Error; err != nil {
 		return false, fmt.Errorf("获取Provider信息失败: %w", err)
 	}
 	if !p.EnableTrafficControl || p.MaxTraffic <= 0 {
@@ -179,7 +179,7 @@ func (s *ThreeTierLimitService) limitProviderInstances(p provider.Provider, mess
 		Status string
 	}
 	var allInstances []providerInstance
-	if err := global.APP_DB.Table("instances").
+	if err := global.GetDB().Table("instances").
 		Select("id, user_id, status").
 		Where("provider_id = ? AND deleted_at IS NULL AND status NOT IN ?", providerID, []string{"deleted", "deleting"}).
 		Find(&allInstances).Error; err != nil {
@@ -211,7 +211,7 @@ func (s *ThreeTierLimitService) limitProviderInstances(p provider.Provider, mess
 
 	applyProviderAndInstanceUpdates := func(updates map[string]interface{}) (int64, error) {
 		var affected int64
-		err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+		err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 			if err := tx.Model(&provider.Provider{}).Where("id = ?", providerID).
 				Update("traffic_limited", true).Error; err != nil {
 				return fmt.Errorf("标记Provider为受限状态失败: %w", err)
@@ -291,7 +291,7 @@ func (s *ThreeTierLimitService) limitProviderInstances(p provider.Provider, mess
 	}
 
 	var affected int64
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&provider.Provider{}).Where("id = ?", providerID).
 			Update("traffic_limited", true).Error; err != nil {
 			return fmt.Errorf("标记Provider为受限状态失败: %w", err)
@@ -337,7 +337,7 @@ func (s *ThreeTierLimitService) limitProviderInstances(p provider.Provider, mess
 
 // unlimitProviderInstances 解除Provider所有实例的限制
 func (s *ThreeTierLimitService) unlimitProviderInstances(providerID uint, reason string) (bool, error) {
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&provider.Provider{}).Where("id = ?", providerID).
 			Update("traffic_limited", false).Error; err != nil {
 			return fmt.Errorf("解除Provider限制失败: %w", err)

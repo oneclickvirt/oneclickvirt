@@ -84,7 +84,7 @@ func buildShareURL(token string) string {
 
 func (s *InstanceShareService) CreateForUser(userID, instanceID uint, expiresInMinutes int) (*CreateInstanceShareResult, error) {
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", instanceID, userID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", instanceID, userID).First(&instance).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("实例不存在或无权限")
 		}
@@ -101,7 +101,7 @@ func (s *InstanceShareService) CreateForUser(userID, instanceID uint, expiresInM
 
 func (s *InstanceShareService) CreateForAdmin(actorID uint, creatorType string, ownerAdminID uint, instanceID uint, expiresInMinutes int) (*CreateInstanceShareResult, error) {
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("实例不存在")
 		}
@@ -109,7 +109,7 @@ func (s *InstanceShareService) CreateForAdmin(actorID uint, creatorType string, 
 	}
 	if ownerAdminID > 0 {
 		var count int64
-		if err := global.APP_DB.Model(&providerModel.Provider{}).
+		if err := global.GetDB().Model(&providerModel.Provider{}).
 			Where("id = ? AND owner_admin_id = ?", instance.ProviderID, ownerAdminID).
 			Count(&count).Error; err != nil {
 			return nil, fmt.Errorf("检查节点归属失败: %w", err)
@@ -142,7 +142,7 @@ func (s *InstanceShareService) create(instance providerModel.Instance, ownerUser
 		tokenHash = hashShareToken(generated)
 
 		var count int64
-		if err := global.APP_DB.Model(&providerModel.InstanceShareLink{}).
+		if err := global.GetDB().Model(&providerModel.InstanceShareLink{}).
 			Where("token_hash = ?", tokenHash).
 			Count(&count).Error; err != nil {
 			return nil, err
@@ -169,7 +169,7 @@ func (s *InstanceShareService) create(instance providerModel.Instance, ownerUser
 		TokenPrefix:   prefix,
 		ExpiresAt:     expiresAt,
 	}
-	if err := global.APP_DB.Create(&link).Error; err != nil {
+	if err := global.GetDB().Create(&link).Error; err != nil {
 		return nil, err
 	}
 	return &CreateInstanceShareResult{
@@ -200,7 +200,7 @@ func (s *InstanceShareService) validate(token string, recordUse bool) (*provider
 	}
 	hash := hashShareToken(token)
 	var link providerModel.InstanceShareLink
-	if err := global.APP_DB.Where("token_hash = ?", hash).First(&link).Error; err != nil {
+	if err := global.GetDB().Where("token_hash = ?", hash).First(&link).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, fmt.Errorf("分享链接无效")
 		}
@@ -214,11 +214,11 @@ func (s *InstanceShareService) validate(token string, recordUse bool) (*provider
 		return nil, nil, fmt.Errorf("分享链接已过期")
 	}
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, link.InstanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, link.InstanceID).Error; err != nil {
 		return nil, nil, fmt.Errorf("实例不存在")
 	}
 	if recordUse {
-		_ = global.APP_DB.Model(&providerModel.InstanceShareLink{}).
+		_ = global.GetDB().Model(&providerModel.InstanceShareLink{}).
 			Where("id = ?", link.ID).
 			Updates(map[string]interface{}{
 				"last_used_at": now,

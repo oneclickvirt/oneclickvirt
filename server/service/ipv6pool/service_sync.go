@@ -47,7 +47,7 @@ func (s *Service) database() *gorm.DB {
 	if s != nil && s.db != nil {
 		return s.db
 	}
-	return global.APP_DB
+	return global.GetDB()
 }
 
 type SyncResult struct {
@@ -83,7 +83,7 @@ type PoolStats struct {
 }
 
 func NewService() *Service {
-	return &Service{readNodeFile: readProviderNodeFile, db: global.APP_DB}
+	return &Service{readNodeFile: readProviderNodeFile, db: global.GetDB()}
 }
 
 // NewServiceWithDB is used by embedded workflows and tests that keep their own

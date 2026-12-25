@@ -37,7 +37,7 @@ func (s *Service) GetAvailableResources(req userModel.AvailableResourcesRequest)
 	var total int64
 
 	// 可用性口径：标准节点看 active/partial，agent 节点仅看在线状态
-	query := global.APP_DB.Model(&providerModel.Provider{}).
+	query := global.GetDB().Model(&providerModel.Provider{}).
 		Where("((connection_type <> ? AND status IN (?, ?)) OR (connection_type = ? AND agent_status = ?)) AND allow_claim = ?", "agent", "active", "partial", "agent", "online", true)
 
 	if req.Country != "" {
@@ -61,7 +61,7 @@ func (s *Service) GetAvailableResources(req userModel.AvailableResourcesRequest)
 
 	var allReservations []resourceModel.ResourceReservation
 	if len(providerIDs) > 0 {
-		if err := global.APP_DB.Where("provider_id IN ? AND expires_at > ?",
+		if err := global.GetDB().Where("provider_id IN ? AND expires_at > ?",
 			providerIDs, time.Now()).Find(&allReservations).Error; err != nil {
 			global.APP_LOG.Warn("批量查询预留资源失败", zap.Error(err))
 		}
@@ -75,6 +75,26 @@ func (s *Service) GetAvailableResources(req userModel.AvailableResourcesRequest)
 	}
 
 	var resourceResponses []userModel.AvailableResourceResponse
+	// Provider.used_quota is a legacy denormalized field and is no longer
+	// updated by lifecycle cleanup. Derive the count from live instances so a
+	// concurrent delete or a historical stale value cannot make capacity drift.
+	usedByProvider := make(map[uint]int64, len(providerIDs))
+	if len(providerIDs) > 0 {
+		type providerUsage struct {
+			ProviderID uint
+			Count      int64
+		}
+		var usage []providerUsage
+		if err := global.GetDB().Model(&providerModel.Instance{}).
+			Select("provider_id, COUNT(*) AS count").
+			Where("provider_id IN ? AND status IN ? AND deleted_at IS NULL", providerIDs, constant.GetQuotaCountableStatuses()).
+			Group("provider_id").Find(&usage).Error; err != nil {
+			return nil, 0, fmt.Errorf("统计节点实例配额失败: %w", err)
+		}
+		for _, row := range usage {
+			usedByProvider[row.ProviderID] = row.Count
+		}
+	}
 	for _, provider := range providers {
 		// 从预加载的数据中获取该provider的预留资源
 		activeReservations := reservationsByProvider[provider.ID]
@@ -91,7 +111,7 @@ func (s *Service) GetAvailableResources(req userModel.AvailableResourcesRequest)
 		}
 
 		// 计算实际可用配额（考虑预留资源）
-		actualUsedQuota := provider.UsedQuota
+		actualUsedQuota := int(usedByProvider[provider.ID])
 		reservedQuota := reservedContainers + reservedVMs
 		availableQuota := provider.TotalQuota - actualUsedQuota - reservedQuota
 

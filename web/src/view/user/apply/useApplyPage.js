@@ -9,10 +9,11 @@ import { useApplyForm } from './composables/useApplyForm'
 import { getProviderHardwareReport } from '@/api/public'
 import { isContainerGPUProvider } from '@/utils/providerTypes'
 import { NETWORK_TYPE_KEYS } from '@/utils/networkType'
+import { getGuestResourceRequirements } from '@/utils/guest-profiles'
 
 export default function useApplyPage() {
   const route = useRoute()
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
 
   const {
     loading, refreshing, providers, selectedProvider, providerCapabilities,
@@ -194,10 +195,19 @@ export default function useApplyPage() {
   watch(() => configForm.imageId, (newImageId, oldImageId) => {
     if (newImageId !== oldImageId && newImageId) {
       const selectedImage = availableImages.value.find(img => img.id === newImageId)
-      if (selectedImage && selectedImage.minMemoryMB && selectedImage.minDiskMB) {
-        const minMemoryMB = selectedImage.minMemoryMB
-        const minDiskMB = selectedImage.minDiskMB
+      if (selectedImage) {
+        const capabilities = selectedProvider.value
+          ? providerCapabilities.value[selectedProvider.value.id] || {}
+          : {}
+        const { minCpu, minMemoryMB, minDiskMB } = getGuestResourceRequirements(selectedImage, capabilities)
         let needAutoSelect = false
+        if (configForm.cpuId) {
+          const currentCPU = instanceConfig.value.cpuSpecs?.find(spec => spec.id === configForm.cpuId)
+          if (currentCPU && Number(currentCPU.cores || 0) < minCpu) {
+            configForm.cpuId = ''
+            needAutoSelect = true
+          }
+        }
         if (configForm.memoryId) {
           const currentMemory = instanceConfig.value.memorySpecs?.find(spec => spec.id === configForm.memoryId)
           if (currentMemory && currentMemory.sizeMB < minMemoryMB) {
@@ -223,12 +233,24 @@ export default function useApplyPage() {
   watch(() => selectedProvider.value?.id, (newProviderId, oldProviderId) => {
     if (newProviderId !== oldProviderId && oldProviderId && configForm.imageId) {
       const selectedImage = availableImages.value.find(img => img.id === configForm.imageId)
-      if (selectedImage && selectedImage.minDiskMB) {
+      if (selectedImage) {
+        const capabilities = providerCapabilities.value[newProviderId] || {}
+        const { minCpu, minMemoryMB, minDiskMB } = getGuestResourceRequirements(selectedImage, capabilities)
         const currentDisk = instanceConfig.value.diskSpecs?.find(spec => spec.id === configForm.diskId)
-        if (currentDisk && currentDisk.sizeMB < selectedImage.minDiskMB) {
+        if (currentDisk && currentDisk.sizeMB < minDiskMB) {
           configForm.diskId = ''
           ElMessage.warning(t('user.apply.providerChangeDiskReset'))
           if (availableDiskSpecs.value.length > 0) configForm.diskId = availableDiskSpecs.value[0].id
+        }
+        const currentMemory = instanceConfig.value.memorySpecs?.find(spec => spec.id === configForm.memoryId)
+        if (currentMemory && currentMemory.sizeMB < minMemoryMB) {
+          configForm.memoryId = ''
+          if (availableMemorySpecs.value.length > 0) configForm.memoryId = availableMemorySpecs.value[0].id
+        }
+        const currentCPU = instanceConfig.value.cpuSpecs?.find(spec => spec.id === configForm.cpuId)
+        if (currentCPU && Number(currentCPU.cores || 0) < minCpu) {
+          configForm.cpuId = ''
+          if (availableCpuSpecs.value.length > 0) configForm.cpuId = availableCpuSpecs.value[0].id
         }
       }
     }

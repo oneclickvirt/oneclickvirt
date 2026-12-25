@@ -33,7 +33,7 @@ func (s *PortMappingService) CheckControllerPortAvailability(req admin.CheckPort
 		PortRange:        strconv.Itoa(req.HostPort),
 	}
 	var occupiedRecords []provider.Port
-	if err := global.APP_DB.
+	if err := global.GetDB().
 		Where("mapping_type = 'controller' AND host_port <= ?", req.HostPort).
 		Select("host_port", "host_port_end", "port_count").
 		Find(&occupiedRecords).Error; err != nil {
@@ -63,7 +63,7 @@ func (s *PortMappingService) CheckControllerPortAvailability(req admin.CheckPort
 func (s *PortMappingService) CheckPortAvailability(req admin.CheckPortAvailabilityRequest) (*admin.CheckPortAvailabilityResponse, error) {
 	// 获取Provider信息
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", req.ProviderID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", req.ProviderID).First(&providerInfo).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在")
 	}
 
@@ -193,7 +193,7 @@ func (s *PortMappingService) suggestAlternativePorts(providerInfo *provider.Prov
 // BatchCheckPortAvailability 批量检查多个端口的可用性（用于前端实时检查）
 func (s *PortMappingService) BatchCheckPortAvailability(providerID uint, ports []int, protocol string) map[int]bool {
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 		global.APP_LOG.Warn("获取Provider信息失败", zap.Error(err))
 		// 返回全部不可用
 		result := make(map[int]bool)
@@ -239,14 +239,14 @@ func (s *PortMappingService) BatchCheckPortAvailability(providerID uint, ports [
 // GetPortConflictDetails 获取端口冲突的详细信息
 func (s *PortMappingService) GetPortConflictDetails(providerID uint, port int) (*PortConflictInfo, error) {
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在")
 	}
 
 	// 查询数据库中的端口占用情况
 	var existingPort provider.Port
 	dbConflict := false
-	if err := global.APP_DB.
+	if err := global.GetDB().
 		Where("provider_id = ? AND host_port <= ?", providerID, port).
 		Where("mapping_type IS NULL OR mapping_type = '' OR mapping_type <> 'controller'").
 		Where("CASE WHEN host_port_end > 0 THEN host_port_end WHEN port_count > 1 THEN host_port + port_count - 1 ELSE host_port END >= ?", port).
@@ -267,7 +267,7 @@ func (s *PortMappingService) GetPortConflictDetails(providerID uint, port int) (
 	if dbConflict {
 		// 获取占用此端口的实例信息
 		var instance provider.Instance
-		if err := global.APP_DB.Where("id = ?", existingPort.InstanceID).First(&instance).Error; err == nil {
+		if err := global.GetDB().Where("id = ?", existingPort.InstanceID).First(&instance).Error; err == nil {
 			conflictInfo.InstanceName = instance.Name
 			conflictInfo.InstanceID = instance.ID
 		}
@@ -295,7 +295,7 @@ type PortConflictInfo struct {
 // ValidatePortRange 验证端口段的合法性
 func (s *PortMappingService) ValidatePortRange(providerID uint, startPort int, portCount int) error {
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
 		return fmt.Errorf("Provider不存在")
 	}
 
@@ -365,7 +365,7 @@ func (s *PortMappingService) batchCheckPortsAvailability(providerInfo *provider.
 	// 使用主控监听端口，不应占用 Provider 节点端口池。
 	dbOccupiedPorts := make(map[int]bool)
 	var dbPorts []provider.Port
-	err := global.APP_DB.
+	err := global.GetDB().
 		Where("provider_id = ? AND host_port <= ?", providerInfo.ID, endPort).
 		Where("mapping_type IS NULL OR mapping_type = '' OR mapping_type <> 'controller'").
 		Select("host_port", "host_port_end", "port_count").

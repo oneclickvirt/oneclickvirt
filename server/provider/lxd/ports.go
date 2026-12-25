@@ -197,13 +197,13 @@ func (l *LXDProvider) configurePortMappingFamiliesWithIP(instanceName string, ne
 
 	// 从数据库获取实例的端口映射配置
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ? AND provider_id = ?", instanceName, l.config.ID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND provider_id = ?", instanceName, l.config.ID).First(&instance).Error; err != nil {
 		return fmt.Errorf("获取实例信息失败: %w", err)
 	}
 
 	// 获取实例的所有端口映射
 	var portMappings []providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
 		return fmt.Errorf("获取端口映射失败: %w", err)
 	}
 
@@ -211,8 +211,8 @@ func (l *LXDProvider) configurePortMappingFamiliesWithIP(instanceName string, ne
 	// mappings are provided by the guest network. Only node-owned mappings may
 	// create an LXD proxy or firewall rule here.
 	var providerConfig providerModel.Provider
-	if err := global.APP_DB.Select("ipv4_port_mapping_method, ipv6_port_mapping_method").First(&providerConfig, l.config.ID).Error; err != nil {
-		_ = global.APP_DB.Select("ipv4_port_mapping_method").First(&providerConfig, l.config.ID).Error
+	if err := global.GetDB().Select("ipv4_port_mapping_method, ipv6_port_mapping_method").First(&providerConfig, l.config.ID).Error; err != nil {
+		_ = global.GetDB().Select("ipv4_port_mapping_method").First(&providerConfig, l.config.ID).Error
 	}
 	// Keep the SSH path consistent with the API path. An automatic range row
 	// with IPv6Enabled=true on a dual-stack NAT instance represents two family
@@ -1030,7 +1030,7 @@ func (l *LXDProvider) removeIptablesMapping(instanceName string, hostPort int, p
 func (l *LXDProvider) configureFirewallPorts(instanceName string) error {
 	// 从数据库获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ? AND provider_id = ?", instanceName, l.config.ID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND provider_id = ?", instanceName, l.config.ID).First(&instance).Error; err != nil {
 		global.APP_LOG.Warn("获取实例信息失败，跳过防火墙配置",
 			zap.String("instance", instanceName),
 			zap.Error(err))
@@ -1039,7 +1039,7 @@ func (l *LXDProvider) configureFirewallPorts(instanceName string) error {
 
 	// 获取实例的所有端口映射
 	var portMappings []providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
 		global.APP_LOG.Warn("获取端口映射失败，跳过防火墙配置",
 			zap.String("instance", instanceName),
 			zap.Error(err))

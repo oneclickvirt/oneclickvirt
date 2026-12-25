@@ -30,7 +30,7 @@ func NewService() *Service {
 // UpdateProfile 更新用户资料
 func (s *Service) UpdateProfile(userID uint, req userModel.UpdateProfileRequest) error {
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return err
 	}
 
@@ -49,7 +49,7 @@ func (s *Service) UpdateProfile(userID uint, req userModel.UpdateProfileRequest)
 // ChangePassword 修改密码
 func (s *Service) ChangePassword(userID uint, oldPassword, newPassword string) error {
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return err
 	}
 
@@ -62,7 +62,7 @@ func (s *Service) ChangePassword(userID uint, oldPassword, newPassword string) e
 		return err
 	}
 
-	if err := global.APP_DB.Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
+	if err := global.GetDB().Model(&user).Updates(map[string]interface{}{"password": string(hashedPassword), "tokens_invalidated_at": time.Now()}).Error; err != nil {
 		return err
 	}
 	cache.GetUserCacheService().InvalidateUserCache(user.ID)
@@ -81,7 +81,7 @@ func (s *Service) BatchDeleteUsers(userIDs []uint) (map[string]interface{}, erro
 
 	// 批量查询用户信息
 	var users []userModel.User
-	if err := global.APP_DB.Select("id, username, email, level, status, created_at").
+	if err := global.GetDB().Select("id, username, email, level, status, created_at").
 		Where("id IN ?", userIDs).
 		Limit(1000).
 		Find(&users).Error; err != nil {
@@ -100,7 +100,7 @@ func (s *Service) BatchDeleteUsers(userIDs []uint) (map[string]interface{}, erro
 		InstanceCount int64
 	}
 	var countResults []InstanceCountResult
-	if err := global.APP_DB.Model(&providerModel.Instance{}).
+	if err := global.GetDB().Model(&providerModel.Instance{}).
 		Select("user_id, COUNT(*) as instance_count").
 		Where("user_id IN ?", userIDs).
 		Group("user_id").
@@ -173,7 +173,7 @@ func (s *Service) BatchDeleteUsers(userIDs []uint) (map[string]interface{}, erro
 
 // SearchUsers 搜索用户
 func (s *Service) SearchUsers(req auth.SearchUsersRequest) ([]userModel.User, int64, error) {
-	db := global.APP_DB.Model(&userModel.User{})
+	db := global.GetDB().Model(&userModel.User{})
 
 	// 关键词搜索
 	if req.Keyword != "" {
@@ -243,7 +243,7 @@ func (s *Service) GetUserTasks(userID uint, req userModel.UserTasksRequest) ([]u
 	var total int64
 
 	// 构建查询条件
-	query := global.APP_DB.Model(&adminModel.Task{}).Where("user_id = ?", userID)
+	query := global.GetDB().Model(&adminModel.Task{}).Where("user_id = ?", userID)
 
 	// 节点筛选
 	if req.ProviderId != 0 {
@@ -309,7 +309,7 @@ func (s *Service) GetUserTasks(userID uint, req userModel.UserTasksRequest) ([]u
 	providerTasksMap := make(map[uint][]adminModel.Task)
 	if len(providerIDs) > 0 {
 		var allProviderTasks []adminModel.Task
-		if err := global.APP_DB.Select("id", "provider_id", "status", "created_at", "estimated_duration", "started_at").
+		if err := global.GetDB().Select("id", "provider_id", "status", "created_at", "estimated_duration", "started_at").
 			Where("provider_id IN ? AND status IN ?", providerIDs, []string{"pending", "running", "processing"}).
 			Order("provider_id ASC, created_at ASC").
 			Find(&allProviderTasks).Error; err == nil {
@@ -326,7 +326,7 @@ func (s *Service) GetUserTasks(userID uint, req userModel.UserTasksRequest) ([]u
 	var instances []providerModel.Instance
 	instanceMap := make(map[uint]providerModel.Instance)
 	if len(instanceIDs) > 0 {
-		global.APP_DB.Select("id, name, status, instance_type, provider_id").
+		global.GetDB().Select("id, name, status, instance_type, provider_id").
 			Where("id IN ?", instanceIDs).
 			Limit(1000).
 			Find(&instances)
@@ -339,7 +339,7 @@ func (s *Service) GetUserTasks(userID uint, req userModel.UserTasksRequest) ([]u
 	var providers []providerModel.Provider
 	providerMap := make(map[uint]providerModel.Provider)
 	if len(providerIDs) > 0 {
-		global.APP_DB.Select("id, name, type, region").
+		global.GetDB().Select("id, name, type, region").
 			Where("id IN ?", providerIDs).
 			Limit(1000).
 			Find(&providers)

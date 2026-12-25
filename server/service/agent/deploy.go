@@ -872,13 +872,13 @@ func SyncAgentConfigForProvider(ctx context.Context, providerInstance provider.P
 	lock.Lock()
 	defer lock.Unlock()
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
 		return fmt.Errorf("读取节点配置失败: %w", err)
 	}
 	if dbProvider.IsReverseAgent() && dbProvider.AgentSecret == "" {
 		return fmt.Errorf("反向 Agent 节点未生成连接密钥，请先在节点页面生成安装命令")
 	}
-	monitoring, err := GetMonitoringConfig(global.APP_DB.WithContext(ctx), providerID)
+	monitoring, err := GetMonitoringConfig(global.GetDB().WithContext(ctx), providerID)
 	if err != nil {
 		return fmt.Errorf("读取 Agent 监控配置失败: %w", err)
 	}

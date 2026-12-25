@@ -28,7 +28,7 @@ func (s *Service) GetAnnouncementList(req admin.AnnouncementListRequest) ([]admi
 	var announcements []system.Announcement
 	var total int64
 
-	query := global.APP_DB.Model(&system.Announcement{})
+	query := global.GetDB().Model(&system.Announcement{})
 
 	if req.Title != "" {
 		query = query.Where("title LIKE ?", "%"+req.Title+"%")
@@ -64,7 +64,7 @@ func (s *Service) GetAnnouncementList(req admin.AnnouncementListRequest) ([]admi
 			creatorIDs = append(creatorIDs, id)
 		}
 		var users []userModel.User
-		if err := global.APP_DB.Select("id", "username").Where("id IN ?", creatorIDs).Find(&users).Error; err == nil {
+		if err := global.GetDB().Select("id", "username").Where("id IN ?", creatorIDs).Find(&users).Error; err == nil {
 			for _, u := range users {
 				userMap[u.ID] = u.Username
 			}
@@ -129,7 +129,7 @@ func (s *Service) CreateAnnouncement(req admin.CreateAnnouncementRequest, create
 // UpdateAnnouncement 更新公告
 func (s *Service) UpdateAnnouncement(req admin.UpdateAnnouncementRequest) error {
 	var announcement system.Announcement
-	if err := global.APP_DB.First(&announcement, req.ID).Error; err != nil {
+	if err := global.GetDB().First(&announcement, req.ID).Error; err != nil {
 		return err
 	}
 
@@ -194,14 +194,14 @@ func (s *Service) BatchUpdateAnnouncementStatus(announcementIDs []uint, status i
 	if len(announcementIDs) == 0 {
 		return errors.New("没有要更新的公告")
 	}
-	return global.APP_DB.Model(&system.Announcement{}).Where("id IN ?", announcementIDs).Update("status", status).Error
+	return global.GetDB().Model(&system.Announcement{}).Where("id IN ?", announcementIDs).Update("status", status).Error
 }
 
 // GetActiveAnnouncements 获取当前有效的公告（供公开API使用）
 func (s *Service) GetActiveAnnouncements(announcementType string) ([]system.Announcement, error) {
 	var announcements []system.Announcement
 
-	query := global.APP_DB.Model(&system.Announcement{}).
+	query := global.GetDB().Model(&system.Announcement{}).
 		Where("status = ?", 1). // 启用状态
 		Where("(start_time IS NULL OR start_time <= CURRENT_TIMESTAMP)").
 		Where("(end_time IS NULL OR end_time >= CURRENT_TIMESTAMP)")

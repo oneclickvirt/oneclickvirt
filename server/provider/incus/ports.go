@@ -114,13 +114,13 @@ func (i *IncusProvider) configurePortMappingFamiliesWithIP(ctx context.Context, 
 
 	// 从数据库获取实例的端口映射配置
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ? AND provider_id = ?", instanceName, i.config.ID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND provider_id = ?", instanceName, i.config.ID).First(&instance).Error; err != nil {
 		return fmt.Errorf("获取实例信息失败: %w", err)
 	}
 
 	// 获取实例的所有端口映射
 	var portMappings []providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
 		return fmt.Errorf("获取端口映射失败: %w", err)
 	}
 
@@ -130,11 +130,11 @@ func (i *IncusProvider) configurePortMappingFamiliesWithIP(ctx context.Context, 
 	// an Agent provider can have active controller rows even though this node
 	// has no SSH-visible forwarding to configure.
 	var providerConfig providerModel.Provider
-	if err := global.APP_DB.Select("ipv4_port_mapping_method, ipv6_port_mapping_method").First(&providerConfig, i.config.ID).Error; err != nil {
+	if err := global.GetDB().Select("ipv4_port_mapping_method, ipv6_port_mapping_method").First(&providerConfig, i.config.ID).Error; err != nil {
 		// Older test fixtures and upgraded databases may not have the IPv6
 		// column yet. The runtime default still supplies the IPv6 method, so
 		// retain the IPv4 fallback instead of silently losing all mappings.
-		_ = global.APP_DB.Select("ipv4_port_mapping_method").First(&providerConfig, i.config.ID).Error
+		_ = global.GetDB().Select("ipv4_port_mapping_method").First(&providerConfig, i.config.ID).Error
 	}
 	// A historical automatic range row with IPv6Enabled=true represents both
 	// families on dual-stack NAT networks. Expand it before dispatching so the
@@ -255,12 +255,12 @@ func (i *IncusProvider) getIPv6PortMappingTarget(ctx context.Context, instanceNa
 func (i *IncusProvider) configureFirewallPorts(instanceName string) error {
 	// 获取实例的端口映射信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ? AND provider_id = ?", instanceName, i.config.ID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND provider_id = ?", instanceName, i.config.ID).First(&instance).Error; err != nil {
 		return fmt.Errorf("获取实例信息失败: %w", err)
 	}
 
 	var portMappings []providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
 		return fmt.Errorf("获取端口映射失败: %w", err)
 	}
 

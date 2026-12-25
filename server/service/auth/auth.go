@@ -25,7 +25,7 @@ func (s *AuthService) Login(req auth.LoginRequest) (*userModel.User, string, err
 }
 
 func (s *AuthService) LoginWithContext(req auth.LoginRequest, ip string) (*userModel.User, string, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, "", common.NewError(common.CodeDatabaseError, "数据库服务暂时不可用，请稍后重试")
 	}
 
@@ -85,7 +85,7 @@ func (s *AuthService) loginWithPassword(req auth.LoginRequest) (*userModel.User,
 
 	// 先查询用户是否存在
 	var user userModel.User
-	if err := global.APP_DB.Where("username = ?", req.Username).First(&user).Error; err != nil {
+	if err := global.GetDB().Where("username = ?", req.Username).First(&user).Error; err != nil {
 		global.APP_LOG.Debug("用户登录失败", zap.String("username", utils.SanitizeUserInput(req.Username)), zap.String("error", "record not found"))
 		return nil, "", common.NewError(common.CodeInvalidCredentials)
 	}
@@ -141,7 +141,7 @@ func (s *AuthService) loginWithEmailCode(req auth.LoginRequest) (*userModel.User
 
 	// 查找用户
 	var user userModel.User
-	if err := global.APP_DB.Where("email = ?", req.Target).First(&user).Error; err != nil {
+	if err := global.GetDB().Where("email = ?", req.Target).First(&user).Error; err != nil {
 		global.APP_LOG.Debug("邮箱登录失败", zap.String("email", req.Target), zap.String("error", "record not found"))
 		return nil, "", common.NewError(common.CodeInvalidCredentials, "该邮箱未绑定任何账号")
 	}
@@ -183,7 +183,7 @@ func (s *AuthService) loginWithTelegramCode(req auth.LoginRequest) (*userModel.U
 
 	// 查找用户
 	var user userModel.User
-	if err := global.APP_DB.Where("telegram = ?", req.Target).First(&user).Error; err != nil {
+	if err := global.GetDB().Where("telegram = ?", req.Target).First(&user).Error; err != nil {
 		global.APP_LOG.Debug("Telegram登录失败", zap.String("telegram", req.Target), zap.String("error", "record not found"))
 		return nil, "", common.NewError(common.CodeInvalidCredentials, "该Telegram账号未绑定任何账号")
 	}
@@ -225,7 +225,7 @@ func (s *AuthService) loginWithQQCode(req auth.LoginRequest) (*userModel.User, s
 
 	// 查找用户
 	var user userModel.User
-	if err := global.APP_DB.Where("qq = ?", req.Target).First(&user).Error; err != nil {
+	if err := global.GetDB().Where("qq = ?", req.Target).First(&user).Error; err != nil {
 		global.APP_LOG.Debug("QQ登录失败", zap.String("qq", req.Target), zap.String("error", "record not found"))
 		return nil, "", common.NewError(common.CodeInvalidCredentials, "该QQ号未绑定任何账号")
 	}
@@ -307,14 +307,14 @@ func (s *AuthService) RegisterWithContext(req auth.RegisterRequest, ip string, u
 	// 优先检查用户名和邮箱是否已存在（排除已软删除的用户）
 	// 这样可以在邀请码和验证码验证之前就发现冲突，避免误导用户和浪费资源
 	var existingUser userModel.User
-	if err := global.APP_DB.Unscoped().Where("username = ? AND deleted_at IS NULL", req.Username).First(&existingUser).Error; err == nil {
+	if err := global.GetDB().Unscoped().Where("username = ? AND deleted_at IS NULL", req.Username).First(&existingUser).Error; err == nil {
 		return common.NewError(common.CodeUsernameExists, "用户名已存在")
 	}
 
 	// 检查邮箱是否已存在（如果提供了邮箱）
 	if req.Email != "" {
 		var existingEmailUser userModel.User
-		if err := global.APP_DB.Unscoped().Where("email = ? AND email != '' AND deleted_at IS NULL", req.Email).First(&existingEmailUser).Error; err == nil {
+		if err := global.GetDB().Unscoped().Where("email = ? AND email != '' AND deleted_at IS NULL", req.Email).First(&existingEmailUser).Error; err == nil {
 			return common.NewError(common.CodeUserExists, "邮箱已被使用")
 		}
 	}
@@ -429,7 +429,7 @@ func (s *AuthService) RegisterAndLogin(req auth.RegisterRequest, ip string, user
 	// 注册成功后直接查询用户并生成token，不走登录流程
 	// 避免登录时的验证码检查导致注册成功但返回错误
 	var user userModel.User
-	if err := global.APP_DB.Where("username = ?", req.Username).First(&user).Error; err != nil {
+	if err := global.GetDB().Where("username = ?", req.Username).First(&user).Error; err != nil {
 		return nil, "", errors.New("用户查询失败")
 	}
 

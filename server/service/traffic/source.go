@@ -88,7 +88,7 @@ func trafficDataSourcesForUsers(userIDs []uint, ownerAdminID uint) (map[uint]str
 		UserID            uint   `gorm:"column:user_id"`
 		TrafficSyncMethod string `gorm:"column:traffic_sync_method"`
 	}
-	query := global.APP_DB.Table("instances i").
+	query := global.GetDB().Table("instances i").
 		Select("DISTINCT i.user_id, COALESCE(p.traffic_sync_method, '') AS traffic_sync_method").
 		Joins("INNER JOIN providers p ON p.id = i.provider_id").
 		Where("i.user_id IN ? AND i.deleted_at IS NULL AND p.enable_traffic_control = ?", uniqueIDs, true)

@@ -58,7 +58,7 @@ func (s *UserTrafficService) GetUserTrafficOverview(userID uint) (map[string]int
 func (s *UserTrafficService) fetchUserTrafficOverview(userID uint) (map[string]interface{}, error) {
 	// 获取用户信息
 	var u user.User
-	if err := global.APP_DB.Select("id, level, total_traffic, traffic_reset_at, traffic_limited").
+	if err := global.GetDB().Select("id, level, total_traffic, traffic_reset_at, traffic_limited").
 		First(&u, userID).Error; err != nil {
 		return nil, fmt.Errorf("获取用户信息失败: %w", err)
 	}
@@ -182,7 +182,7 @@ func (s *UserTrafficService) fetchInstanceTrafficDetail(userID, instanceID uint)
 
 	// 获取实例基本信息
 	var instance provider.Instance
-	if err := global.APP_DB.Select("id, name, provider_id, public_ip, traffic_limited").
+	if err := global.GetDB().Select("id, name, provider_id, public_ip, traffic_limited").
 		First(&instance, instanceID).Error; err != nil {
 		return nil, fmt.Errorf("实例不存在: %w", err)
 	}
@@ -195,7 +195,7 @@ func (s *UserTrafficService) fetchInstanceTrafficDetail(userID, instanceID uint)
 	var hasAnyMonitor bool
 
 	var agentMonitor monitoringModel.AgentMonitor
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).First(&agentMonitor).Error; err == nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).First(&agentMonitor).Error; err == nil {
 		// Agent 监控模式
 		hasAnyMonitor = true
 		isEnabled = agentMonitor.IsEnabled
@@ -213,7 +213,7 @@ func (s *UserTrafficService) fetchInstanceTrafficDetail(userID, instanceID uint)
 	} else {
 		// 回退到 PmacctMonitor
 		var pmacctMonitor monitoringModel.PmacctMonitor
-		if err := global.APP_DB.Where("instance_id = ?", instanceID).First(&pmacctMonitor).Error; err == nil {
+		if err := global.GetDB().Where("instance_id = ?", instanceID).First(&pmacctMonitor).Error; err == nil {
 			hasAnyMonitor = true
 			isEnabled = pmacctMonitor.IsEnabled
 			lastSync = pmacctMonitor.LastSync
@@ -227,7 +227,7 @@ func (s *UserTrafficService) fetchInstanceTrafficDetail(userID, instanceID uint)
 
 	// 获取Provider配置
 	var prov provider.Provider
-	if err := global.APP_DB.Select("id, enable_traffic_control, traffic_count_mode, traffic_multiplier, traffic_sync_method").
+	if err := global.GetDB().Select("id, enable_traffic_control, traffic_count_mode, traffic_multiplier, traffic_sync_method").
 		First(&prov, instance.ProviderID).Error; err != nil {
 		return nil, fmt.Errorf("查询Provider配置失败: %w", err)
 	}
@@ -331,7 +331,7 @@ func (s *UserTrafficService) GetUserInstancesTrafficSummary(userID uint) (map[st
 func (s *UserTrafficService) fetchUserInstancesTrafficSummary(userID uint) (map[string]interface{}, error) {
 	// 获取用户所有实例
 	var instances []dashboardModel.InstanceSummary
-	err := global.APP_DB.Table("instances").
+	err := global.GetDB().Table("instances").
 		Select("id, name, status").
 		Where("user_id = ?", userID).
 		Find(&instances).Error
@@ -395,7 +395,7 @@ func (s *UserTrafficService) fetchUserInstancesTrafficSummary(userID uint) (map[
 // hasInstanceAccess 检查用户是否有实例访问权限
 func (s *UserTrafficService) hasInstanceAccess(userID, instanceID uint) bool {
 	var count int64
-	err := global.APP_DB.Table("instances").
+	err := global.GetDB().Table("instances").
 		Where("id = ? AND user_id = ?", instanceID, userID).
 		Count(&count).Error
 	if err != nil {
@@ -429,7 +429,7 @@ func (s *UserTrafficService) GetTrafficLimitStatus(userID uint) (map[string]inte
 	// 获取受限实例列表
 	var limitedInstances []dashboardModel.LimitedInstanceSummary
 
-	err = global.APP_DB.Table("instances").
+	err = global.GetDB().Table("instances").
 		Where("user_id = ? AND traffic_limited = ?", userID, true).
 		Find(&limitedInstances).Error
 

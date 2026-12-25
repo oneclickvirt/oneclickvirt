@@ -13,16 +13,16 @@ type InstanceSnapshot struct {
 	UUID      string         `json:"uuid" gorm:"uniqueIndex;not null;size:36"`
 	CreatedAt time.Time      `json:"createdAt"`
 	UpdatedAt time.Time      `json:"updatedAt"`
-	DeletedAt gorm.DeletedAt `json:"-" gorm:"index;uniqueIndex:idx_snapshot_instance_name_deleted,priority:3"`
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`
 
 	ProviderID   uint   `json:"providerId" gorm:"not null;index:idx_snapshot_provider_status,priority:1;index"`
-	InstanceID   uint   `json:"instanceId" gorm:"not null;index:idx_snapshot_instance_status,priority:1;index;uniqueIndex:idx_snapshot_instance_name_deleted,priority:1"`
+	InstanceID   uint   `json:"instanceId" gorm:"not null;index:idx_snapshot_instance_status,priority:1;index"`
 	UserID       uint   `json:"userId" gorm:"index"`
 	ProviderType string `json:"providerType" gorm:"size:32;index"`
 	InstanceType string `json:"instanceType" gorm:"size:16;index"`
 	InstanceName string `json:"instanceName" gorm:"size:128;index"`
 
-	Name         string `json:"name" gorm:"not null;size:128;uniqueIndex:idx_snapshot_instance_name_deleted,priority:2"`
+	Name         string `json:"name" gorm:"not null;size:128"`
 	Description  string `json:"description" gorm:"size:512"`
 	Status       string `json:"status" gorm:"size:32;default:creating;index:idx_snapshot_provider_status,priority:2;index:idx_snapshot_instance_status,priority:2"`
 	Source       string `json:"source" gorm:"size:32;default:manual;index"`

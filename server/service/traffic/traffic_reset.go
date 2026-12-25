@@ -25,7 +25,7 @@ func (s *ThreeTierLimitService) ProcessDueTrafficResets(ctx context.Context) err
 		}
 
 		var providers []provider.Provider
-		if err := global.APP_DB.
+		if err := global.GetDB().
 			Select("id, traffic_reset_day, traffic_reset_at").
 			Where("id > ? AND (traffic_reset_at IS NULL OR traffic_reset_at <= ?)", lastID, now).
 			Order("id ASC").
@@ -55,7 +55,7 @@ func (s *ThreeTierLimitService) ProcessDueTrafficResets(ctx context.Context) err
 func (s *ThreeTierLimitService) resetProviderTrafficLimitState(ctx context.Context, p provider.Provider, now time.Time) error {
 	nextReset := NextTrafficResetTime(p.TrafficResetDay, now)
 
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&provider.Provider{}).
 			Where("id = ?", p.ID).
 			Updates(map[string]interface{}{

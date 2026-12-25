@@ -2139,6 +2139,9 @@ definitions:
       caCertPath:
         description: CA证书文件路径
         type: string
+      capabilities:
+        description: Agent/主控探测到的宿主能力 JSON
+        type: string
       certFingerprint:
         description: 证书指纹
         type: string
@@ -5449,6 +5452,69 @@ paths:
       summary: 修改实例备注别名
       tags:
       - 实例管理
+  /admin/instances/{id}/console:
+    get:
+      description: 返回 native、terminal 与短期 web 控制台入口。webURL 仅为主控受控路径，ticket 默认十分钟后过期并可随实例删除撤销。
+      parameters:
+      - description: 实例 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 获取成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/common.Response'
+            - properties:
+                data:
+                  type: object
+              type: object
+        "404":
+          description: 实例不存在
+          schema:
+            $ref: '#/definitions/common.Response'
+      security:
+      - BearerAuth: []
+      summary: 获取实例控制台能力
+      tags:
+      - 管理员实例
+  /admin/instances/{id}/console/web/{ticket}/{path}:
+    get:
+      description: 使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。
+      parameters:
+      - description: 实例 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 短期控制台 ticket
+        in: path
+        name: ticket
+        required: true
+        type: string
+      - description: viewer 资源路径
+        in: path
+        name: path
+        required: true
+        type: string
+      responses:
+        "200":
+          description: viewer 内容
+          schema:
+            type: string
+        "410":
+          description: ticket 已过期或已撤销
+          schema:
+            $ref: '#/definitions/common.Response'
+      security:
+      - BearerAuth: []
+      summary: 代理 Web 控制台
+      tags:
+      - 管理员实例
   /admin/instances/{id}/egress:
     delete:
       description: 持久化待清理标记，删除Agent绑定并重新协调
@@ -12343,7 +12409,8 @@ paths:
     get:
       consumes:
       - application/json
-      description: 获取指定Provider支持的功能和实例类型
+      description: 获取指定Provider支持的功能、实例类型、guest profile 与宿主能力。hostCapabilities 由 Agent
+        或主控远程探测提供，source 与 observedAt 标识来源和时间。
       parameters:
       - description: Provider ID
         in: path
@@ -13533,7 +13600,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: 用户创建自己的API访问令牌
+      description: 用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 `METHOD /api/...` 或
+        `/api/...` 格式，留空表示继承用户全部 API 权限。
       parameters:
       - description: 创建Token请求
         in: body
@@ -14377,6 +14445,69 @@ paths:
       security:
       - BearerAuth: []
       summary: 修改实例备注别名
+      tags:
+      - 用户管理
+  /user/instances/{id}/console:
+    get:
+      description: 返回 native、terminal 与短期 web 控制台入口。webURL 仅为主控受控路径，ticket 默认十分钟后过期并可随实例删除撤销。
+      parameters:
+      - description: 实例 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 获取成功
+          schema:
+            allOf:
+            - $ref: '#/definitions/common.Response'
+            - properties:
+                data:
+                  type: object
+              type: object
+        "404":
+          description: 实例不存在
+          schema:
+            $ref: '#/definitions/common.Response'
+      security:
+      - BearerAuth: []
+      summary: 获取实例控制台能力
+      tags:
+      - 用户管理
+  /user/instances/{id}/console/web/{ticket}/{path}:
+    get:
+      description: 使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。
+      parameters:
+      - description: 实例 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 短期控制台 ticket
+        in: path
+        name: ticket
+        required: true
+        type: string
+      - description: viewer 资源路径
+        in: path
+        name: path
+        required: true
+        type: string
+      responses:
+        "200":
+          description: viewer 内容
+          schema:
+            type: string
+        "410":
+          description: ticket 已过期或已撤销
+          schema:
+            $ref: '#/definitions/common.Response'
+      security:
+      - BearerAuth: []
+      summary: 代理 Web 控制台
       tags:
       - 用户管理
   /user/instances/{id}/exec:
@@ -15554,7 +15685,8 @@ paths:
     get:
       consumes:
       - application/json
-      description: 获取指定Provider支持的实例类型和架构信息
+      description: 获取指定Provider支持的实例类型、guest profile 与宿主能力。hostCapabilities 由 Agent
+        或主控远程探测提供，source 与 observedAt 标识来源和时间。
       parameters:
       - description: Provider ID
         in: path

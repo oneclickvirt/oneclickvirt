@@ -19,7 +19,7 @@ func (s *Service) AutoConfigureProviderWithStream(providerID uint, outputChan ch
 // AutoConfigureProviderWithStreamContext 带实时输出和context控制的自动配置Provider
 func (s *Service) AutoConfigureProviderWithStreamContext(ctx context.Context, providerID uint, outputChan chan<- string) error {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		outputChan <- fmt.Sprintf("错误: Provider不存在 (ID: %d)", providerID)
 		return fmt.Errorf("Provider不存在")
 	}
@@ -75,7 +75,7 @@ func (s *Service) AutoConfigureProviderWithStreamContext(ctx context.Context, pr
 // GetProviderStatus 获取Provider状态详情
 func (s *Service) GetProviderStatus(providerID uint) (*admin.ProviderStatusResponse, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在")
 	}
 

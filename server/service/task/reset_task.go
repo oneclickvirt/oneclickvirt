@@ -211,7 +211,7 @@ func (s *TaskService) executeResetTask(ctx context.Context, task *adminModel.Tas
 		defer cancel()
 		// Creation or cancellation can exit before restoration. Keep the
 		// allocation, but make unfinished rows visible to the repair workflow.
-		if err := global.APP_DB.WithContext(cleanupCtx).Model(&providerModel.Port{}).
+		if err := global.GetDB().WithContext(cleanupCtx).Model(&providerModel.Port{}).
 			Where("instance_id = ? AND provider_id = ? AND status = ?", resetCtx.NewInstanceID, resetCtx.Provider.ID, "restoring").Update("status", constant.InstanceStatusError).Error; err != nil {
 			global.APP_LOG.Error("重建未完成端口状态清理失败", zap.Error(err))
 		}
@@ -307,7 +307,7 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 	// 使用单个短事务查询所有需要的数据
 	err := s.dbService.ExecuteQuery(ctx, func() error {
 		// 1. 查询实例
-		if err := global.APP_DB.First(&resetCtx.Instance, taskReq.InstanceId).Error; err != nil {
+		if err := global.GetDB().First(&resetCtx.Instance, taskReq.InstanceId).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return fmt.Errorf("实例不存在")
 			}
@@ -320,7 +320,7 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 		}
 
 		// 2. 查询Provider
-		if err := global.APP_DB.First(&resetCtx.Provider, resetCtx.Instance.ProviderID).Error; err != nil {
+		if err := global.GetDB().First(&resetCtx.Provider, resetCtx.Instance.ProviderID).Error; err != nil {
 			return fmt.Errorf("获取Provider配置失败: %v", err)
 		}
 		if strings.TrimSpace(resetCtx.Instance.NetworkType) == "" {
@@ -329,7 +329,7 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 
 		if isDedicatedIPv4Network(resetCtx.Instance.NetworkType) {
 			var ipv4Binding providerModel.ProviderIPv4Pool
-			result := global.APP_DB.Where("provider_id = ? AND instance_id = ? AND is_allocated = ? AND deleted_at IS NULL",
+			result := global.GetDB().Where("provider_id = ? AND instance_id = ? AND is_allocated = ? AND deleted_at IS NULL",
 				resetCtx.Provider.ID, resetCtx.Instance.ID, true).First(&ipv4Binding)
 			if result.Error == nil {
 				ip := net.ParseIP(strings.TrimSpace(ipv4Binding.Address))
@@ -347,7 +347,7 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 					return fmt.Errorf("专用IPv4地址池绑定缺失，无法安全重建")
 				}
 				var addressEntry providerModel.ProviderIPv4Pool
-				addressResult := global.APP_DB.Select("id").Where("address = ? AND deleted_at IS NULL", candidate.String()).First(&addressEntry)
+				addressResult := global.GetDB().Select("id").Where("address = ? AND deleted_at IS NULL", candidate.String()).First(&addressEntry)
 				if addressResult.Error == nil {
 					return fmt.Errorf("专用IPv4地址池记录未归属于此实例，无法安全重建")
 				}
@@ -359,7 +359,7 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 		}
 
 		var ipv6Binding providerModel.ProviderIPv6Pool
-		bindingResult := global.APP_DB.Where("provider_id = ? AND instance_id = ? AND is_allocated = ? AND deleted_at IS NULL",
+		bindingResult := global.GetDB().Where("provider_id = ? AND instance_id = ? AND is_allocated = ? AND deleted_at IS NULL",
 			resetCtx.Provider.ID, resetCtx.Instance.ID, true).First(&ipv6Binding)
 		if bindingResult.Error == nil {
 			resetCtx.OldAllocatedIPv6 = ipv6Binding.Address
@@ -368,7 +368,7 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 		}
 
 		var egressBinding monitoringModel.EgressDesiredBinding
-		egressResult := global.APP_DB.Where("provider_id = ? AND instance_id = ? AND pending_delete = ?",
+		egressResult := global.GetDB().Where("provider_id = ? AND instance_id = ? AND pending_delete = ?",
 			resetCtx.Provider.ID, resetCtx.Instance.ID, false).First(&egressBinding)
 		if egressResult.Error == nil {
 			if strings.TrimSpace(resetCtx.Instance.UUID) == "" {
@@ -395,7 +395,7 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 		if len(imageProviderTypes) == 0 {
 			return fmt.Errorf("Provider类型无效，无法查询系统镜像")
 		}
-		if err := global.APP_DB.Where("name = ? AND provider_type IN ? AND instance_type = ? AND architecture = ?",
+		if err := global.GetDB().Where("name = ? AND provider_type IN ? AND instance_type = ? AND architecture = ?",
 			resetImageName, imageProviderTypes, resetCtx.Instance.InstanceType, resetCtx.Provider.Architecture).
 			Order(clause.Expr{SQL: "CASE WHEN provider_type = ? THEN 0 ELSE 1 END", Vars: []interface{}{imageProviderTypes[0]}}).
 			First(&resetCtx.SystemImage).Error; err != nil {
@@ -407,7 +407,7 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 		resetCtx.Instance.OSType = resetCtx.SystemImage.OSType
 
 		// 4. 查询端口映射（包含status='active'的）
-		if err := global.APP_DB.Where("instance_id = ? AND status = ?", resetCtx.Instance.ID, "active").
+		if err := global.GetDB().Where("instance_id = ? AND status = ?", resetCtx.Instance.ID, "active").
 			Find(&resetCtx.OldPortMappings).Error; err != nil {
 			return fmt.Errorf("获取旧端口映射失败，不能安全重建: %w", err)
 		}
@@ -547,7 +547,7 @@ func (s *TaskService) resetTask_CreateNewInstance(ctx context.Context, task *adm
 	userLevel := 0
 	if resetCtx.OriginalUserID != 0 {
 		var user userModel.User
-		if err := global.APP_DB.First(&user, resetCtx.OriginalUserID).Error; err != nil {
+		if err := global.GetDB().First(&user, resetCtx.OriginalUserID).Error; err != nil {
 			return fmt.Errorf("获取用户信息失败: %v", err)
 		}
 		userLevel = user.Level
@@ -717,14 +717,14 @@ func (s *TaskService) resetTask_CreateNewInstance(ctx context.Context, task *adm
 	// not add bindings that were absent from its original create request.
 	if len(resetCtx.OldPortMappings) == 0 && !(resetCtx.Provider.ConnectionType == "agent" && resetCtx.Provider.PortIP == "") {
 		var reservedCount int64
-		if err := global.APP_DB.WithContext(ctx).Model(&providerModel.Port{}).Where("instance_id = ?", newInstance.ID).Count(&reservedCount).Error; err != nil {
+		if err := global.GetDB().WithContext(ctx).Model(&providerModel.Port{}).Where("instance_id = ?", newInstance.ID).Count(&reservedCount).Error; err != nil {
 			return err
 		}
 		if reservedCount == 0 {
 			if err := (&resources.PortMappingService{}).ReserveDefaultPortMappingsForReset(ctx, newInstance.ID, resetCtx.Provider.ID, resetCtx.Instance.NetworkType); err != nil {
 				return err
 			}
-			if err := global.APP_DB.WithContext(ctx).Where("instance_id = ? AND status = ?", newInstance.ID, "restoring").Find(&resetCtx.OldPortMappings).Error; err != nil {
+			if err := global.GetDB().WithContext(ctx).Where("instance_id = ? AND status = ?", newInstance.ID, "restoring").Find(&resetCtx.OldPortMappings).Error; err != nil {
 				return err
 			}
 		}

@@ -151,7 +151,7 @@ func (s *SnapshotSchedulerService) loop(ctx context.Context, stopChan <-chan str
 		case <-stopChan:
 			return
 		case <-ticker.C:
-			if global.APP_DB == nil {
+			if global.GetDB() == nil {
 				continue
 			}
 			if !s.runMu.TryLock() {

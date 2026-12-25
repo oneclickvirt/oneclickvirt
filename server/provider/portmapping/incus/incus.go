@@ -97,7 +97,7 @@ func (i *IncusPortMapping) CreatePortMapping(ctx context.Context, req *portmappi
 
 	// 转换为数据库模型并保存
 	portModel := i.BaseProvider.ToDBModel(result)
-	if err := global.APP_DB.Create(portModel).Error; err != nil {
+	if err := global.GetDB().Create(portModel).Error; err != nil {
 		global.APP_LOG.Error("Failed to save port mapping to database", zap.Error(err))
 		return nil, fmt.Errorf("failed to save port mapping: %v", err)
 	}
@@ -132,7 +132,7 @@ func (i *IncusPortMapping) DeletePortMapping(ctx context.Context, req *portmappi
 	// Incus proxy device的删除由provider层处理，这里只管理数据库记录
 
 	// 从数据库删除
-	if err := global.APP_DB.Delete(portModel).Error; err != nil {
+	if err := global.GetDB().Delete(portModel).Error; err != nil {
 		return fmt.Errorf("failed to delete port mapping from database: %v", err)
 	}
 
@@ -203,12 +203,12 @@ func (i *IncusPortMapping) UpdatePortMapping(ctx context.Context, req *portmappi
 		"internal_host":  req.InternalHost,
 	}
 
-	if err := global.APP_DB.Model(portModel).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Model(portModel).Updates(updates).Error; err != nil {
 		return nil, fmt.Errorf("failed to update port mapping: %v", err)
 	}
 
 	// 重新获取更新后的记录
-	if err := global.APP_DB.First(portModel, req.ID).Error; err != nil {
+	if err := global.GetDB().First(portModel, req.ID).Error; err != nil {
 		return nil, fmt.Errorf("failed to get updated port mapping: %v", err)
 	}
 
@@ -223,7 +223,7 @@ func (i *IncusPortMapping) UpdatePortMapping(ctx context.Context, req *portmappi
 // ListPortMappings 列出Incus端口映射
 func (i *IncusPortMapping) ListPortMappings(ctx context.Context, instanceID string) ([]*portmapping.PortMappingResult, error) {
 	var ports []provider.Port
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).Find(&ports).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).Find(&ports).Error; err != nil {
 		return nil, fmt.Errorf("failed to list port mappings: %v", err)
 	}
 
@@ -306,7 +306,7 @@ func (i *IncusPortMapping) getInstance(instanceID string) (*provider.Instance, e
 		return nil, fmt.Errorf("invalid instance ID: %s", instanceID)
 	}
 
-	if err := global.APP_DB.First(&instance, uint(id)).Error; err != nil {
+	if err := global.GetDB().First(&instance, uint(id)).Error; err != nil {
 		return nil, fmt.Errorf("instance not found: %v", err)
 	}
 
@@ -316,7 +316,7 @@ func (i *IncusPortMapping) getInstance(instanceID string) (*provider.Instance, e
 // getProvider 获取Provider信息
 func (i *IncusPortMapping) getProvider(providerID uint) (*provider.Provider, error) {
 	var providerInfo provider.Provider
-	if err := global.APP_DB.First(&providerInfo, providerID).Error; err != nil {
+	if err := global.GetDB().First(&providerInfo, providerID).Error; err != nil {
 		return nil, fmt.Errorf("provider not found: %v", err)
 	}
 	return &providerInfo, nil

@@ -67,7 +67,7 @@ var providerControllerRecovery = struct {
 // manual recovery task must not hold an HTTP worker or a DB transaction while
 // listener shutdown/rebind work happens.
 func ScheduleProviderControllerPortForwardRecovery(providerID uint) {
-	if providerID == 0 || global.APP_DB == nil {
+	if providerID == 0 || global.GetDB() == nil {
 		return
 	}
 	providerControllerRecovery.Lock()
@@ -147,7 +147,7 @@ func ResolveControllerPortTarget(internalHost, privateIP string) (string, bool) 
 // StartControllerPortForward 为一条 Port 记录启动控制端 TCP 监听转发。
 func StartControllerPortForward(portID uint, providerID uint, listenPort int, targetHost string, targetPort int) error {
 	var port providerModel.Port
-	if err := global.APP_DB.Select("id", "provider_id", "host_port", "guest_port", "mapping_type", "mapping_method", "status").
+	if err := global.GetDB().Select("id", "provider_id", "host_port", "guest_port", "mapping_type", "mapping_method", "status").
 		Where("id = ?", portID).
 		First(&port).Error; err != nil {
 		return fmt.Errorf("load controller port %d: %w", portID, err)
@@ -218,7 +218,7 @@ func startControllerPortForwardWithKnownPort(port providerModel.Port, targetHost
 	// the caller. Avoid turning a provider-wide recovery into one redundant DB
 	// UPDATE per port; pending/misconfigured rows still transition atomically.
 	if port.Status != "active" || port.MappingMethod != "controller" {
-		if err := global.APP_DB.Model(&providerModel.Port{}).
+		if err := global.GetDB().Model(&providerModel.Port{}).
 			Where("id = ?", portID).
 			Updates(map[string]interface{}{
 				"status":         "active",
@@ -238,7 +238,7 @@ func startControllerPortForwardWithKnownPort(port providerModel.Port, targetHost
 
 	resolver := func() (string, int, error) {
 		var current providerModel.Port
-		if err := global.APP_DB.Select("id", "provider_id", "instance_id", "host_port", "guest_port", "mapping_type", "status", "internal_host").
+		if err := global.GetDB().Select("id", "provider_id", "instance_id", "host_port", "guest_port", "mapping_type", "status", "internal_host").
 			Where("id = ?", portID).
 			First(&current).Error; err != nil {
 			return "", 0, fmt.Errorf("load controller port %d: %w", portID, err)
@@ -316,7 +316,7 @@ func StopControllerPortForwardsByProvider(providerID uint) {
 	defer recoveryMu.Unlock()
 
 	var ports []providerModel.Port
-	if err := global.APP_DB.Where("provider_id = ? AND mapping_type = ? AND status IN ?",
+	if err := global.GetDB().Where("provider_id = ? AND mapping_type = ? AND status IN ?",
 		providerID, "controller", controllerPortRecoverStatuses).Find(&ports).Error; err != nil {
 		global.APP_LOG.Warn("查询待停止的控制器端口转发失败",
 			zap.Uint("providerID", providerID), zap.Error(err))
@@ -422,7 +422,7 @@ func resolveTargetHost(port *providerModel.Port) string {
 	}
 
 	var instance providerModel.Instance
-	if err := global.APP_DB.Select("private_ip").
+	if err := global.GetDB().Select("private_ip").
 		Where("id = ?", port.InstanceID).First(&instance).Error; err == nil {
 		targetHost, shouldUpdate := ResolveControllerPortTarget(internalHost, instance.PrivateIP)
 		if shouldUpdate {
@@ -430,7 +430,7 @@ func resolveTargetHost(port *providerModel.Port) string {
 				zap.Uint("portID", port.ID),
 				zap.String("oldHost", internalHost),
 				zap.String("newHost", targetHost))
-			global.APP_DB.Model(&providerModel.Port{}).
+			global.GetDB().Model(&providerModel.Port{}).
 				Where("id = ?", port.ID).
 				Update("internal_host", targetHost)
 		}
@@ -465,7 +465,7 @@ const (
 // Database reads and target updates are bounded pages; no transaction spans
 // listener work.
 func EnsureControllerPortForwardsByProvider(providerID uint) {
-	if global.APP_DB == nil || providerID == 0 {
+	if global.GetDB() == nil || providerID == 0 {
 		return
 	}
 	recoveryMu.Lock()
@@ -516,7 +516,7 @@ func RecoverControllerPortForwardsByProvider(providerID uint) {
 // used by periodic health checks, so healthy listeners are not repeatedly torn
 // down during ordinary reconciliation.
 func RebuildControllerPortForwardsByProvider(providerID uint) {
-	if global.APP_DB == nil || providerID == 0 {
+	if global.GetDB() == nil || providerID == 0 {
 		return
 	}
 	// 互斥：与 StopControllerPortForwardsByProvider 互斥，防止并发操作
@@ -585,7 +585,7 @@ func RebuildControllerPortForwardsByProvider(providerID uint) {
 
 func loadControllerRecoveryPortBatch(providerID, afterID uint) ([]providerModel.Port, error) {
 	var ports []providerModel.Port
-	err := global.APP_DB.Model(&providerModel.Port{}).
+	err := global.GetDB().Model(&providerModel.Port{}).
 		Select("id", "provider_id", "instance_id", "host_port", "guest_port", "mapping_type", "mapping_method", "status", "internal_host").
 		Where("provider_id = ? AND mapping_type = ? AND status IN ? AND id > ?", providerID, "controller", controllerPortRecoverStatuses, afterID).
 		Order("id ASC").
@@ -660,7 +660,7 @@ func resolveControllerRecoveryTargets(ports []providerModel.Port) (map[uint]stri
 		ID        uint
 		PrivateIP string
 	}
-	if err := global.APP_DB.Model(&providerModel.Instance{}).
+	if err := global.GetDB().Model(&providerModel.Instance{}).
 		Select("id", "private_ip").
 		Where("id IN ?", instanceIDs).
 		Find(&instances).Error; err != nil {
@@ -718,7 +718,7 @@ func persistControllerRecoveryTargets(updates map[uint]string) []uint {
 			args = append(args, portID, updates[portID])
 		}
 		builder.WriteString(" ELSE internal_host END")
-		if err := global.APP_DB.Model(&providerModel.Port{}).
+		if err := global.GetDB().Model(&providerModel.Port{}).
 			Where("id IN ?", batchIDs).
 			Update("internal_host", gorm.Expr(builder.String(), args...)).Error; err != nil {
 			global.APP_LOG.Warn("批量更新控制器端口转发目标地址失败", zap.Error(err))
@@ -781,14 +781,14 @@ func startControllerRecoveryPortBatch(ports []providerModel.Port, targets map[ui
 // 在控制端启动时调用，尝试恢复所有之前活跃的控制器端口转发。
 // 对于 Agent 尚未上线的 Provider，监听器会等待 Agent 连接后生效。
 func RecoverAllControllerPortForwards() {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 	providerCount := 0
 	var afterProviderID uint
 	for {
 		var rows []struct{ ProviderID uint }
-		if err := global.APP_DB.Model(&providerModel.Port{}).
+		if err := global.GetDB().Model(&providerModel.Port{}).
 			Distinct("provider_id").
 			Select("provider_id").
 			Where("mapping_type = ? AND status IN ? AND provider_id > ?", "controller", controllerPortRecoverStatuses, afterProviderID).
@@ -844,7 +844,7 @@ func CheckAndRepairControllerPortForwards() (int, int) {
 	defer recoveryMu.Unlock()
 
 	var ports []providerModel.Port
-	if err := global.APP_DB.Where("mapping_type = ? AND status IN ?",
+	if err := global.GetDB().Where("mapping_type = ? AND status IN ?",
 		"controller", controllerPortRecoverStatuses).Find(&ports).Error; err != nil {
 		global.APP_LOG.Error("查询控制器端口转发失败", zap.Error(err))
 		return 0, 0
@@ -883,7 +883,7 @@ func CheckAndRepairControllerPortForwards() (int, int) {
 
 		if running {
 			if port.Status != "active" {
-				if err := global.APP_DB.Model(&providerModel.Port{}).
+				if err := global.GetDB().Model(&providerModel.Port{}).
 					Where("id = ?", port.ID).
 					Update("status", "active").Error; err != nil {
 					global.APP_LOG.Warn("控制端端口转发已运行但状态修正失败",
@@ -917,7 +917,7 @@ func CheckAndRepairControllerPortForwards() (int, int) {
 		if failCount >= maxRepairFailCount {
 			portRepairFailMu.Unlock()
 			// 超过阈值，标记为 error 状态以避免无限重试
-			global.APP_DB.Model(&providerModel.Port{}).Where("id = ?", port.ID).
+			global.GetDB().Model(&providerModel.Port{}).Where("id = ?", port.ID).
 				Update("status", "error")
 			global.APP_LOG.Warn("控制器端口转发连续确认失败，标记为 error",
 				zap.Uint("portID", port.ID),

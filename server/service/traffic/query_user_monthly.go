@@ -20,7 +20,7 @@ func (s *QueryService) BatchGetUsersMonthlyTraffic(userIDs []uint, year, month i
 		UserID     uint
 	}
 	var rows []instanceUserRow
-	if err := global.APP_DB.Unscoped().Table("instances").
+	if err := global.GetDB().Unscoped().Table("instances").
 		Select("id as instance_id, user_id").
 		Where("user_id IN ?", userIDs).
 		Find(&rows).Error; err != nil {

@@ -89,7 +89,7 @@ func (s *Service) resyncProviders(ctx context.Context, providerIDs []uint) {
 }
 
 func (s *Service) loadProviderRuleSets(ctx context.Context, providerIDs []uint) (map[uint]*providerRuleSet, error) {
-	db := global.APP_DB.WithContext(ctx)
+	db := global.GetDB().WithContext(ctx)
 	instanceIDs := db.Model(&providerModel.Instance{}).Select("id").Where("provider_id IN ?", providerIDs)
 	userIDs := db.Model(&providerModel.Instance{}).Select("DISTINCT user_id").Where("provider_id IN ?", providerIDs)
 
@@ -237,7 +237,7 @@ func mergeIPVersion(current, next string) string {
 
 func (s *Service) loadProviderAgentTargets(ctx context.Context, providerIDs []uint) (map[uint]providerAgentTarget, error) {
 	var rows []providerAgentTarget
-	err := global.APP_DB.WithContext(ctx).Table("providers AS providers").
+	err := global.GetDB().WithContext(ctx).Table("providers AS providers").
 		Select(`providers.id AS provider_id, providers.endpoint, providers.port_ip, providers.connection_type,
 			configs.agent_token, configs.agent_port, configs.agent_installed, configs.monitoring_mode`).
 		Joins("LEFT JOIN monitoring_configs AS configs ON configs.provider_id = providers.id AND configs.deleted_at IS NULL").
@@ -290,14 +290,14 @@ func updateApplicationStatuses(applied, failed map[uint]struct{}) error {
 		return ids
 	}
 	if ids := toIDs(applied); len(ids) > 0 {
-		if err := global.APP_DB.Model(&firewallModel.BlockRuleApplication{}).
+		if err := global.GetDB().Model(&firewallModel.BlockRuleApplication{}).
 			Where("id IN ?", ids).
 			Update("status", "applied").Error; err != nil {
 			return err
 		}
 	}
 	if ids := toIDs(failed); len(ids) > 0 {
-		if err := global.APP_DB.Model(&firewallModel.BlockRuleApplication{}).
+		if err := global.GetDB().Model(&firewallModel.BlockRuleApplication{}).
 			Where("id IN ?", ids).
 			Update("status", "failed").Error; err != nil {
 			return err
@@ -323,7 +323,7 @@ func (s *Service) resolveApplicationProviders(apps []firewallModel.BlockRuleAppl
 			userIDs = append(userIDs, app.TargetID)
 		}
 	}
-	db := global.APP_DB
+	db := global.GetDB()
 	if len(instanceIDs) > 0 {
 		var ids []uint
 		if err := db.Unscoped().Model(&providerModel.Instance{}).
@@ -360,7 +360,7 @@ func (s *Service) resolveApplicationProviders(apps []firewallModel.BlockRuleAppl
 
 func (s *Service) resyncAllProviders(ctx context.Context) {
 	var providerIDs []uint
-	if err := global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).
+	if err := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).
 		Joins("JOIN monitoring_configs ON monitoring_configs.provider_id = providers.id AND monitoring_configs.deleted_at IS NULL").
 		Where("monitoring_configs.agent_installed = ? AND monitoring_configs.monitoring_mode = ?", true, "agent").
 		Distinct().

@@ -501,3 +501,40 @@ func TestSpiceAssetPathAndResponseHeadersAreConstrained(t *testing.T) {
 		t.Fatalf("SPICE websocket path was not forced: %s", rewritten)
 	}
 }
+
+func TestWebConsoleTicketIsInstanceScopedAndRevocable(t *testing.T) {
+	consoleRepairMu.Lock()
+	oldTickets := webConsoleTickets
+	webConsoleTickets = make(map[string]webConsoleTicket)
+	consoleRepairMu.Unlock()
+	t.Cleanup(func() {
+		consoleRepairMu.Lock()
+		webConsoleTickets = oldTickets
+		consoleRepairMu.Unlock()
+	})
+
+	target := consoleTarget{
+		protocol: consoleProtocolWeb, instanceID: 42, webURL: "http://127.0.0.1:18000/",
+		provider: providerModel.Provider{Password: "must-not-be-retained", SSHKey: "private-key"},
+	}
+	ticket := issueWebConsoleTicket(42, 7, false, target)
+	if ticket == "" {
+		t.Fatal("issueWebConsoleTicket returned an empty ticket")
+	}
+	if resolved, ok := resolveWebConsoleTicket(ticket, 42, 7, false); !ok || resolved.webURL != target.webURL {
+		t.Fatalf("ticket did not resolve for its owner: (%#v, %v)", resolved, ok)
+	} else if resolved.provider.Password != "" || resolved.provider.SSHKey != "" {
+		t.Fatal("web console ticket retained provider credentials")
+	}
+	if _, ok := resolveWebConsoleTicket(ticket, 43, 7, false); ok {
+		t.Fatal("ticket unexpectedly resolved for another instance")
+	}
+	if _, ok := resolveWebConsoleTicket(ticket, 42, 8, false); ok {
+		t.Fatal("ticket unexpectedly resolved for another user")
+	}
+
+	RevokeWebConsoleTickets(42)
+	if _, ok := resolveWebConsoleTicket(ticket, 42, 7, false); ok {
+		t.Fatal("revoked Web Console ticket still resolved")
+	}
+}

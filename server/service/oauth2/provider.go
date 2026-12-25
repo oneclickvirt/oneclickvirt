@@ -18,7 +18,7 @@ type ProviderService struct{}
 // GetAllProviders 获取所有OAuth2提供商（包括禁用的）
 func (s *ProviderService) GetAllProviders() ([]oauth2Model.OAuth2Provider, error) {
 	var providers []oauth2Model.OAuth2Provider
-	if err := global.APP_DB.Order("sort ASC, id ASC").Find(&providers).Error; err != nil {
+	if err := global.GetDB().Order("sort ASC, id ASC").Find(&providers).Error; err != nil {
 		return nil, err
 	}
 	return providers, nil
@@ -27,7 +27,7 @@ func (s *ProviderService) GetAllProviders() ([]oauth2Model.OAuth2Provider, error
 // GetProvider 获取指定OAuth2提供商
 func (s *ProviderService) GetProvider(id uint) (*oauth2Model.OAuth2Provider, error) {
 	var provider oauth2Model.OAuth2Provider
-	if err := global.APP_DB.First(&provider, id).Error; err != nil {
+	if err := global.GetDB().First(&provider, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, common.NewError(common.CodeNotFound, "OAuth2提供商不存在")
 		}
@@ -40,7 +40,7 @@ func (s *ProviderService) GetProvider(id uint) (*oauth2Model.OAuth2Provider, err
 func (s *ProviderService) CreateProvider(req *CreateProviderRequest) (*oauth2Model.OAuth2Provider, error) {
 	// 检查名称是否已存在
 	var count int64
-	global.APP_DB.Model(&oauth2Model.OAuth2Provider{}).Where("name = ?", req.Name).Count(&count)
+	global.GetDB().Model(&oauth2Model.OAuth2Provider{}).Where("name = ?", req.Name).Count(&count)
 	if count > 0 {
 		return nil, common.NewError(common.CodeValidationError, "提供商名称已存在")
 	}
@@ -71,7 +71,7 @@ func (s *ProviderService) CreateProvider(req *CreateProviderRequest) (*oauth2Mod
 		Sort:             req.Sort,
 	}
 
-	if err := global.APP_DB.Create(provider).Error; err != nil {
+	if err := global.GetDB().Create(provider).Error; err != nil {
 		global.APP_LOG.Error("创建OAuth2提供商失败", zap.Error(err))
 		return nil, common.NewError(common.CodeInternalError, "创建失败")
 	}
@@ -83,7 +83,7 @@ func (s *ProviderService) CreateProvider(req *CreateProviderRequest) (*oauth2Mod
 // UpdateProvider 更新OAuth2提供商
 func (s *ProviderService) UpdateProvider(id uint, req *UpdateProviderRequest) error {
 	var provider oauth2Model.OAuth2Provider
-	if err := global.APP_DB.First(&provider, id).Error; err != nil {
+	if err := global.GetDB().First(&provider, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return common.NewError(common.CodeNotFound, "OAuth2提供商不存在")
 		}
@@ -93,7 +93,7 @@ func (s *ProviderService) UpdateProvider(id uint, req *UpdateProviderRequest) er
 	// 如果修改名称，检查是否重复
 	if req.Name != nil && *req.Name != provider.Name {
 		var count int64
-		global.APP_DB.Model(&oauth2Model.OAuth2Provider{}).Where("name = ? AND id != ?", *req.Name, id).Count(&count)
+		global.GetDB().Model(&oauth2Model.OAuth2Provider{}).Where("name = ? AND id != ?", *req.Name, id).Count(&count)
 		if count > 0 {
 			return common.NewError(common.CodeValidationError, "提供商名称已存在")
 		}
@@ -164,7 +164,7 @@ func (s *ProviderService) UpdateProvider(id uint, req *UpdateProviderRequest) er
 	}
 
 	if len(updates) > 0 {
-		if err := global.APP_DB.Model(&provider).Updates(updates).Error; err != nil {
+		if err := global.GetDB().Model(&provider).Updates(updates).Error; err != nil {
 			global.APP_LOG.Error("更新OAuth2提供商失败", zap.Error(err))
 			return common.NewError(common.CodeInternalError, "更新失败")
 		}
@@ -177,7 +177,7 @@ func (s *ProviderService) UpdateProvider(id uint, req *UpdateProviderRequest) er
 // DeleteProvider 删除OAuth2提供商
 func (s *ProviderService) DeleteProvider(id uint) error {
 	var provider oauth2Model.OAuth2Provider
-	if err := global.APP_DB.First(&provider, id).Error; err != nil {
+	if err := global.GetDB().First(&provider, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return common.NewError(common.CodeNotFound, "OAuth2提供商不存在")
 		}
@@ -186,12 +186,12 @@ func (s *ProviderService) DeleteProvider(id uint) error {
 
 	// 检查是否有用户使用此提供商
 	var userCount int64
-	global.APP_DB.Model(&userModel.User{}).Where(&userModel.User{OAuth2ProviderID: id}).Count(&userCount)
+	global.GetDB().Model(&userModel.User{}).Where(&userModel.User{OAuth2ProviderID: id}).Count(&userCount)
 	if userCount > 0 {
 		return common.NewError(common.CodeValidationError, "无法删除：有用户正在使用此提供商")
 	}
 
-	if err := global.APP_DB.Delete(&provider).Error; err != nil {
+	if err := global.GetDB().Delete(&provider).Error; err != nil {
 		global.APP_LOG.Error("删除OAuth2提供商失败", zap.Error(err))
 		return common.NewError(common.CodeInternalError, "删除失败")
 	}
@@ -202,7 +202,7 @@ func (s *ProviderService) DeleteProvider(id uint) error {
 
 // ResetRegistrationCount 重置注册计数
 func (s *ProviderService) ResetRegistrationCount(id uint) error {
-	result := global.APP_DB.Model(&oauth2Model.OAuth2Provider{}).
+	result := global.GetDB().Model(&oauth2Model.OAuth2Provider{}).
 		Where("id = ?", id).
 		Updates(map[string]interface{}{
 			"current_registrations": 0,

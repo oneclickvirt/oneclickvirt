@@ -69,11 +69,11 @@ var (
 // APIs, so it cannot turn an instance list into an N+1 query pattern. Every
 // bounded mapping is protocol-fingerprinted before it becomes a capability.
 func mappedConsoleEndpoints(inst providerModel.Instance, p providerModel.Provider) []consoleEndpointCandidate {
-	if inst.ID == 0 || global.APP_DB == nil {
+	if inst.ID == 0 || global.GetDB() == nil {
 		return nil
 	}
 	var ports []providerModel.Port
-	if err := global.APP_DB.Select("host_port", "host_port_end", "guest_port", "guest_port_end", "port_count", "protocol", "status", "mapping_type").
+	if err := global.GetDB().Select("host_port", "host_port_end", "guest_port", "guest_port_end", "port_count", "protocol", "status", "mapping_type").
 		Where("instance_id = ? AND status = ?", inst.ID, "active").Order("id ASC").Find(&ports).Error; err != nil {
 		return nil
 	}

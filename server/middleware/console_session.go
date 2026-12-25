@@ -53,6 +53,9 @@ func isConsoleSessionCookieRequest(c *gin.Context) bool {
 			return len(parts) == 4 && parts[3] == "ws"
 		case "spice":
 			return len(parts) >= 4
+		case "web":
+			// /console/web/<short-lived-ticket>/<viewer-path...>
+			return len(parts) >= 4 && strings.TrimSpace(parts[3]) != ""
 		default:
 			return false
 		}

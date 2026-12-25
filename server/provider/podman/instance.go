@@ -529,8 +529,8 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 			return ctx.Err()
 		}
 		var instance providerModel.Instance
-		if err := global.APP_DB.Where("name = ? AND provider_id = ?", config.Name, p.config.ID).First(&instance).Error; err == nil {
-			global.APP_DB.Model(&instance).Update("private_ip", privateIP)
+		if err := global.GetDB().Where("name = ? AND provider_id = ?", config.Name, p.config.ID).First(&instance).Error; err == nil {
+			global.GetDB().Model(&instance).Update("private_ip", privateIP)
 		}
 	}
 

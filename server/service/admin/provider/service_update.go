@@ -94,7 +94,7 @@ func (s *Service) UpdateProvider(req admin.UpdateProviderRequest) error {
 	global.APP_LOG.Debug("开始更新Provider", zap.Uint("providerID", req.ID))
 
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, req.ID).Error; err != nil {
+	if err := global.GetDB().First(&provider, req.ID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			global.APP_LOG.Warn("Provider更新失败：Provider不存在", zap.Uint("providerID", req.ID))
 		} else {
@@ -128,7 +128,7 @@ func (s *Service) UpdateProvider(req admin.UpdateProviderRequest) error {
 	// 1. 检查Provider名称是否与其他Provider重复（排除当前Provider）
 	if req.Name != provider.Name {
 		var existingNameCount int64
-		if err := global.APP_DB.Model(&providerModel.Provider{}).
+		if err := global.GetDB().Model(&providerModel.Provider{}).
 			Where("name = ? AND id != ?", req.Name, req.ID).
 			Count(&existingNameCount).Error; err != nil {
 			global.APP_LOG.Error("检查Provider名称失败", zap.Error(err))
@@ -147,7 +147,7 @@ func (s *Service) UpdateProvider(req admin.UpdateProviderRequest) error {
 		// 只有当SSH地址或端口发生变化时才检查
 		if normalizedEndpoint != provider.Endpoint || normalizedSSHPort != provider.SSHPort {
 			var existingEndpointCount int64
-			if err := global.APP_DB.Model(&providerModel.Provider{}).
+			if err := global.GetDB().Model(&providerModel.Provider{}).
 				Where("endpoint = ? AND ssh_port = ? AND id != ?", normalizedEndpoint, normalizedSSHPort, req.ID).
 				Count(&existingEndpointCount).Error; err != nil {
 				global.APP_LOG.Error("检查Provider SSH地址失败", zap.Error(err))
@@ -686,7 +686,7 @@ func (s *Service) UpdateProvider(req admin.UpdateProviderRequest) error {
 		var ownerUserID uint
 		if *req.ImportedInstanceOwner != "" {
 			var ownerUser userModel.User
-			if err := global.APP_DB.Where("username = ?", *req.ImportedInstanceOwner).First(&ownerUser).Error; err == nil {
+			if err := global.GetDB().Where("username = ?", *req.ImportedInstanceOwner).First(&ownerUser).Error; err == nil {
 				ownerUserID = ownerUser.ID
 			} else {
 				global.APP_LOG.Warn("发现实例所有者用户不存在",

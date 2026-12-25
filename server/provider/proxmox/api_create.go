@@ -83,7 +83,7 @@ func (p *ProxmoxProvider) apiCreateContainer(ctx context.Context, vmid int, conf
 
 	// 获取存储配置
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
 		global.APP_LOG.Warn("获取Provider记录失败，使用默认存储", zap.Error(err))
 	}
 
@@ -236,13 +236,13 @@ func (p *ProxmoxProvider) apiCreateVM(ctx context.Context, vmid int, config prov
 
 	// 将KVM可用性状态持久化到数据库（每次创建VM时更新，确保状态准确）
 	kvmAvailable := !p.kvmUnavailable
-	if err := global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", p.config.ID).Update("pve_kvm_available", &kvmAvailable).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", p.config.ID).Update("pve_kvm_available", &kvmAvailable).Error; err != nil {
 		global.APP_LOG.Warn("更新KVM可用性状态失败", zap.Error(err))
 	}
 
 	// 获取存储配置
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
 		global.APP_LOG.Warn("获取Provider记录失败，使用默认存储", zap.Error(err))
 	}
 

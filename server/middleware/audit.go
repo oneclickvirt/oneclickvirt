@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"oneclickvirt/global"
@@ -21,6 +23,13 @@ const (
 	maxAuditPayloadBytes = 8192
 	auditRedactedValue   = "[REDACTED]"
 	auditTruncatedValue  = "[TRUNCATED]"
+	auditQueueCapacity   = 1024
+)
+
+var (
+	auditQueueOnce    sync.Once
+	auditQueue        chan adminModel.AuditLog
+	auditDroppedCount atomic.Uint64
 )
 
 type auditResponseWriter struct {
@@ -60,7 +69,7 @@ func (w *auditResponseWriter) capture(data []byte) {
 }
 
 func persistAuditLog(c *gin.Context, start time.Time, requestBody []byte, responseBody string) {
-	if !shouldAuditRequest(c) || global.APP_DB == nil {
+	if !shouldAuditRequest(c) || global.GetDB() == nil {
 		return
 	}
 
@@ -96,19 +105,46 @@ func persistAuditLog(c *gin.Context, start time.Time, requestBody []byte, respon
 		Response:   sanitizeAuditPayload(responseBody),
 	}
 
-	db := global.APP_DB
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		if err := db.WithContext(ctx).Create(&auditLog).Error; err != nil && err != gorm.ErrInvalidDB {
+	enqueueAuditLog(auditLog)
+}
+
+func ensureAuditLogWorker() {
+	auditQueueOnce.Do(func() {
+		auditQueue = make(chan adminModel.AuditLog, auditQueueCapacity)
+		go auditLogWorker()
+	})
+}
+
+func enqueueAuditLog(log adminModel.AuditLog) {
+	ensureAuditLogWorker()
+	select {
+	case auditQueue <- log:
+	default:
+		dropped := auditDroppedCount.Add(1)
+		if dropped == 1 || dropped%100 == 0 {
 			if global.APP_LOG != nil {
-				global.APP_LOG.Debug("写入审计日志失败",
-					zap.String("path", auditLog.Path),
-					zap.String("method", auditLog.Method),
-					zap.Error(err))
+				global.APP_LOG.Warn("审计日志队列已满，丢弃部分日志", zap.Uint64("dropped", dropped))
 			}
 		}
-	}()
+	}
+}
+
+func auditLogWorker() {
+	for auditLog := range auditQueue {
+		db := global.GetDB()
+		if db == nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err := db.WithContext(ctx).Create(&auditLog).Error
+		cancel()
+		if err != nil && err != gorm.ErrInvalidDB && global.APP_LOG != nil {
+			global.APP_LOG.Debug("写入审计日志失败",
+				zap.String("path", auditLog.Path),
+				zap.String("method", auditLog.Method),
+				zap.Error(err))
+		}
+	}
 }
 
 func shouldAuditRequest(c *gin.Context) bool {

@@ -23,7 +23,7 @@ func (s *QueryService) GetUserTrafficHistory(userID uint, days int) ([]*HistoryP
 		TrafficCountMode     string
 		TrafficMultiplier    float64
 	}
-	if err := global.APP_DB.Unscoped().Table("instances i").
+	if err := global.GetDB().Unscoped().Table("instances i").
 		Joins("INNER JOIN providers p ON i.provider_id = p.id").
 		Select("i.id as instance_id, p.enable_traffic_control as enable_traffic_control, COALESCE(p.traffic_count_mode, 'both') as traffic_count_mode, COALESCE(p.traffic_multiplier, 1.0) as traffic_multiplier").
 		Where("i.user_id = ?", userID).

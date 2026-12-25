@@ -33,15 +33,31 @@ type CheckinRecord struct {
 	ID        uint      `json:"id" gorm:"primarykey"`
 	CreatedAt time.Time `json:"createdAt"`
 	// 关联
-	UserID     uint `json:"userId" gorm:"not null;index:idx_user_id"`
-	InstanceID uint `json:"instanceId" gorm:"not null;index:idx_instance_id"`
-	ProviderID uint `json:"providerId" gorm:"not null;index:idx_provider_id"`
+	UserID        uint   `json:"userId" gorm:"not null;index:idx_user_id"`
+	InstanceID    uint   `json:"instanceId" gorm:"not null;index:idx_instance_id"`
+	ProviderID    uint   `json:"providerId" gorm:"not null;index:idx_provider_id"`
+	CheckinDate   string `json:"checkinDate" gorm:"size:10;not null;default:'';index:idx_checkin_date"`
+	CheckinDayKey string `json:"-" gorm:"size:80;not null;default:''"`
 	// 签到方式
 	Method string `json:"method" gorm:"size:32;not null"` // captcha|turnstile|recaptcha|hcaptcha|pow
 	// 续期结果
 	RenewalDays int        `json:"renewalDays" gorm:"not null"` // 本次续期天数
 	NewExpireAt time.Time  `json:"newExpireAt" gorm:"not null"` // 续期后的到期时间
 	OldExpireAt *time.Time `json:"oldExpireAt"`                 // 续期前的到期时间
+}
+
+func (r *CheckinRecord) BeforeCreate(tx *gorm.DB) error {
+	if r.CheckinDate == "" {
+		createdAt := r.CreatedAt
+		if createdAt.IsZero() {
+			createdAt = time.Now()
+		}
+		r.CheckinDate = createdAt.Format("2006-01-02")
+	}
+	if r.CheckinDayKey == "" {
+		r.CheckinDayKey = r.CheckinDate
+	}
+	return nil
 }
 
 // CheckinVerification 签到验证码(预留扩展)

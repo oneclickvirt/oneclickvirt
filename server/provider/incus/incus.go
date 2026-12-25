@@ -517,9 +517,9 @@ func requiresSSHIPv6Network(config provider.InstanceConfig, providerID uint) boo
 	if config.Metadata != nil {
 		networkType = strings.TrimSpace(config.Metadata["network_type"])
 	}
-	if networkType == "" && global.APP_DB != nil && providerID > 0 {
+	if networkType == "" && global.GetDB() != nil && providerID > 0 {
 		var providerConfig providerModel.Provider
-		if err := global.APP_DB.Select("network_type").First(&providerConfig, providerID).Error; err == nil {
+		if err := global.GetDB().Select("network_type").First(&providerConfig, providerID).Error; err == nil {
 			networkType = strings.TrimSpace(providerConfig.NetworkType)
 		}
 	}

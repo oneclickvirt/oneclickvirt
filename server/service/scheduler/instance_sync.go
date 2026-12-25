@@ -232,7 +232,7 @@ func (s *InstanceSyncSchedulerService) startSyncTask(ctx context.Context, stopCh
 		case <-stopChan:
 			return
 		case <-ticker.C:
-			if global.APP_DB == nil {
+			if global.GetDB() == nil {
 				continue
 			}
 			s.syncAllProvidersInstances(ctx)
@@ -245,7 +245,7 @@ func (s *InstanceSyncSchedulerService) syncAllProvidersInstances(ctx context.Con
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if ctx.Err() != nil || global.APP_DB == nil {
+	if ctx.Err() != nil || global.GetDB() == nil {
 		return
 	}
 	if !s.syncMu.TryLock() {
@@ -259,7 +259,7 @@ func (s *InstanceSyncSchedulerService) syncAllProvidersInstances(ctx context.Con
 
 	var providers []providerModel.Provider
 	now := time.Now()
-	if err := global.APP_DB.WithContext(ctx).Where("status = ? AND is_frozen = ? AND (expires_at IS NULL OR expires_at > ?)",
+	if err := global.GetDB().WithContext(ctx).Where("status = ? AND is_frozen = ? AND (expires_at IS NULL OR expires_at > ?)",
 		"active", false, now).
 		Where("recovery_lease_expires_at IS NULL OR recovery_lease_expires_at <= ?", now).
 		Select("id", "name", "type").
@@ -493,7 +493,7 @@ func (s *InstanceSyncSchedulerService) processStatusChanges(report *adminProvide
 // applyStatusChange updates the instance status in the database.
 // Only updates if the current DB status still matches expectedOldStatus (optimistic locking).
 func (s *InstanceSyncSchedulerService) applyStatusChange(instanceID uint, expectedOldStatus, newStatus string) error {
-	result := global.APP_DB.Model(&providerModel.Instance{}).
+	result := global.GetDB().Model(&providerModel.Instance{}).
 		Where("id = ? AND status = ?", instanceID, expectedOldStatus).
 		Update("status", newStatus)
 
@@ -534,7 +534,7 @@ func (s *InstanceSyncSchedulerService) refreshMissingInterfaces(ctx context.Cont
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if ctx.Err() != nil || global.APP_DB == nil {
+	if ctx.Err() != nil || global.GetDB() == nil {
 		return
 	}
 	if !s.refreshMu.TryLock() {
@@ -549,7 +549,7 @@ func (s *InstanceSyncSchedulerService) refreshMissingInterfaces(ctx context.Cont
 	//    (V6==V4 indicates old buggy data where V6 was never separately detected)
 	ipv6Types := []string{"nat_ipv4_ipv6", "dedicated_ipv4_ipv6", "ipv6_only"}
 	var instances []providerModel.Instance
-	if err := global.APP_DB.WithContext(ctx).
+	if err := global.GetDB().WithContext(ctx).
 		Where(
 			"status = ? AND ("+
 				"pmacct_interface_v4 = '' OR pmacct_interface_v4 IS NULL "+
@@ -592,7 +592,7 @@ func (s *InstanceSyncSchedulerService) refreshMissingInterfaces(ctx context.Cont
 				return
 			}
 			detectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-			if err := agentService.DetectAndSaveInstanceInterfaces(detectCtx, global.APP_DB, prov, inst, ""); err != nil {
+			if err := agentService.DetectAndSaveInstanceInterfaces(detectCtx, global.GetDB(), prov, inst, ""); err != nil {
 				global.APP_LOG.Debug("refreshMissingInterfaces: 接口检测失败",
 					zap.Uint("instanceId", inst.ID),
 					zap.String("instanceName", inst.Name),

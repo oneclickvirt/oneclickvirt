@@ -30,7 +30,7 @@ type PmacctTrafficData struct {
 // 这是检查监控是否实际存在的最可靠方式
 func (s *Service) IsPmacctRunningOnHost(instanceID uint) (bool, error) {
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return false, fmt.Errorf("failed to find instance: %w", err)
 	}
 
@@ -65,7 +65,7 @@ func (s *Service) IsPmacctRunningOnHost(instanceID uint) (bool, error) {
 func (s *Service) uploadFileViaSFTP(providerInstance provider.Provider, content, remotePath string, perm uint32) error {
 	// 获取provider的SSH配置
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.First(&providerRecord, s.providerID).Error; err != nil {
+	if err := global.GetDB().First(&providerRecord, s.providerID).Error; err != nil {
 		return fmt.Errorf("failed to find provider: %w", err)
 	}
 
@@ -352,7 +352,7 @@ type pmacctRecordDelta struct {
 }
 
 func (s *Service) loadPmacctInstanceRecords(instanceID uint, start, end time.Time, bounded bool) ([]monitoringModel.PmacctTrafficRecord, error) {
-	query := global.APP_DB.
+	query := global.GetDB().
 		Model(&monitoringModel.PmacctTrafficRecord{}).
 		Where("instance_id = ?", instanceID).
 		Order("timestamp ASC")
@@ -369,7 +369,7 @@ func (s *Service) loadPmacctInstanceRecords(instanceID uint, start, end time.Tim
 	}
 
 	var baseline monitoringModel.PmacctTrafficRecord
-	baselineTx := global.APP_DB.
+	baselineTx := global.GetDB().
 		Where("instance_id = ? AND timestamp < ?", instanceID, start).
 		Order("timestamp DESC").
 		Limit(1).

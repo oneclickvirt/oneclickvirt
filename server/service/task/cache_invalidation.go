@@ -13,12 +13,12 @@ import (
 )
 
 func (s *TaskService) invalidateTaskInstanceCaches(taskID uint) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 
 	var task adminModel.Task
-	err := global.APP_DB.Select("id, user_id, instance_id").
+	err := global.GetDB().Select("id, user_id, instance_id").
 		Where("id = ?", taskID).
 		First(&task).Error
 	if err != nil {

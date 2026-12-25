@@ -52,6 +52,16 @@ func RequireAuth(minLevel auth.AuthLevel) gin.HandlerFunc {
 			return
 		}
 
+		if !auth2.IsTokenScopeAllowed(authCtx.TokenScopes, c.Request.Method, c.Request.URL.Path) {
+			global.APP_LOG.Warn("API Token scope 拒绝路由访问",
+				zap.Uint("userID", authCtx.UserID),
+				zap.String("path", c.Request.URL.Path),
+				zap.String("method", c.Request.Method))
+			common.ResponseWithError(c, common.NewError(common.CodeForbidden, "API Token 未授权访问该路由"))
+			c.Abort()
+			return
+		}
+
 		// 检查权限级别
 		if !hasRequiredLevel(authCtx, minLevel) {
 			global.APP_LOG.Warn("用户权限级别不足",
@@ -222,7 +232,7 @@ func getUserAuthInfo(userID uint, issuedAt time.Time) (*auth.AuthContext, error)
 
 	// 获取用户基本信息和状态（含 tokens_invalidated_at）
 	var u user.User
-	if err := global.APP_DB.Select("id, username, user_type, status, level, tokens_invalidated_at").First(&u, userID).Error; err != nil {
+	if err := global.GetDB().Select("id, username, user_type, status, level, tokens_invalidated_at").First(&u, userID).Error; err != nil {
 		// 使用Debug级别，因为这可能是过期token导致的正常情况
 		global.APP_LOG.Debug("用户不存在或查询失败(可能是过期token)",
 			zap.Uint("userID", userID),
@@ -418,7 +428,7 @@ func checkKYCPass(c *gin.Context) bool {
 		return true
 	}
 	var u user.User
-	if err := global.APP_DB.Select("real_name_verified").First(&u, authCtx.UserID).Error; err != nil {
+	if err := global.GetDB().Select("real_name_verified").First(&u, authCtx.UserID).Error; err != nil {
 		return false
 	}
 	return u.RealNameVerified
@@ -515,11 +525,8 @@ func validateApiToken(rawToken string) (*auth.AuthContext, *jwt.MapClaims, error
 		return nil, nil, err
 	}
 
-	// 检查Token权限范围限制
-	if apiToken != nil && apiToken.ScopeRestriction != "" {
-		// 将scopes信息存入context（后续可在业务逻辑中使用）
-		// 此处仅记录，不做路径级拦截（由具体handler决定）
-	}
+	// ValidateToken 已将 scopes 写入 AuthContext。RequireAuth 在每个
+	// 受保护路由入口统一执行 allow-list 校验。
 
 	// API Token 认证成功，记录使用日志
 	global.APP_LOG.Debug("API Token认证成功",

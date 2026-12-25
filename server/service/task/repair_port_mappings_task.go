@@ -193,7 +193,7 @@ func repairPortMappingSkipReason(providerInfo providerModel.Provider, instance *
 }
 
 func (s *TaskService) loadRepairPortMappingPlan(ctx context.Context, req *adminModel.RepairPortMappingsRequest, ownerAdminID uint) (*repairPortMappingPlan, *adminModel.RepairPortMappingsPreviewResponse, error) {
-	db := global.APP_DB.WithContext(ctx)
+	db := global.GetDB().WithContext(ctx)
 	var providers []providerModel.Provider
 	providerQuery := db.Model(&providerModel.Provider{})
 	if ownerAdminID > 0 {
@@ -369,7 +369,7 @@ func (s *TaskService) CreateRepairPortMappingsTasks(ctx context.Context, userID 
 	s.repairSubmitMu.Lock()
 	defer s.repairSubmitMu.Unlock()
 	var activeProviderIDs []uint
-	if err := global.APP_DB.WithContext(ctx).
+	if err := global.GetDB().WithContext(ctx).
 		Model(&adminModel.Task{}).
 		Where("provider_id IN ? AND task_type = ? AND status IN ?", providerIDs, "repair-port-mappings", []string{
 			mainTaskStatusPending,
@@ -574,12 +574,12 @@ func (s *TaskService) executeRepairPortMappingsTask(ctx context.Context, task *a
 		failedIDs = append(failedIDs, portID)
 	}
 	if len(successIDs) > 0 {
-		if err := global.APP_DB.Model(&providerModel.Port{}).Where("id IN ?", successIDs).Update("status", "active").Error; err != nil {
+		if err := global.GetDB().Model(&providerModel.Port{}).Where("id IN ?", successIDs).Update("status", "active").Error; err != nil {
 			return fmt.Errorf("批量更新修复成功状态失败: %w", err)
 		}
 	}
 	if len(failedIDs) > 0 {
-		if err := global.APP_DB.Model(&providerModel.Port{}).Where("id IN ?", failedIDs).Update("status", "failed").Error; err != nil {
+		if err := global.GetDB().Model(&providerModel.Port{}).Where("id IN ?", failedIDs).Update("status", "failed").Error; err != nil {
 			return fmt.Errorf("批量更新修复失败状态失败: %w", err)
 		}
 	}

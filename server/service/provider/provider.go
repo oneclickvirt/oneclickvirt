@@ -68,7 +68,7 @@ func ProviderConnectionModeMatches(instance provider.Provider, record providerMo
 // InitializeProviders 从数据库加载并初始化所有配置的Providers
 func (ps *ProviderService) InitializeProviders() error {
 	// 检查数据库是否可用
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Warn("数据库未初始化，跳过Provider初始化")
 		return nil
 	}
@@ -83,7 +83,7 @@ func (ps *ProviderService) InitializeProviders() error {
 	}
 
 	var dbProviders []providerModel.Provider
-	if err := global.APP_DB.Where("status = ?", "active").Find(&dbProviders).Error; err != nil {
+	if err := global.GetDB().Where("status = ?", "active").Find(&dbProviders).Error; err != nil {
 		global.APP_LOG.Error("加载Provider配置失败", zap.String("error", utils.FormatError(err)))
 		return err
 	}
@@ -303,6 +303,10 @@ func (ps *ProviderService) loadProviderWithOptionsLocked(ctx context.Context, db
 		ps.mutex.Lock()
 		ps.providers[dbProvider.ID] = prov
 		ps.mutex.Unlock()
+		// A legacy Agent does not send the capabilities field. Probe through the
+		// connected transport in the background so loading the node stays
+		// non-blocking while old agents gain the same host gating as SSH nodes.
+		go DetectAndUpdateHostCapabilities(dbProvider.ID, prov)
 		// Agent 可能尚未建立 WebSocket 连接。不能在加载路径中调用 IsConnected
 		// 或同步执行 uname：两者都会等待 Agent 重连并阻塞 Provider 更新接口。
 		// 这里保留数据库中的架构，待 Agent 上线后由正常的同步/部署流程刷新。
@@ -327,6 +331,7 @@ func (ps *ProviderService) loadProviderWithOptionsLocked(ctx context.Context, db
 			return err
 		}
 		detectAndUpdateArchitecture(dbProvider.ID, prov)
+		DetectAndUpdateHostCapabilities(dbProvider.ID, prov)
 		ps.mutex.Lock()
 		ps.providers[dbProvider.ID] = prov
 		ps.mutex.Unlock()
@@ -361,6 +366,7 @@ func (ps *ProviderService) loadProviderWithOptionsLocked(ctx context.Context, db
 	// its API discovery path instead.
 	if !isAPIOnly {
 		detectAndUpdateArchitecture(dbProvider.ID, prov)
+		DetectAndUpdateHostCapabilities(dbProvider.ID, prov)
 	}
 
 	// 存储Provider实例（使用ID作为key）。远端连接阶段没有持有全局锁。
@@ -416,7 +422,7 @@ func (ps *ProviderService) ReloadProviderContext(ctx context.Context, providerID
 		return err
 	}
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
 		return err
 	}
 	if deadline, ok := ctx.Deadline(); ok {
@@ -536,7 +542,7 @@ func (ps *ProviderService) ListProviders() []uint {
 func (ps *ProviderService) SetInstancePassword(ctx context.Context, providerID uint, instanceName, password string, currentPassword ...string) error {
 	// 获取Provider信息
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return fmt.Errorf("获取Provider信息失败: %v", err)
 	}
 
@@ -581,7 +587,7 @@ func (ps *ProviderService) SetInstancePassword(ctx context.Context, providerID u
 func (ps *ProviderService) ResetInstancePassword(ctx context.Context, providerID uint, instanceName string) (string, error) {
 	// 获取Provider信息
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return "", fmt.Errorf("获取Provider信息失败: %v", err)
 	}
 
@@ -659,7 +665,7 @@ func detectAndUpdateArchitecture(providerID uint, prov provider.Provider) {
 
 	// 只在检测值与数据库不一致时才更新
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.Select("id, architecture").First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().Select("id, architecture").First(&dbProvider, providerID).Error; err != nil {
 		return
 	}
 
@@ -667,7 +673,7 @@ func detectAndUpdateArchitecture(providerID uint, prov provider.Provider) {
 		return // 无需更新
 	}
 
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", providerID).
 		Update("architecture", detectedArch).Error; err != nil {
 		global.APP_LOG.Warn("更新Provider架构失败",

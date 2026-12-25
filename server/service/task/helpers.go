@@ -27,7 +27,7 @@ func (s *TaskService) getDefaultTimeout(taskType string) int {
 
 // CleanupTimeoutTasksWithLockRelease 清理超时任务并释放锁
 func (s *TaskService) CleanupTimeoutTasksWithLockRelease(timeoutThreshold time.Time) (int64, int64) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return 0, 0
 	}
 	parentCtx := context.Background()
@@ -41,7 +41,7 @@ func (s *TaskService) CleanupTimeoutTasksWithLockRelease(timeoutThreshold time.T
 	// Recover a failed dequeue/requeue write once the database is available.
 	// Live queued tasks may legitimately wait a long time and must stay claimed.
 	var orphanCandidates []adminModel.Task
-	if err := global.APP_DB.WithContext(cleanupCtx).
+	if err := global.GetDB().WithContext(cleanupCtx).
 		Where("status = ? AND updated_at < ?", mainTaskStatusProcessing, time.Now().Add(-time.Minute)).
 		Order("updated_at ASC, id ASC").Limit(cleanupBatchSize).Find(&orphanCandidates).Error; err == nil {
 		orphanIDs := make([]uint, 0, len(orphanCandidates))
@@ -57,7 +57,7 @@ func (s *TaskService) CleanupTimeoutTasksWithLockRelease(timeoutThreshold time.T
 			orphanIDs = append(orphanIDs, task.ID)
 		}
 		if len(orphanIDs) > 0 {
-			if err := global.APP_DB.WithContext(cleanupCtx).Model(&adminModel.Task{}).
+			if err := global.GetDB().WithContext(cleanupCtx).Model(&adminModel.Task{}).
 				Where("id IN ? AND status = ?", orphanIDs, mainTaskStatusProcessing).
 				Update("status", mainTaskStatusPending).Error; err != nil {
 				global.APP_LOG.Warn("批量恢复未执行任务失败", zap.Error(err))
@@ -71,7 +71,7 @@ func (s *TaskService) CleanupTimeoutTasksWithLockRelease(timeoutThreshold time.T
 
 	// 只清理真正已经开始执行的 running 任务。processing 表示已入 provider 队列但
 	// 可能仍在等待 worker，等待时间不能计入任务执行超时。
-	if err := global.APP_DB.WithContext(cleanupCtx).Where("status = ?", mainTaskStatusRunning).
+	if err := global.GetDB().WithContext(cleanupCtx).Where("status = ?", mainTaskStatusRunning).
 		Order("started_at ASC, id ASC").Limit(cleanupBatchSize).Find(&runningTasks).Error; err != nil {
 		return 0, 0
 	}
@@ -137,7 +137,7 @@ func (s *TaskService) CleanupTimeoutTasksWithLockRelease(timeoutThreshold time.T
 	}
 
 	var cancellingTasks []adminModel.Task
-	if err := global.APP_DB.WithContext(cleanupCtx).
+	if err := global.GetDB().WithContext(cleanupCtx).
 		Where("status = ? AND updated_at < ?", mainTaskStatusCancelling, timeoutThreshold).
 		Order("updated_at ASC, id ASC").Limit(cleanupBatchSize).Find(&cancellingTasks).Error; err == nil {
 		var staleTimeoutIDs []uint
@@ -203,7 +203,7 @@ func transitionTaskRows(ctx context.Context, ids []uint, sourceStatus string, up
 		return nil, nil
 	}
 	var transitioned []adminModel.Task
-	err := global.APP_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var candidates []adminModel.Task
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("id IN ? AND status = ?", ids, sourceStatus).

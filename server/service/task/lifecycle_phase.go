@@ -75,7 +75,7 @@ func (s *TaskService) reconcileDestructiveTask(task adminModel.Task) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	err := global.APP_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var instance providerModel.Instance
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&instance, *task.InstanceID).Error; err != nil {
 			return err

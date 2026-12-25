@@ -80,7 +80,7 @@ func (s *LimitService) getProviderMonthlyTrafficFromPmacct(providerID uint) (flo
 // GetUserTrafficUsageWithPmacct 获取用户流量使用情况（基于pmacct数据）
 func (s *LimitService) GetUserTrafficUsageWithPmacct(userID uint) (map[string]interface{}, error) {
 	var u user.User
-	if err := global.APP_DB.First(&u, userID).Error; err != nil {
+	if err := global.GetDB().First(&u, userID).Error; err != nil {
 		return nil, fmt.Errorf("获取用户信息失败: %w", err)
 	}
 
@@ -194,7 +194,7 @@ func (s *LimitService) GetUserTrafficUsageWithPmacct(userID uint) (map[string]in
 // hasAnyProviderWithTrafficControlEnabled 检查用户的实例是否有任何Provider启用了流量统计
 func (s *LimitService) hasAnyProviderWithTrafficControlEnabled(userID uint) (bool, error) {
 	var count int64
-	err := global.APP_DB.Table("instances").
+	err := global.GetDB().Table("instances").
 		Joins("LEFT JOIN providers ON instances.provider_id = providers.id").
 		Where("instances.user_id = ? AND instances.deleted_at IS NULL", userID).
 		Where("providers.enable_traffic_control = ?", true).
@@ -213,7 +213,7 @@ func (s *LimitService) getUserYearlyTrafficFromPmacct(userID uint) (float64, err
 
 	// 获取用户所有实例 ID（包含软删除），游标分页避免 Limit(1000) 截断
 	var instanceIDs []uint
-	if err := global.APP_DB.Unscoped().Table("instances").
+	if err := global.GetDB().Unscoped().Table("instances").
 		Where("user_id = ?", userID).
 		Pluck("id", &instanceIDs).Error; err != nil {
 		return 0, fmt.Errorf("获取用户实例列表失败: %w", err)
@@ -286,7 +286,7 @@ func (s *LimitService) GetSystemTrafficStats(ownerAdminIDs ...uint) (map[string]
 		TrafficSyncMethod string `gorm:"column:traffic_sync_method"`
 	}
 	var providers []systemTrafficProvider
-	providerQuery := global.APP_DB.Table("providers").
+	providerQuery := global.GetDB().Table("providers").
 		Where("enable_traffic_control = ?", true)
 	if ownerAdminID > 0 {
 		providerQuery = providerQuery.Where("owner_admin_id = ?", ownerAdminID)
@@ -319,7 +319,7 @@ func (s *LimitService) GetSystemTrafficStats(ownerAdminIDs ...uint) (map[string]
 	// 获取用户数量和受限用户数量
 	var userCounts dashboardModel.UserCountStats
 
-	userCountQuery := global.APP_DB.Table("users").Where("users.deleted_at IS NULL")
+	userCountQuery := global.GetDB().Table("users").Where("users.deleted_at IS NULL")
 	if ownerAdminID > 0 {
 		userCountQuery = userCountQuery.
 			Joins("INNER JOIN instances ON instances.user_id = users.id AND instances.deleted_at IS NULL").
@@ -339,7 +339,7 @@ func (s *LimitService) GetSystemTrafficStats(ownerAdminIDs ...uint) (map[string]
 	// 获取Provider数量和受限Provider数量
 	var providerCounts dashboardModel.ProviderCountStats
 
-	providerCountQuery := global.APP_DB.Table("providers")
+	providerCountQuery := global.GetDB().Table("providers")
 	if ownerAdminID > 0 {
 		providerCountQuery = providerCountQuery.Where("owner_admin_id = ?", ownerAdminID)
 	}
@@ -353,7 +353,7 @@ func (s *LimitService) GetSystemTrafficStats(ownerAdminIDs ...uint) (map[string]
 
 	// 获取实例数量（排除软删除的实例）
 	var instanceCount int64
-	instanceCountQuery := global.APP_DB.Model(&provider.Instance{})
+	instanceCountQuery := global.GetDB().Model(&provider.Instance{})
 	if ownerAdminID > 0 {
 		instanceCountQuery = instanceCountQuery.
 			Joins("INNER JOIN providers ON providers.id = instances.provider_id").
@@ -408,7 +408,7 @@ func (s *LimitService) GetSystemTrafficStats(ownerAdminIDs ...uint) (map[string]
 func (s *LimitService) GetProviderTrafficUsageWithPmacct(providerID uint) (map[string]interface{}, error) {
 	// 获取Provider信息
 	var p provider.Provider
-	if err := global.APP_DB.First(&p, providerID).Error; err != nil {
+	if err := global.GetDB().First(&p, providerID).Error; err != nil {
 		return nil, fmt.Errorf("获取Provider信息失败: %w", err)
 	}
 
@@ -437,14 +437,14 @@ func (s *LimitService) GetProviderTrafficUsageWithPmacct(providerID uint) (map[s
 
 	// 获取Provider下的实例数量（排除软删除的实例 - 用于显示活跃实例数）
 	var instanceCount int64
-	err := global.APP_DB.Model(&provider.Instance{}).Where("provider_id = ?", providerID).Count(&instanceCount).Error
+	err := global.GetDB().Model(&provider.Instance{}).Where("provider_id = ?", providerID).Count(&instanceCount).Error
 	if err != nil {
 		return nil, fmt.Errorf("获取Provider实例数量失败: %w", err)
 	}
 
 	// 获取受限实例数量（排除软删除的实例 - 用于显示活跃受限实例数）
 	var limitedInstanceCount int64
-	err = global.APP_DB.Model(&provider.Instance{}).
+	err = global.GetDB().Model(&provider.Instance{}).
 		Where("provider_id = ? AND traffic_limited = ?", providerID, true).
 		Count(&limitedInstanceCount).Error
 	if err != nil {
@@ -491,7 +491,7 @@ func (s *LimitService) GetUsersTrafficRanking(page, pageSize int, username, nick
 		IsLimited  bool   `gorm:"column:is_limited"`
 	}
 
-	query := global.APP_DB.Table("users u").
+	query := global.GetDB().Table("users u").
 		Select("u.id as user_id, u.username, u.nickname, u.total_traffic as total_limit, u.traffic_limited as is_limited").
 		Where("u.deleted_at IS NULL")
 	if ownerAdminID > 0 {
@@ -613,7 +613,7 @@ func (s *LimitService) GetUsersTrafficRanking(page, pageSize int, username, nick
 // SetUserTrafficLimit 设置用户流量限制
 func (s *LimitService) SetUserTrafficLimit(userID uint, reason string) error {
 	now := time.Now()
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&user.User{}).
 			Where("id = ?", userID).
 			Updates(map[string]interface{}{
@@ -637,7 +637,7 @@ func (s *LimitService) SetUserTrafficLimit(userID uint, reason string) error {
 // RemoveUserTrafficLimit 解除用户流量限制
 func (s *LimitService) RemoveUserTrafficLimit(userID uint) error {
 	now := time.Now()
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&user.User{}).
 			Where("id = ?", userID).
 			Updates(map[string]interface{}{
@@ -671,7 +671,7 @@ func (s *LimitService) RemoveUserTrafficLimit(userID uint) error {
 // SetProviderTrafficLimit 设置Provider流量限制
 func (s *LimitService) SetProviderTrafficLimit(providerID uint, reason string) error {
 	now := time.Now()
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&provider.Provider{}).
 			Where("id = ?", providerID).
 			Updates(map[string]interface{}{
@@ -695,7 +695,7 @@ func (s *LimitService) SetProviderTrafficLimit(providerID uint, reason string) e
 // RemoveProviderTrafficLimit 解除Provider流量限制
 func (s *LimitService) RemoveProviderTrafficLimit(providerID uint) error {
 	now := time.Now()
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&provider.Provider{}).
 			Where("id = ?", providerID).
 			Updates(map[string]interface{}{

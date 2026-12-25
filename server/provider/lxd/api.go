@@ -88,19 +88,19 @@ func (l *LXDProvider) apiCreateInstance(ctx context.Context, config provider.Ins
 // apiNodePortMappings loads mappings that belong to the node. Controller and
 // native mappings are excluded because they are terminated elsewhere.
 func (l *LXDProvider) apiNodePortMappings(config provider.InstanceConfig) ([]providerModel.Port, string, error) {
-	if global.APP_DB == nil || l.config.ID == 0 {
+	if global.GetDB() == nil || l.config.ID == 0 {
 		return nil, "device_proxy", nil
 	}
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ? AND provider_id = ?", config.Name, l.config.ID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND provider_id = ?", config.Name, l.config.ID).First(&instance).Error; err != nil {
 		return nil, "device_proxy", nil
 	}
 	var ports []providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ? AND status = ?", instance.ID, "active").Find(&ports).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ? AND status = ?", instance.ID, "active").Find(&ports).Error; err != nil {
 		return nil, "device_proxy", fmt.Errorf("读取实例端口映射失败: %w", err)
 	}
 	var providerConfig providerModel.Provider
-	_ = global.APP_DB.First(&providerConfig, l.config.ID).Error
+	_ = global.GetDB().First(&providerConfig, l.config.ID).Error
 	networkType := providerConfig.NetworkType
 	if config.Metadata != nil && config.Metadata["network_type"] != "" {
 		networkType = config.Metadata["network_type"]

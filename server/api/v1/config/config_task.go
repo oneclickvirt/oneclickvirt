@@ -50,7 +50,7 @@ func AutoConfigureProvider(c *gin.Context) {
 
 	// 检查Provider是否存在且属于当前普通管理员
 	var provider provider.Provider
-	providerQuery := global.APP_DB.Where("id = ?", req.ProviderID)
+	providerQuery := global.GetDB().Where("id = ?", req.ProviderID)
 	if ownerAdminID := middleware.GetOwnerAdminID(c); ownerAdminID > 0 {
 		providerQuery = providerQuery.Where("owner_admin_id = ?", ownerAdminID)
 	}

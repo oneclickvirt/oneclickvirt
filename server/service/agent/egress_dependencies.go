@@ -10,14 +10,14 @@ import (
 
 func init() {
 	RegisterAgentReconnectHook(func(providerID uint) {
-		if global.APP_DB == nil {
+		if global.GetDB() == nil {
 			return
 		}
 		// A reconnect, a burst of recovered starts, and network-address repair can
 		// happen together after a node reboot. Route all of them through one
 		// debounced provider-wide replay instead of issuing one Agent request per
 		// event or per instance.
-		ScheduleProviderEgressRefresh(global.APP_DB, providerID, true)
+		ScheduleProviderEgressRefresh(global.GetDB(), providerID, true)
 	})
 }
 

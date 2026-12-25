@@ -361,7 +361,7 @@ func (i *IncusProvider) queryAndSetSystemImage(ctx context.Context, config *prov
 
 	// 构建查询条件
 	var systemImage systemModel.SystemImage
-	query := global.APP_DB.WithContext(ctx).Where("provider_type = ?", "incus")
+	query := global.GetDB().WithContext(ctx).Where("provider_type = ?", "incus")
 
 	// 按实例类型筛选
 	if config.InstanceType == "vm" {
@@ -554,7 +554,7 @@ func (i *IncusProvider) imageExists(alias string) bool {
 // getCurrentArchitecture 从数据库读取最新的 Provider 架构值。
 func (i *IncusProvider) getCurrentArchitecture() string {
 	var p providerModel.Provider
-	if err := global.APP_DB.Select("architecture").Where("id = ?", i.config.ID).First(&p).Error; err == nil && p.Architecture != "" {
+	if err := global.GetDB().Select("architecture").Where("id = ?", i.config.ID).First(&p).Error; err == nil && p.Architecture != "" {
 		return p.Architecture
 	}
 	return i.config.Architecture

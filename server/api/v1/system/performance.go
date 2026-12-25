@@ -194,8 +194,8 @@ func collectPerformanceMetrics() *PerformanceMetrics {
 	}
 
 	// 收集数据库连接池状态
-	if global.APP_DB != nil {
-		if sqlDB, err := global.APP_DB.DB(); err == nil {
+	if global.GetDB() != nil {
+		if sqlDB, err := global.GetDB().DB(); err == nil {
 			stats := sqlDB.Stats()
 			metrics.DBStats = &DBPoolStats{
 				MaxOpenConnections: stats.MaxOpenConnections,
@@ -278,7 +278,7 @@ func generatePerformanceHistory(duration time.Duration) *PerformanceHistory {
 
 	// 从数据库查询历史数据
 	var dbMetrics []monitoringModel.PerformanceMetric
-	err := global.APP_DB.Where("timestamp >= ? AND timestamp <= ?", startTime, endTime).
+	err := global.GetDB().Where("timestamp >= ? AND timestamp <= ?", startTime, endTime).
 		Order("timestamp ASC").
 		Find(&dbMetrics).Error
 
@@ -420,7 +420,7 @@ func performanceMonitoringLoop() {
 
 // persistPerformanceMetrics 持久化性能指标到数据库
 func persistPerformanceMetrics(metrics *PerformanceMetrics) error {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil // 数据库未初始化时跳过
 	}
 
@@ -475,7 +475,7 @@ func persistPerformanceMetrics(metrics *PerformanceMetrics) error {
 	}
 
 	// 使用create保存，不阻塞主流程
-	if err := global.APP_DB.Create(&dbMetric).Error; err != nil {
+	if err := global.GetDB().Create(&dbMetric).Error; err != nil {
 		return err
 	}
 
@@ -526,7 +526,7 @@ func schedulePerformanceDataCleanup() {
 
 // cleanupOldPerformanceMetrics 清理旧的性能指标数据（保留7天）
 func cleanupOldPerformanceMetrics(ctx context.Context) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 
@@ -550,7 +550,7 @@ func cleanupOldPerformanceMetrics(ctx context.Context) {
 		}
 
 		// 执行单批删除
-		result := global.APP_DB.Where("timestamp < ?", cutoffTime).
+		result := global.GetDB().Where("timestamp < ?", cutoffTime).
 			Limit(batchSize).
 			Delete(&monitoringModel.PerformanceMetric{})
 

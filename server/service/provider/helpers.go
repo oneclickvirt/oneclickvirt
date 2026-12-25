@@ -36,7 +36,7 @@ func GetProviderInstanceByIDForRecoveryContext(ctx context.Context, providerID u
 }
 
 func getProviderInstanceByIDWithOptions(ctx context.Context, providerID uint, allowFrozen bool) (provider.Provider, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, fmt.Errorf("数据库连接不可用")
 	}
 	if ctx == nil {
@@ -67,7 +67,7 @@ func getProviderInstanceByIDWithOptions(ctx context.Context, providerID uint, al
 
 	// 从数据库获取Provider信息
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, fmt.Errorf("Provider ID %d 不存在", providerID)
 		}
@@ -108,7 +108,7 @@ func EnsureProviderConnectedForRecovery(ctx context.Context, providerID uint) (p
 }
 
 func ensureProviderConnectedWithOptions(ctx context.Context, providerID uint, allowFrozen bool) (provider.Provider, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, fmt.Errorf("数据库连接不可用")
 	}
 	if ctx == nil {
@@ -125,7 +125,7 @@ func ensureProviderConnectedWithOptions(ctx context.Context, providerID uint, al
 	// callers, but doing so here would remove the freshly loaded Agent executor
 	// before this function gets a chance to wait for the Agent reconnect.
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, fmt.Errorf("Provider ID %d 不存在", providerID)
 		}
@@ -196,7 +196,7 @@ func ensureProviderConnectedWithOptions(ctx context.Context, providerID uint, al
 
 	if err := providerSvc.ReloadProviderContext(ctx, providerID); err != nil {
 		var dbProvider providerModel.Provider
-		if dbErr := global.APP_DB.WithContext(ctx).First(&dbProvider, providerID).Error; dbErr != nil {
+		if dbErr := global.GetDB().WithContext(ctx).First(&dbProvider, providerID).Error; dbErr != nil {
 			return nil, fmt.Errorf("获取Provider信息失败: %w", dbErr)
 		}
 		if loadErr := providerSvc.LoadProviderWithOptionsContext(ctx, dbProvider, allowFrozen); loadErr != nil {
@@ -211,7 +211,7 @@ func ensureProviderConnectedWithOptions(ctx context.Context, providerID uint, al
 func GetProviderWithDatabase(providerID uint) (provider.Provider, *providerModel.Provider, error) {
 	// 从数据库获取Provider信息
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil, fmt.Errorf("Provider ID %d 不存在", providerID)
 		}

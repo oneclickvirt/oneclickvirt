@@ -11,7 +11,7 @@ import (
 // GenerateProviderCert 为Provider生成证书配置
 func (s *Service) GenerateProviderCert(providerID uint) (string, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return "", fmt.Errorf("Provider不存在")
 	}
 

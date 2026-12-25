@@ -29,6 +29,31 @@ type SyncService struct {
 	stopping         bool
 }
 
+// manualSyncRegistry deduplicates operator clicks across request-scoped
+// SyncService values. The API deliberately creates a lightweight service for
+// each request, so a per-instance mutex cannot prevent two requests from
+// pulling the same provider at the same time.
+var manualSyncRegistry = struct {
+	sync.Mutex
+	active map[string]struct{}
+}{active: make(map[string]struct{})}
+
+func beginManualSync(key string) bool {
+	manualSyncRegistry.Lock()
+	defer manualSyncRegistry.Unlock()
+	if _, exists := manualSyncRegistry.active[key]; exists {
+		return false
+	}
+	manualSyncRegistry.active[key] = struct{}{}
+	return true
+}
+
+func finishManualSync(key string) {
+	manualSyncRegistry.Lock()
+	delete(manualSyncRegistry.active, key)
+	manualSyncRegistry.Unlock()
+}
+
 func NewSyncService() *SyncService {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &SyncService{
@@ -65,17 +90,24 @@ func (s *SyncService) Shutdown(timeout time.Duration) error {
 }
 
 func (s *SyncService) TriggerInstanceTrafficSync(instanceID uint, reason string) {
+	key := fmt.Sprintf("instance:%d", instanceID)
+	if !beginManualSync(key) {
+		global.APP_LOG.Info("已跳过重复的实例流量同步", zap.Uint("instanceID", instanceID))
+		return
+	}
 	if !s.beginWork() {
+		finishManualSync(key)
 		return
 	}
 	go func() {
 		defer s.wg.Done()
+		defer finishManualSync(key)
 		defer s.logPanic("手动实例流量同步", reason)
 		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Minute)
 		defer cancel()
 
 		var instance providerModel.Instance
-		if err := global.APP_DB.Select("user_id", "provider_id").First(&instance, instanceID).Error; err != nil {
+		if err := global.GetDB().Select("user_id", "provider_id").First(&instance, instanceID).Error; err != nil {
 			global.APP_LOG.Warn("手动同步实例流量失败：获取实例信息失败", zap.Uint("instanceID", instanceID), zap.Error(err))
 			return
 		}
@@ -93,11 +125,18 @@ func (s *SyncService) TriggerInstanceTrafficSync(instanceID uint, reason string)
 }
 
 func (s *SyncService) TriggerUserTrafficSync(userID uint, reason string) {
+	key := fmt.Sprintf("user:%d", userID)
+	if !beginManualSync(key) {
+		global.APP_LOG.Info("已跳过重复的用户流量同步", zap.Uint("userID", userID))
+		return
+	}
 	if !s.beginWork() {
+		finishManualSync(key)
 		return
 	}
 	go func() {
 		defer s.wg.Done()
+		defer finishManualSync(key)
 		defer s.logPanic("手动用户流量同步", reason)
 		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Minute)
 		defer cancel()
@@ -122,11 +161,18 @@ func (s *SyncService) TriggerUsersTrafficSync(userIDs []uint, reason string) {
 	if len(userIDs) == 0 {
 		return
 	}
+	key := fmt.Sprintf("users:%v", userIDs)
+	if !beginManualSync(key) {
+		global.APP_LOG.Info("已跳过重复的批量用户流量同步", zap.Int("userCount", len(userIDs)))
+		return
+	}
 	if !s.beginWork() {
+		finishManualSync(key)
 		return
 	}
 	go func() {
 		defer s.wg.Done()
+		defer finishManualSync(key)
 		defer s.logPanic("批量用户流量同步", reason)
 		ctx, cancel := context.WithTimeout(s.ctx, 15*time.Minute)
 		defer cancel()
@@ -144,17 +190,24 @@ func (s *SyncService) TriggerUsersTrafficSync(userIDs []uint, reason string) {
 }
 
 func (s *SyncService) TriggerProviderTrafficSync(providerID uint, reason string) {
+	key := fmt.Sprintf("provider:%d", providerID)
+	if !beginManualSync(key) {
+		global.APP_LOG.Info("已跳过重复的Provider流量同步", zap.Uint("providerID", providerID))
+		return
+	}
 	if !s.beginWork() {
+		finishManualSync(key)
 		return
 	}
 	go func() {
 		defer s.wg.Done()
+		defer finishManualSync(key)
 		defer s.logPanic("手动Provider流量同步", reason)
 		ctx, cancel := context.WithTimeout(s.ctx, 10*time.Minute)
 		defer cancel()
 
 		var provider providerModel.Provider
-		if err := global.APP_DB.Select("enable_traffic_control").First(&provider, providerID).Error; err != nil {
+		if err := global.GetDB().Select("enable_traffic_control").First(&provider, providerID).Error; err != nil {
 			global.APP_LOG.Error("手动同步Provider流量失败：查询Provider失败", zap.Uint("providerID", providerID), zap.Error(err))
 			return
 		}
@@ -169,11 +222,18 @@ func (s *SyncService) TriggerProviderTrafficSync(providerID uint, reason string)
 }
 
 func (s *SyncService) TriggerAllTrafficSync(reason string) {
+	key := "all"
+	if !beginManualSync(key) {
+		global.APP_LOG.Info("已跳过重复的全系统流量同步")
+		return
+	}
 	if !s.beginWork() {
+		finishManualSync(key)
 		return
 	}
 	go func() {
 		defer s.wg.Done()
+		defer finishManualSync(key)
 		defer s.logPanic("手动全系统流量同步", reason)
 		ctx, cancel := context.WithTimeout(s.ctx, 30*time.Minute)
 		defer cancel()
@@ -198,7 +258,7 @@ func (s *SyncService) beginWork() bool {
 }
 
 func (s *SyncService) syncAgentOrLog(ctx context.Context, providerIDs []uint, operation, reason string) {
-	if err := agentService.SyncConfiguredAgentTraffic(ctx, global.APP_DB, providerIDs); err != nil {
+	if err := agentService.SyncConfiguredAgentTraffic(ctx, global.GetDB(), providerIDs); err != nil {
 		// Keep limit state convergent from committed data when an Agent is
 		// transiently unavailable. The scheduler retries the remote pull later.
 		global.APP_LOG.Error(operation+"失败：Agent拉取失败，使用已落库计数继续检查", zap.String("reason", reason), zap.Error(err))
@@ -211,7 +271,7 @@ func (s *SyncService) providerIDsForUsers(userIDs []uint) ([]uint, error) {
 	if len(userIDs) == 0 {
 		return providerIDs, nil
 	}
-	if err := global.APP_DB.Model(&providerModel.Instance{}).
+	if err := global.GetDB().Model(&providerModel.Instance{}).
 		Where("user_id IN ?", userIDs).
 		Distinct("provider_id").
 		Pluck("provider_id", &providerIDs).Error; err != nil {

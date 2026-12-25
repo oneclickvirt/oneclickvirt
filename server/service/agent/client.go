@@ -73,9 +73,9 @@ func GetClient(providerID uint, host string, port int, token string) *Client {
 	// Always re-check agent mode from DB — connection_type can change after
 	// the client was first cached (e.g. provider reconfigured from SSH to agent).
 	isAgent := false
-	if global.APP_DB != nil {
+	if global.GetDB() != nil {
 		var p providerModel.Provider
-		if err := global.APP_DB.Select("connection_type", "execution_rule").Where("id = ?", providerID).First(&p).Error; err == nil {
+		if err := global.GetDB().Select("connection_type", "execution_rule").Where("id = ?", providerID).First(&p).Error; err == nil {
 			isAgent = p.IsReverseAgent()
 		}
 	}

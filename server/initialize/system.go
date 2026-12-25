@@ -89,7 +89,7 @@ func InitializeSystem() {
 	// 尝试连接数据库，但不强制要求成功。首次连接失败后由
 	// DatabaseManager 持续重连，并通过回调补齐完整运行时初始化。
 	GetDatabaseManager().SetConnectionRestoredHandler(handleDatabaseConnectionRestored)
-	global.APP_DB = Gorm()
+	global.SetDB(Gorm())
 	isSystemInitialized := CheckSystemInitialized()
 
 	if isSystemInitialized {
@@ -167,7 +167,7 @@ func initializeLogRotation() {
 
 // CheckSystemInitialized 检查系统是否已经初始化
 func CheckSystemInitialized() bool {
-	initialized, err := system.IsDatabaseInitialized(global.APP_DB)
+	initialized, err := system.IsDatabaseInitialized(global.GetDB())
 	if err != nil {
 		global.APP_LOG.Debug("数据库尚不可用，无法确认系统初始化状态", zap.Error(err))
 		return false
@@ -195,7 +195,7 @@ func InitializeFullSystem() {
 
 func initializeFullSystemLocked() {
 	// 确保数据库连接存在
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Warn("数据库未连接，跳过完整系统初始化")
 		return
 	}
@@ -233,7 +233,7 @@ func handleDatabaseConnectionRestored(db *gorm.DB) {
 		return
 	}
 	global.APP_LOG.Info("数据库连接已恢复，开始恢复系统运行服务")
-	global.APP_DB = db
+	global.SetDB(db)
 	RegisterTables(db)
 	if _, err := system.InitializePersistentJWTSecret(db); err != nil {
 		global.APP_LOG.Error("数据库恢复后JWT密钥初始化失败", zap.Error(err))
@@ -248,12 +248,12 @@ func handleDatabaseConnectionRestored(db *gorm.DB) {
 
 // initializeJWTSecret 初始化JWT密钥（从数据库持久化加载）
 func initializeJWTSecret() {
-	if _, err := system.InitializePersistentJWTSecret(global.APP_DB); err != nil {
+	if _, err := system.InitializePersistentJWTSecret(global.GetDB()); err != nil {
 		global.APP_LOG.Error("JWT密钥初始化失败", zap.Error(err))
 		// 数据库尚不可用时保留配置回退，供待初始化模式的非鉴权组件使用。
 		// 认证接口仍要求数据库连接，因此不会用该回退密钥签发生产 token。
-		if global.APP_DB == nil {
-			global.APP_JWT_SECRET = global.GetAppConfig().JWT.SigningKey
+		if global.GetDB() == nil {
+			global.SetJWTSecret(global.GetAppConfig().JWT.SigningKey)
 		}
 	} else {
 		global.APP_LOG.Info("JWT密钥初始化成功")
@@ -301,7 +301,7 @@ func syncProvidersDataOnStartup() {
 		Name string
 	}
 
-	if err := global.APP_DB.Model(&struct {
+	if err := global.GetDB().Model(&struct {
 		ID   uint   `gorm:"column:id"`
 		Name string `gorm:"column:name"`
 	}{}).Table("providers").
@@ -465,8 +465,8 @@ func InitializePostSystemInit() {
 
 	// Step 6: 重新初始化数据库连接（确保使用最新配置）
 	global.APP_INIT_PROGRESS.StartStep(6)
-	global.APP_DB = Gorm()
-	if global.APP_DB == nil {
+	global.SetDB(Gorm())
+	if global.GetDB() == nil {
 		global.APP_LOG.Error("系统初始化完成后重新连接数据库失败")
 		global.APP_INIT_PROGRESS.FailStep(6, "重新连接数据库失败")
 		return
@@ -475,7 +475,7 @@ func InitializePostSystemInit() {
 
 	// Step 7: 注册数据库表 + 重新初始化配置管理器
 	global.APP_INIT_PROGRESS.StartStep(7)
-	RegisterTables(global.APP_DB)
+	RegisterTables(global.GetDB())
 	ReInitializeConfigManager()
 	global.APP_LOG.Debug("数据库连接、表注册和配置管理器重新初始化完成")
 	global.APP_INIT_PROGRESS.CompleteStep(7)

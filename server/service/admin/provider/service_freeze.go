@@ -16,7 +16,7 @@ import (
 
 func (s *Service) FreezeProvider(req admin.FreezeProviderRequest) error {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, req.ID).Error; err != nil {
+	if err := global.GetDB().First(&provider, req.ID).Error; err != nil {
 		return fmt.Errorf("Provider不存在")
 	}
 
@@ -59,7 +59,7 @@ func (s *Service) FreezeProvider(req admin.FreezeProviderRequest) error {
 // UnfreezeProvider 解冻Provider
 func (s *Service) UnfreezeProvider(req admin.UnfreezeProviderRequest) error {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, req.ID).Error; err != nil {
+	if err := global.GetDB().First(&provider, req.ID).Error; err != nil {
 		return fmt.Errorf("Provider不存在")
 	}
 

@@ -427,7 +427,7 @@ func isProxmoxConsoleTemplate(raw json.RawMessage) bool {
 
 func persistProxmoxConsoleRuntimeID(inst providerModel.Instance, runtimeID string) error {
 	currentID := strings.TrimSpace(inst.ProviderVMID)
-	query := global.APP_DB.Model(&providerModel.Instance{}).Where("id = ?", inst.ID)
+	query := global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", inst.ID)
 	if currentID == "" {
 		query = query.Where("provider_vm_id IS NULL OR provider_vm_id = ''")
 	} else {

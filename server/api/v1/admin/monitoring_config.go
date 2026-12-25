@@ -34,7 +34,7 @@ func GetMonitoringConfig(c *gin.Context) {
 		return
 	}
 
-	config, err := agentService.GetMonitoringConfig(global.APP_DB, uint(providerID))
+	config, err := agentService.GetMonitoringConfig(global.GetDB(), uint(providerID))
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
@@ -109,7 +109,7 @@ func UpdateMonitoringConfig(c *gin.Context) {
 		return
 	}
 
-	config, err := agentService.GetMonitoringConfig(global.APP_DB, uint(providerID))
+	config, err := agentService.GetMonitoringConfig(global.GetDB(), uint(providerID))
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
@@ -138,7 +138,7 @@ func UpdateMonitoringConfig(c *gin.Context) {
 		config.TrafficCollectMethod = *req.TrafficCollectMethod
 	}
 
-	if err := global.APP_DB.Save(config).Error; err != nil {
+	if err := global.GetDB().Save(config).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}

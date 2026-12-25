@@ -23,11 +23,12 @@ const (
 // ── 运行时状态与健康 ──────────────────────────────────────────────────────
 
 type agentStatusPersistState struct {
-	status      string
-	lastPersist time.Time
-	remoteIP    string
-	hostname    string
-	version     string
+	status       string
+	lastPersist  time.Time
+	remoteIP     string
+	hostname     string
+	version      string
+	capabilities string
 }
 
 type agentRuntimeState struct {
@@ -110,9 +111,10 @@ type apiResponsePayload struct {
 }
 
 type infoPayload struct {
-	Hostname string `json:"hostname"`
-	Version  string `json:"version,omitempty"`
-	Secret   string `json:"secret,omitempty"` // optional second-factor validation
+	Hostname     string          `json:"hostname"`
+	Version      string          `json:"version,omitempty"`
+	Capabilities json.RawMessage `json:"capabilities,omitempty"`
+	Secret       string          `json:"secret,omitempty"` // optional second-factor validation
 }
 
 type shellOpenPayload struct {

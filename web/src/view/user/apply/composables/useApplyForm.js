@@ -13,6 +13,7 @@ import {
   redeemCode,
   getProviderGPUs
 } from '@/api/user'
+import { filterGuestImages, getGuestResourceRequirements, normalizeArchitecture } from '@/utils/guest-profiles'
 
 /**
  * @param {import('vue').Ref} selectedProvider - from useApplyProviders
@@ -112,9 +113,13 @@ export function useApplyForm(selectedProvider, providerCapabilities, loadProvide
   }
 
   const formatImageRequirements = (image) => {
-    if (!image.minMemoryMB || !image.minDiskMB) return ''
-    const memoryMB = image.minMemoryMB
-    const diskGB = Math.round(image.minDiskMB / 1024 * 10) / 10
+    const capabilities = selectedProvider.value
+      ? providerCapabilities.value[selectedProvider.value.id] || {}
+      : {}
+    const requirements = getGuestResourceRequirements(image, capabilities)
+    if (!requirements.minMemoryMB || !requirements.minDiskMB) return ''
+    const memoryMB = requirements.minMemoryMB
+    const diskGB = Math.round(requirements.minDiskMB / 1024 * 10) / 10
     return `≥${memoryMB}MB / ${diskGB}GB`
   }
 
@@ -122,7 +127,14 @@ export function useApplyForm(selectedProvider, providerCapabilities, loadProvide
 
   const availableCpuSpecs = computed(() => {
     const specs = instanceConfig.value.cpuSpecs || []
-    return specs.map(spec => ({ ...spec, name: formatCpuSpecName(spec) }))
+    const image = availableImages.value.find(item => item.id === configForm.imageId)
+    const capabilities = selectedProvider.value
+      ? providerCapabilities.value[selectedProvider.value.id] || {}
+      : {}
+    const minCpu = getGuestResourceRequirements(image, capabilities).minCpu
+    return specs
+      .filter(spec => !minCpu || Number(spec.cores || 0) >= minCpu)
+      .map(spec => ({ ...spec, name: formatCpuSpecName(spec) }))
   })
 
   const selectedImageInfo = computed(() => {
@@ -134,8 +146,12 @@ export function useApplyForm(selectedProvider, providerCapabilities, loadProvide
     const allSpecs = instanceConfig.value.memorySpecs || []
     if (configForm.imageId) {
       const selectedImage = availableImages.value.find(img => img.id === configForm.imageId)
-      if (selectedImage && selectedImage.minMemoryMB) {
-        return allSpecs.filter(spec => spec.sizeMB >= selectedImage.minMemoryMB)
+      if (selectedImage) {
+        const capabilities = selectedProvider.value
+          ? providerCapabilities.value[selectedProvider.value.id] || {}
+          : {}
+        const { minMemoryMB } = getGuestResourceRequirements(selectedImage, capabilities)
+        if (minMemoryMB) return allSpecs.filter(spec => spec.sizeMB >= minMemoryMB)
       }
     }
     return allSpecs
@@ -145,8 +161,21 @@ export function useApplyForm(selectedProvider, providerCapabilities, loadProvide
     const allSpecs = instanceConfig.value.diskSpecs || []
     if (configForm.imageId) {
       const selectedImage = availableImages.value.find(img => img.id === configForm.imageId)
-      if (selectedImage && selectedImage.minDiskMB) {
-        return allSpecs.filter(spec => spec.sizeMB >= selectedImage.minDiskMB)
+      if (selectedImage) {
+        const capabilities = selectedProvider.value
+          ? providerCapabilities.value[selectedProvider.value.id] || {}
+          : {}
+        const { minDiskMB } = getGuestResourceRequirements(selectedImage, capabilities)
+        const isContainerImage = String(selectedImage.instanceType || '').toLowerCase() === 'container'
+        const availableHostDiskMB = isContainerImage
+          ? Number(capabilities.hostCapabilities?.availableDiskMB) || 0
+          : 0
+        if (minDiskMB || availableHostDiskMB) {
+          return allSpecs.filter(spec => (
+            (!minDiskMB || spec.sizeMB >= minDiskMB) &&
+            (!availableHostDiskMB || spec.sizeMB <= availableHostDiskMB)
+          ))
+        }
       }
     }
     return allSpecs
@@ -210,11 +239,17 @@ export function useApplyForm(selectedProvider, providerCapabilities, loadProvide
       const response = await getFilteredImages({
         provider_id: providerId,
         instance_type: instanceType,
-        architecture: capabilities?.architecture || 'amd64'
+        architecture: normalizeArchitecture(
+          capabilities?.hostCapabilities?.architecture || capabilities?.architecture || 'amd64'
+        )
       })
       if (!isCurrent()) return
       if (response.code === 200) {
-        availableImages.value = toArray(response.data)
+        const images = toArray(response.data)
+        availableImages.value = filterGuestImages(images, capabilities, selectedProvider.value)
+        if (configForm.imageId && !availableImages.value.some(image => image.id === configForm.imageId)) {
+          configForm.imageId = ''
+        }
       } else {
         availableImages.value = []
         console.warn('获取过滤镜像失败:', response.message)
@@ -338,6 +373,11 @@ export function useApplyForm(selectedProvider, providerCapabilities, loadProvide
       const selectedMemory = availableMemorySpecs.value.find(spec => spec.id === configForm.memoryId)
       const selectedDisk = availableDiskSpecs.value.find(spec => spec.id === configForm.diskId)
       const selectedBandwidth = availableBandwidthSpecs.value.find(spec => spec.id === configForm.bandwidthId)
+      if (!selectedDisk) {
+        configForm.diskId = ''
+        ElMessage.error(t('user.apply.selectDiskSpec'))
+        return
+      }
 
       const confirmMessage = `
         <div style="text-align: left; line-height: 2;">

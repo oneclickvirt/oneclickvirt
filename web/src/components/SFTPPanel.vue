@@ -212,7 +212,7 @@ const getSFTPErrorMessage = async (error, fallback) => {
   const fallbackMessage = fallback || 'Operation failed'
   if (!error) return fallbackMessage
 
-  let message = ''
+  let message
   const responseData = error?.response?.data
 
   if (responseData instanceof Blob) {
@@ -502,7 +502,7 @@ const handleFileChange = async (event) => {
             uploadedBytes = 0
           } else {
             // User dismissed dialog (X button) — cancel the entire upload
-            throw new Error('Upload canceled by user')
+            throw new Error('Upload canceled by user', { cause: choice })
           }
         }
       }

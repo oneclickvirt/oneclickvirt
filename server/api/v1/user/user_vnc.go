@@ -78,6 +78,15 @@ func UserInstanceVNCWebSocket(c *gin.Context) {
 
 // UserInstanceConsoleInfo exposes all console protocols supported by the
 // instance without changing the legacy /vnc contract.
+// @Summary 获取实例控制台能力
+// @Description 返回 native、terminal 与短期 web 控制台入口。webURL 仅为主控受控路径，ticket 默认十分钟后过期并可随实例删除撤销。
+// @Tags 用户管理
+// @Produce json
+// @Security BearerAuth
+// @Param id path uint true "实例 ID"
+// @Success 200 {object} common.Response{data=object} "获取成功"
+// @Failure 404 {object} common.Response "实例不存在"
+// @Router /user/instances/{id}/console [get]
 func UserInstanceConsoleInfo(c *gin.Context) {
 	userID, err := getUserID(c)
 	if err != nil {
@@ -183,4 +192,33 @@ func UserInstanceConsoleSpiceAsset(c *gin.Context) {
 	// WebSocket still performs this operation guard, so skipping it here avoids
 	// one database query for every iframe stylesheet and script request.
 	adminAPI.ServeInstanceConsoleSpiceAssetForUser(c, uint(instanceID), userID)
+}
+
+// UserInstanceConsoleWeb proxies a short-lived embedded Web viewer.
+// @Summary 代理 Web 控制台
+// @Description 使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。
+// @Tags 用户管理
+// @Security BearerAuth
+// @Param id path uint true "实例 ID"
+// @Param ticket path string true "短期控制台 ticket"
+// @Param path path string true "viewer 资源路径"
+// @Success 200 {string} string "viewer 内容"
+// @Failure 410 {object} common.Response "ticket 已过期或已撤销"
+// @Router /user/instances/{id}/console/web/{ticket}/{path} [get]
+func UserInstanceConsoleWeb(c *gin.Context) {
+	userID, err := getUserID(c)
+	if err != nil {
+		common.ResponseWithError(c, common.NewError(common.CodeUnauthorized, err.Error()))
+		return
+	}
+	instanceID, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil || instanceID == 0 {
+		common.ResponseWithError(c, common.NewError(common.CodeValidationError, "无效的实例ID"))
+		return
+	}
+	if err := trafficService.NewThreeTierLimitService().EnsureUserInstanceOperationAllowed(userID, uint(instanceID), "console"); err != nil {
+		common.ResponseWithError(c, common.NewError(common.CodeForbidden, err.Error()))
+		return
+	}
+	adminAPI.ProxyInstanceConsoleWebForUser(c, uint(instanceID), userID)
 }

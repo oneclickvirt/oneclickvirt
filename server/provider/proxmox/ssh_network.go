@@ -278,7 +278,7 @@ func (p *ProxmoxProvider) initializePmacctMonitoring(ctx context.Context, vmid i
 	}
 
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
 		global.APP_LOG.Warn("查找provider记录失败，跳过pmacct初始化",
 			zap.Uint("provider_id", p.config.ID),
 			zap.Error(err))
@@ -298,7 +298,7 @@ func (p *ProxmoxProvider) initializePmacctMonitoring(ctx context.Context, vmid i
 	var instanceID uint
 	var instance providerModel.Instance
 
-	if err := global.APP_DB.Where("name = ? AND provider_id = ?", instanceName, p.config.ID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND provider_id = ?", instanceName, p.config.ID).First(&instance).Error; err != nil {
 		global.APP_LOG.Warn("查找实例记录失败，跳过pmacct初始化",
 			zap.String("instance_name", instanceName),
 			zap.Uint("provider_id", p.config.ID),
@@ -309,7 +309,7 @@ func (p *ProxmoxProvider) initializePmacctMonitoring(ctx context.Context, vmid i
 	instanceID = instance.ID
 
 	// 将VMID保存到数据库，供后续接口检测使用
-	if err := global.APP_DB.Model(&instance).Update("provider_vm_id", vmidStr).Error; err != nil {
+	if err := global.GetDB().Model(&instance).Update("provider_vm_id", vmidStr).Error; err != nil {
 		global.APP_LOG.Warn("更新实例ProviderVMID失败",
 			zap.String("instanceName", instanceName),
 			zap.String("vmid", vmidStr),
@@ -321,7 +321,7 @@ func (p *ProxmoxProvider) initializePmacctMonitoring(ctx context.Context, vmid i
 	defer cancel2()
 	if privateIP, err := p.GetInstanceIPv4(ctx2, instanceName); err == nil && privateIP != "" {
 		// 更新数据库中的PrivateIP
-		if err := global.APP_DB.Model(&instance).Update("private_ip", privateIP).Error; err == nil {
+		if err := global.GetDB().Model(&instance).Update("private_ip", privateIP).Error; err == nil {
 			global.APP_LOG.Debug("已更新Proxmox实例内网IP",
 				zap.String("instanceName", instanceName),
 				zap.String("privateIP", privateIP))
@@ -336,7 +336,7 @@ func (p *ProxmoxProvider) initializePmacctMonitoring(ctx context.Context, vmid i
 	// 使用pmacct Service的检测方法，保持一致性
 	pmacctService := pmacct.NewService()
 	if interfaceV4, err := pmacctService.DetectProxmoxNetworkInterface(p, instanceName, vmidStr); err == nil && interfaceV4 != "" {
-		if err := global.APP_DB.Model(&instance).Update("pmacct_interface_v4", interfaceV4).Error; err == nil {
+		if err := global.GetDB().Model(&instance).Update("pmacct_interface_v4", interfaceV4).Error; err == nil {
 			global.APP_LOG.Debug("已更新Proxmox实例IPv4网络接口",
 				zap.String("instanceName", instanceName),
 				zap.String("interfaceV4", interfaceV4))
@@ -352,7 +352,7 @@ func (p *ProxmoxProvider) initializePmacctMonitoring(ctx context.Context, vmid i
 	// 仅当网络类型支持IPv6时才进行检测
 	if providerRecord.NetworkType == "nat_ipv4_ipv6" || providerRecord.NetworkType == "dedicated_ipv4_ipv6" || providerRecord.NetworkType == "ipv6_only" {
 		if interfaceV6, err := pmacctService.DetectProxmoxNetworkInterfaceV6(p, instanceName, vmidStr); err == nil && interfaceV6 != "" {
-			if err := global.APP_DB.Model(&instance).Update("pmacct_interface_v6", interfaceV6).Error; err == nil {
+			if err := global.GetDB().Model(&instance).Update("pmacct_interface_v6", interfaceV6).Error; err == nil {
 				global.APP_LOG.Debug("已更新Proxmox实例IPv6网络接口",
 					zap.String("instanceName", instanceName),
 					zap.String("interfaceV6", interfaceV6))
@@ -363,7 +363,7 @@ func (p *ProxmoxProvider) initializePmacctMonitoring(ctx context.Context, vmid i
 			ctx4, cancel4 := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel4()
 			if interfaceV6, err := p.GetIPv6NetworkInterface(ctx4, instanceName); err == nil && interfaceV6 != "" {
-				if err := global.APP_DB.Model(&instance).Update("pmacct_interface_v6", interfaceV6).Error; err == nil {
+				if err := global.GetDB().Model(&instance).Update("pmacct_interface_v6", interfaceV6).Error; err == nil {
 					global.APP_LOG.Debug("通过备选方案更新Proxmox实例IPv6网络接口",
 						zap.String("instanceName", instanceName),
 						zap.String("interfaceV6", interfaceV6))

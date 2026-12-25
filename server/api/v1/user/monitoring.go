@@ -42,7 +42,7 @@ func GetInstanceResourceMonitoring(c *gin.Context) {
 
 	// Verify the instance belongs to this user
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", instanceID, userID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", instanceID, userID).First(&instance).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "实例不存在"))
 		return
 	}
@@ -58,7 +58,7 @@ func GetInstanceResourceMonitoring(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	resSvc := agentService.NewResourceSyncService(ctx, global.APP_DB)
+	resSvc := agentService.NewResourceSyncService(ctx, global.GetDB())
 	metrics, err := resSvc.GetInstanceResources(uint(instanceID), hours)
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -68,7 +68,7 @@ func GetInstanceResourceMonitoring(c *gin.Context) {
 	// Determine disk monitoring availability from provider config
 	diskMonitoringEnabled := true
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("container_limit_disk, vm_limit_disk").
+	if err := global.GetDB().Select("container_limit_disk, vm_limit_disk").
 		Where("id = ?", instance.ProviderID).First(&provider).Error; err == nil {
 		if instance.InstanceType == "vm" {
 			diskMonitoringEnabled = provider.VMLimitDisk
@@ -111,7 +111,7 @@ func GetInstanceMonitoringStatus(c *gin.Context) {
 
 	// Verify ownership
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", instanceID, userID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", instanceID, userID).First(&instance).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "实例不存在"))
 		return
 	}
@@ -122,15 +122,15 @@ func GetInstanceMonitoringStatus(c *gin.Context) {
 
 	// Get agent monitor info
 	var monitor monitoringModel.AgentMonitor
-	hasMonitor := global.APP_DB.Where("instance_id = ?", instanceID).First(&monitor).Error == nil
+	hasMonitor := global.GetDB().Where("instance_id = ?", instanceID).First(&monitor).Error == nil
 
 	// Get monitoring config for provider
-	config, _ := agentService.GetMonitoringConfig(global.APP_DB, instance.ProviderID)
+	config, _ := agentService.GetMonitoringConfig(global.GetDB(), instance.ProviderID)
 
 	// Get latest resource metric
 	var latestMetric *monitoringModel.ResourceMetric
 	var metric monitoringModel.ResourceMetric
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).
+	if err := global.GetDB().Where("instance_id = ?", instanceID).
 		Order("timestamp DESC").First(&metric).Error; err == nil {
 		latestMetric = &metric
 	}

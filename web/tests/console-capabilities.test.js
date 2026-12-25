@@ -64,3 +64,14 @@ test('retains a live Telnet capability as an explicit native-client choice', () 
   assert.equal(capabilities[0].protocol, 'telnet')
   assert.equal(capabilities[0].nativeURL, 'telnet://node.example.test:2323')
 })
+
+test('recognizes browser Web Console as a graphical capability for legacy responses', () => {
+  const capabilities = normalizeConsoleCapabilities({
+    available: true,
+    protocols: ['web'],
+    webURL: '/api/v1/user/instances/42/console/web/ticket/'
+  }, 'unknown')
+
+  assert.equal(capabilities[0].protocol, 'web')
+  assert.equal(capabilities[0].terminal, false)
+})

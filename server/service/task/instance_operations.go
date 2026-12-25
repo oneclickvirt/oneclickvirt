@@ -72,7 +72,7 @@ func lockLifecycleTaskAndInstanceForStatuses(tx *gorm.DB, taskID, instanceID uin
 }
 
 func updateLifecycleResult(taskID, instanceID uint, updates map[string]interface{}, expectedStatuses ...string) error {
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		currentInstance, err := lockLifecycleResultAndInstance(tx, taskID, instanceID, expectedStatuses...)
 		if err != nil {
 			return err
@@ -82,7 +82,7 @@ func updateLifecycleResult(taskID, instanceID uint, updates map[string]interface
 }
 
 func updateLifecycleStateWhileRunning(taskID, instanceID uint, updates map[string]interface{}, expectedStatuses ...string) error {
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		currentInstance, err := lockLifecycleTaskAndInstance(tx, taskID, instanceID, expectedStatuses...)
 		if err != nil {
 			return err
@@ -92,7 +92,7 @@ func updateLifecycleStateWhileRunning(taskID, instanceID uint, updates map[strin
 }
 
 func markStartFailureIfTaskRunning(taskID, instanceID uint) error {
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		currentInstance, err := lockLifecycleTaskAndInstance(tx, taskID, instanceID, "starting", "creating")
 		if err != nil {
 			return err
@@ -121,7 +121,7 @@ func (s *TaskService) executeStartInstanceTask(ctx context.Context, task *adminM
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, taskReq.InstanceId).Error; err != nil {
+	if err := global.GetDB().First(&instance, taskReq.InstanceId).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("实例不存在")
 		}
@@ -138,7 +138,7 @@ func (s *TaskService) executeStartInstanceTask(ctx context.Context, task *adminM
 
 	// 获取Provider配置
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&provider, instance.ProviderID).Error; err != nil {
 		return fmt.Errorf("获取Provider配置失败: %v", err)
 	}
 
@@ -191,7 +191,7 @@ func (s *TaskService) executeStartInstanceTask(ctx context.Context, task *adminM
 	s.updateTaskProgress(task.ID, 80, "step.updatingInstanceStatus")
 
 	// 在事务中更新实例状态并确认配额（如果需要）
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		currentInstance, err := lockLifecycleResultAndInstance(tx, task.ID, instance.ID, "starting", "creating")
 		if err != nil {
 			return fmt.Errorf("启动任务未获准写回实例状态: %w", err)
@@ -287,7 +287,7 @@ func (s *TaskService) executeStartInstanceTask(ctx context.Context, task *adminM
 		// registration from this asynchronous post-start handler.
 		if taskReq.Recovery {
 			s.updateTaskProgress(taskID, 92, "step.initTrafficMonitor")
-			agentLifecycle.ScheduleProviderRecoveryRuntimeNetworkRefresh(global.APP_DB, instance.ProviderID)
+			agentLifecycle.ScheduleProviderRecoveryRuntimeNetworkRefresh(global.GetDB(), instance.ProviderID)
 			stateManager := GetTaskStateManager()
 			if err := stateManager.CompleteMainTask(taskID, true, "实例恢复启动成功，节点级网络同步已排队", nil); err != nil {
 				global.APP_LOG.Error("完成恢复启动任务失败", zap.Uint("taskId", taskID), zap.Error(err))
@@ -301,7 +301,7 @@ func (s *TaskService) executeStartInstanceTask(ctx context.Context, task *adminM
 		// 检查Provider是否启用流量统计
 		var dbProvider providerModel.Provider
 		trafficEnabled := false
-		if err := global.APP_DB.Where("id = ?", instance.ProviderID).First(&dbProvider).Error; err == nil {
+		if err := global.GetDB().Where("id = ?", instance.ProviderID).First(&dbProvider).Error; err == nil {
 			trafficEnabled = dbProvider.EnableTrafficControl
 		}
 
@@ -328,7 +328,7 @@ func (s *TaskService) executeStartInstanceTask(ctx context.Context, task *adminM
 
 		// Agent监控：无论是否启用流量监控，都尝试注册Agent监控以记录网络接口
 		agentCtx, agentCancel := context.WithTimeout(taskCtx, 2*time.Minute)
-		agentLifecycle.OnInstanceStarted(agentCtx, global.APP_DB, instanceID)
+		agentLifecycle.OnInstanceStarted(agentCtx, global.GetDB(), instanceID)
 		agentCancel()
 
 		// 更新进度
@@ -384,7 +384,7 @@ func (s *TaskService) executeStopInstanceTask(ctx context.Context, task *adminMo
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, taskReq.InstanceId).Error; err != nil {
+	if err := global.GetDB().First(&instance, taskReq.InstanceId).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("实例不存在")
 		}
@@ -401,7 +401,7 @@ func (s *TaskService) executeStopInstanceTask(ctx context.Context, task *adminMo
 
 	// 获取Provider配置
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&provider, instance.ProviderID).Error; err != nil {
 		return fmt.Errorf("获取Provider配置失败: %v", err)
 	}
 
@@ -489,7 +489,7 @@ func (s *TaskService) executeRestartInstanceTask(ctx context.Context, task *admi
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, taskReq.InstanceId).Error; err != nil {
+	if err := global.GetDB().First(&instance, taskReq.InstanceId).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("实例不存在")
 		}
@@ -506,7 +506,7 @@ func (s *TaskService) executeRestartInstanceTask(ctx context.Context, task *admi
 
 	// 获取Provider配置
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&provider, instance.ProviderID).Error; err != nil {
 		return fmt.Errorf("获取Provider配置失败: %v", err)
 	}
 
@@ -554,7 +554,7 @@ func (s *TaskService) executeRestartInstanceTask(ctx context.Context, task *admi
 	s.updateTaskProgress(task.ID, 75, "step.updatingInstanceStatus")
 
 	// 在事务中更新实例状态并确认配额（如果需要）
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		currentInstance, err := lockLifecycleResultAndInstance(tx, task.ID, instance.ID, "restarting")
 		if err != nil {
 			return fmt.Errorf("重启任务未获准写回实例状态: %w", err)
@@ -649,7 +649,7 @@ func (s *TaskService) executeRestartInstanceTask(ctx context.Context, task *admi
 		// 检查Provider是否启用流量统计
 		var dbProvider providerModel.Provider
 		trafficEnabled := false
-		if err := global.APP_DB.Where("id = ?", instance.ProviderID).First(&dbProvider).Error; err == nil {
+		if err := global.GetDB().Where("id = ?", instance.ProviderID).First(&dbProvider).Error; err == nil {
 			trafficEnabled = dbProvider.EnableTrafficControl
 		}
 
@@ -676,7 +676,7 @@ func (s *TaskService) executeRestartInstanceTask(ctx context.Context, task *admi
 
 		// Agent监控：重启后重新检测接口
 		agentCtx, agentCancel := context.WithTimeout(taskCtx, 2*time.Minute)
-		agentLifecycle.OnInstanceStarted(agentCtx, global.APP_DB, instanceID)
+		agentLifecycle.OnInstanceStarted(agentCtx, global.GetDB(), instanceID)
 		agentCancel()
 
 		// 更新进度
@@ -733,7 +733,7 @@ func (s *TaskService) executeResetPasswordTask(ctx context.Context, task *adminM
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, taskReq.InstanceId).Error; err != nil {
+	if err := global.GetDB().First(&instance, taskReq.InstanceId).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return fmt.Errorf("实例不存在")
 		}
@@ -820,7 +820,7 @@ func (s *TaskService) executeResetPasswordTask(ctx context.Context, task *adminM
 	s.updateTaskProgress(task.ID, 90, "step.updatingDatabase")
 
 	// 更新数据库中的密码
-	err := global.APP_DB.Model(&instance).Update("password", newPassword).Error
+	err := global.GetDB().Model(&instance).Update("password", newPassword).Error
 	if err != nil {
 		global.APP_LOG.Error("更新实例密码到数据库失败",
 			zap.Uint("taskId", task.ID),
@@ -836,7 +836,7 @@ func (s *TaskService) executeResetPasswordTask(ctx context.Context, task *adminM
 		"resetTime":   time.Now().Unix(),
 	}
 	taskResultJSON, _ := json.Marshal(taskResult)
-	global.APP_DB.Model(task).Update("task_data", string(taskResultJSON))
+	global.GetDB().Model(task).Update("task_data", string(taskResultJSON))
 
 	// 标记任务完成
 	stateManager := GetTaskStateManager()

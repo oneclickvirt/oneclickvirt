@@ -1,6 +1,9 @@
 use crate::{
     app_state::AppState,
-    db::{AUTO_CLEANUP_SECONDS, cleanup_old_resource_metrics, cleanup_stale_monitors, now_ts},
+    db::{
+        AUTO_CLEANUP_SECONDS, cleanup_old_resource_metrics, cleanup_stale_monitors, now_ts,
+        sqlite_i64, sqlite_u64,
+    },
     error::ApiError,
     ipt,
     models::TrafficBinding,
@@ -145,8 +148,8 @@ fn load_traffic_batch(
                 row_id: row.get(0)?,
                 monitor_id: row.get(1)?,
                 interface: row.get(2)?,
-                last_counter_in: row.get(3)?,
-                last_counter_out: row.get(4)?,
+                last_counter_in: sqlite_u64(row.get::<_, i64>(3)?),
+                last_counter_out: sqlite_u64(row.get::<_, i64>(4)?),
             })
         })
         .map_err(|e| ApiError::internal(format!("traffic batch query error: {e}")))?;
@@ -200,8 +203,8 @@ pub async fn refresh_monitor_traffic(state: &AppState, ids: &[i64]) -> Result<()
                     row_id: row.get(0)?,
                     monitor_id: row.get(1)?,
                     interface: row.get(2)?,
-                    last_counter_in: row.get(3)?,
-                    last_counter_out: row.get(4)?,
+                    last_counter_in: sqlite_u64(row.get::<_, i64>(3)?),
+                    last_counter_out: sqlite_u64(row.get::<_, i64>(4)?),
                 })
             })
             .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -272,12 +275,12 @@ async fn settle_traffic_snapshots(
         for reading in readings {
             let changed = update_state
                 .execute(params![
-                    reading.current_in,
-                    reading.current_out,
+                    sqlite_i64(reading.current_in),
+                    sqlite_i64(reading.current_out),
                     reading.snapshot.monitor_id,
                     reading.snapshot.interface,
-                    reading.snapshot.last_counter_in,
-                    reading.snapshot.last_counter_out,
+                    sqlite_i64(reading.snapshot.last_counter_in),
+                    sqlite_i64(reading.snapshot.last_counter_out),
                 ])
                 .map_err(|e| ApiError::internal(format!("update traffic state error: {e}")))?;
             if changed == 0 {
@@ -305,9 +308,9 @@ async fn settle_traffic_snapshots(
                                  total_bytes_out = total_bytes_out + ?3, \
                                  updated_at = ?4 WHERE id = ?5",
             params![
-                increment_in.saturating_add(increment_out),
-                increment_in,
-                increment_out,
+                sqlite_i64(increment_in.saturating_add(increment_out)),
+                sqlite_i64(increment_in),
+                sqlite_i64(increment_out),
                 now,
                 monitor_id,
             ],
@@ -382,10 +385,10 @@ async fn collect_resource_batch(state: &AppState, cursor: i64) -> Result<i64, Ap
                     monitor_id,
                     now,
                     snapshot.cpu_percent,
-                    snapshot.memory_used,
-                    snapshot.memory_total,
-                    snapshot.disk_used,
-                    snapshot.disk_total,
+                    sqlite_i64(snapshot.memory_used),
+                    sqlite_i64(snapshot.memory_total),
+                    sqlite_i64(snapshot.disk_used),
+                    sqlite_i64(snapshot.disk_total),
                 ])
                 .map_err(|e| ApiError::internal(format!("insert resource metric error: {e}")))?;
         }
@@ -449,8 +452,8 @@ fn load_active_interfaces(
                 row_id: row.get(0)?,
                 monitor_id: row.get(1)?,
                 interface: row.get(2)?,
-                last_counter_in: row.get(3)?,
-                last_counter_out: row.get(4)?,
+                last_counter_in: sqlite_u64(row.get::<_, i64>(3)?),
+                last_counter_out: sqlite_u64(row.get::<_, i64>(4)?),
             })
         })
         .map_err(|e| ApiError::internal(format!("active interfaces query error: {e}")))?;
@@ -618,17 +621,17 @@ async fn reconcile_traffic_batch(
                 delete_state.execute(params![
                     change.monitor_id,
                     change.interface,
-                    change.expected_in,
-                    change.expected_out,
+                    sqlite_i64(change.expected_in),
+                    sqlite_i64(change.expected_out),
                 ])
             } else {
                 update_state.execute(params![
-                    change.base_in,
-                    change.base_out,
+                    sqlite_i64(change.base_in),
+                    sqlite_i64(change.base_out),
                     change.monitor_id,
                     change.interface,
-                    change.expected_in,
-                    change.expected_out,
+                    sqlite_i64(change.expected_in),
+                    sqlite_i64(change.expected_out),
                 ])
             }
             .map_err(|e| ApiError::internal(format!("apply reconciled state error: {e}")))?;
@@ -652,8 +655,8 @@ async fn reconcile_traffic_batch(
                 .execute(params![
                     activation.monitor_id,
                     activation.binding.interface,
-                    activation.base_in,
-                    activation.base_out,
+                    sqlite_i64(activation.base_in),
+                    sqlite_i64(activation.base_out),
                 ])
                 .map_err(|e| ApiError::internal(format!("activate interface state error: {e}")))?;
         }
@@ -666,9 +669,9 @@ async fn reconcile_traffic_batch(
                                  total_bytes_out = total_bytes_out + ?3, \
                                  updated_at = ?4 WHERE id = ?5",
             params![
-                increment_in.saturating_add(increment_out),
-                increment_in,
-                increment_out,
+                sqlite_i64(increment_in.saturating_add(increment_out)),
+                sqlite_i64(increment_in),
+                sqlite_i64(increment_out),
                 now,
                 monitor_id,
             ],

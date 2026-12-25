@@ -44,14 +44,14 @@ func RecordAgentProviderRecoveryOffline(providerID uint, observedAt time.Time) {
 }
 
 func recordProviderRecoveryOffline(providerID uint, observedAt time.Time, connectionType string) {
-	if !instanceRecoveryEnabled() || global.APP_DB == nil || providerID == 0 {
+	if !instanceRecoveryEnabled() || global.GetDB() == nil || providerID == 0 {
 		return
 	}
 	if observedAt.IsZero() {
 		observedAt = time.Now()
 	}
 
-	query := global.APP_DB.Model(&providerModel.Provider{}).
+	query := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ? AND recovery_offline_since IS NULL", providerID).
 		Where("recovery_lease_expires_at IS NULL OR recovery_lease_expires_at <= ?", observedAt)
 	if connectionType != "" {
@@ -94,14 +94,14 @@ func ClearShortAgentProviderRecoveryWindow(providerID uint, observedAt time.Time
 }
 
 func clearShortProviderRecoveryWindow(providerID uint, observedAt time.Time, connectionType string) {
-	if !instanceRecoveryEnabled() || global.APP_DB == nil || providerID == 0 {
+	if !instanceRecoveryEnabled() || global.GetDB() == nil || providerID == 0 {
 		return
 	}
 	if observedAt.IsZero() {
 		observedAt = time.Now()
 	}
 	cutoff := observedAt.Add(-RecoveryOfflineWindow())
-	query := global.APP_DB.Model(&providerModel.Provider{}).
+	query := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ? AND recovery_offline_since IS NOT NULL AND recovery_offline_since > ?", providerID, cutoff)
 	if connectionType != "" {
 		query = query.Where("LOWER(connection_type) = ?", connectionType)

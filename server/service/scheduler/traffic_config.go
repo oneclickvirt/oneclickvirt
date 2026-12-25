@@ -8,7 +8,7 @@ import (
 // GetProviderTrafficConfig 获取Provider的流量统计配置
 func GetProviderTrafficConfig(providerID uint) provider.TrafficStatsPreset {
 	var p provider.Provider
-	err := global.APP_DB.Select(
+	err := global.GetDB().Select(
 		"enable_traffic_control, traffic_stats_mode, traffic_collect_interval, traffic_collect_batch_size, "+
 			"traffic_limit_check_interval, traffic_limit_check_batch_size, traffic_auto_reset_interval, "+
 			"traffic_auto_reset_batch_size",

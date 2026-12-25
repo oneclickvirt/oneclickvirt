@@ -196,7 +196,7 @@ func (s *InstanceRecoverySchedulerService) run(ctx context.Context, stopChan <-c
 	}
 
 	for {
-		if global.APP_DB != nil {
+		if global.GetDB() != nil {
 			s.recoverEligibleProviders(ctx)
 		}
 		settings := getInstanceRecoverySettings()
@@ -232,7 +232,7 @@ func (s *InstanceRecoverySchedulerService) recoverEligibleProviders(ctx context.
 	}
 	now := time.Now()
 	var providers []providerModel.Provider
-	query := global.APP_DB.Model(&providerModel.Provider{}).
+	query := global.GetDB().Model(&providerModel.Provider{}).
 		Select("id", "name", "type", "status", "is_frozen", "frozen_reason", "expires_at", "connection_type", "agent_status", "execution_rule", "recovery_offline_since", "recovery_last_recovery_attempt_at").
 		Order("recovery_offline_since ASC, id ASC").
 		Limit(instanceRecoveryProviderBatchSize)
@@ -346,7 +346,7 @@ func (s *InstanceRecoverySchedulerService) recoverProvider(ctx context.Context, 
 		// then refreshes addresses and controller mappings exactly once. When no
 		// guest was stopped, the authoritative discovery above already completed
 		// address synchronization, so do not add a redundant remote probe.
-		agentService.ScheduleProviderRecoveryRuntimeNetworkRefresh(global.APP_DB, candidate.ID)
+		agentService.ScheduleProviderRecoveryRuntimeNetworkRefresh(global.GetDB(), candidate.ID)
 		if global.APP_SCHEDULER != nil {
 			global.APP_SCHEDULER.TriggerTaskProcessing()
 		}
@@ -423,7 +423,7 @@ func claimScheduledProviderRecovery(providerID uint, now time.Time, settings ins
 }
 
 func claimScheduledProviderRecoveryContext(ctx context.Context, providerID uint, now time.Time, settings instanceRecoverySettings) (*providerRecoveryClaim, bool, error) {
-	if global.APP_DB == nil || providerID == 0 {
+	if global.GetDB() == nil || providerID == 0 {
 		return nil, false, fmt.Errorf("Provider恢复数据库连接不可用")
 	}
 	if ctx == nil {
@@ -434,7 +434,7 @@ func claimScheduledProviderRecoveryContext(ctx context.Context, providerID uint,
 	}
 	claim := &providerRecoveryClaim{Token: uuid.NewString(), ClaimedAt: now}
 	leaseExpiresAt := now.Add(instanceRecoveryRemoteProbeTimeout + instanceRecoveryLeasePadding)
-	query := global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).Where("id = ?", providerID)
+	query := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).Where("id = ?", providerID)
 	result := recoveryProviderCandidateScope(query, now, settings).
 		Updates(map[string]interface{}{
 			"recovery_last_recovery_attempt_at": now,
@@ -458,13 +458,13 @@ func releaseProviderRecoveryLease(providerID uint, token string) {
 }
 
 func releaseProviderRecoveryLeaseContext(ctx context.Context, providerID uint, token string) {
-	if global.APP_DB == nil || providerID == 0 || strings.TrimSpace(token) == "" {
+	if global.GetDB() == nil || providerID == 0 || strings.TrimSpace(token) == "" {
 		return
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).
+	if err := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).
 		Where("id = ? AND recovery_lease_token = ?", providerID, token).
 		Updates(map[string]interface{}{
 			"recovery_lease_token":      "",
@@ -498,7 +498,7 @@ func recoveryProviderMayBeProbedWithOptionsContext(ctx context.Context, provider
 		return false, err
 	}
 	var provider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).
+	if err := global.GetDB().WithContext(ctx).
 		Select("id", "status", "is_frozen", "frozen_reason", "expires_at", "connection_type", "agent_status", "execution_rule").
 		Where("id = ?", providerID).
 		First(&provider).Error; err != nil {
@@ -628,7 +628,7 @@ func enqueueRecoveredInstanceStartBatchContext(parentCtx context.Context, provid
 	ctx, cancel := context.WithTimeout(parentCtx, 10*time.Second)
 	defer cancel()
 	acceptedCount := 0
-	err := global.APP_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var provider providerModel.Provider
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Select("id", "status", "is_frozen", "frozen_reason", "frozen_at", "allow_claim", "expires_at", "connection_type", "agent_status", "execution_rule").
@@ -829,7 +829,7 @@ func completeProviderRecoveryContext(ctx context.Context, candidate providerMode
 		"recovery_lease_token":      "",
 		"recovery_lease_expires_at": nil,
 	}
-	query := global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).
+	query := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).
 		Where("id = ? AND recovery_lease_token = ?", candidate.ID, claim.Token)
 	if candidate.RecoveryOfflineSince != nil {
 		query = query.Where("recovery_offline_since IS NOT NULL").
@@ -852,15 +852,15 @@ func completeProviderRecoveryContext(ctx context.Context, candidate providerMode
 // manager can still reference the previous Agent connection. Both helpers are
 // debounced per Provider; they do not add a remote call per instance.
 func scheduleProviderPostRecoveryRepairs(candidate providerModel.Provider) {
-	if global.APP_DB == nil || candidate.ID == 0 {
+	if global.GetDB() == nil || candidate.ID == 0 {
 		return
 	}
 	isReverseAgent := candidate.IsReverseAgent()
 	// SSH Providers may also have the node-side Agent installed for egress
 	// control.  Read that capability once per Provider; do not create a
 	// provider-wide replay worker for ordinary SSH/API-only nodes.
-	if isReverseAgent || agentService.ProviderHasInstalledAgent(global.APP_DB, candidate.ID) {
-		agentService.ScheduleProviderEgressRefresh(global.APP_DB, candidate.ID, true)
+	if isReverseAgent || agentService.ProviderHasInstalledAgent(global.GetDB(), candidate.ID) {
+		agentService.ScheduleProviderEgressRefresh(global.GetDB(), candidate.ID, true)
 	}
 	// Controller port forwarding depends on the reverse WebSocket Agent
 	// connection.  SSH+Agent uses direct Agent HTTP only and has no TunnelManager

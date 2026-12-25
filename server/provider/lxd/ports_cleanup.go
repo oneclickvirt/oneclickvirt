@@ -30,15 +30,15 @@ func normalizeLXDMappingMethod(method string) string {
 }
 
 func (l *LXDProvider) lookupPortMappingDetails(instanceName string, hostPort int, protocol string) (int, string) {
-	if global.APP_DB == nil || l.config.ID == 0 {
+	if global.GetDB() == nil || l.config.ID == 0 {
 		return 0, ""
 	}
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("provider_id = ? AND (name = ? OR provider_vm_id = ?)", l.config.ID, instanceName, instanceName).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ? AND (name = ? OR provider_vm_id = ?)", l.config.ID, instanceName, instanceName).First(&instance).Error; err != nil {
 		return 0, ""
 	}
 	var port providerModel.Port
-	query := global.APP_DB.Where("instance_id = ? AND host_port = ?", instance.ID, hostPort)
+	query := global.GetDB().Where("instance_id = ? AND host_port = ?", instance.ID, hostPort)
 	if strings.TrimSpace(protocol) != "" {
 		query = query.Where("protocol = ? OR protocol = ?", protocol, "both")
 	}
@@ -49,14 +49,14 @@ func (l *LXDProvider) lookupPortMappingDetails(instanceName string, hostPort int
 }
 
 func (l *LXDProvider) lookupPortMappingRange(instanceName string, hostPort int, protocol string) (int, int) {
-	if global.APP_DB == nil || l.config.ID == 0 {
+	if global.GetDB() == nil || l.config.ID == 0 {
 		return hostPort, hostPort
 	}
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("provider_id = ? AND (name = ? OR provider_vm_id = ?)", l.config.ID, instanceName, instanceName).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ? AND (name = ? OR provider_vm_id = ?)", l.config.ID, instanceName, instanceName).First(&instance).Error; err != nil {
 		return hostPort, hostPort
 	}
-	query := global.APP_DB.Where("instance_id = ? AND host_port <= ?", instance.ID, hostPort)
+	query := global.GetDB().Where("instance_id = ? AND host_port <= ?", instance.ID, hostPort)
 	if strings.TrimSpace(protocol) != "" {
 		query = query.Where("protocol = ? OR protocol = ?", protocol, "both")
 	}
@@ -167,7 +167,7 @@ func (l *LXDProvider) removeIptablesMappingForFamily(instanceName string, hostPo
 
 func (l *LXDProvider) cleanupInstancePortMappings(ctx context.Context, providerInstanceID string) error {
 	_ = ctx
-	if global.APP_DB == nil || l.config.ID == 0 {
+	if global.GetDB() == nil || l.config.ID == 0 {
 		return nil
 	}
 	if !l.shouldUseSSH() {
@@ -177,7 +177,7 @@ func (l *LXDProvider) cleanupInstancePortMappings(ctx context.Context, providerI
 		return nil
 	}
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("provider_id = ? AND (name = ? OR provider_vm_id = ?)", l.config.ID, providerInstanceID, providerInstanceID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ? AND (name = ? OR provider_vm_id = ?)", l.config.ID, providerInstanceID, providerInstanceID).First(&instance).Error; err != nil {
 		return nil
 	}
 	instanceIP := strings.TrimSpace(instance.PrivateIP)
@@ -192,11 +192,11 @@ func (l *LXDProvider) cleanupInstancePortMappings(ctx context.Context, providerI
 	// Cleanup is a deletion boundary: include inactive rows too, because a
 	// failed/retried lifecycle task may have marked the database row inactive
 	// before the host rule was actually removed.
-	if err := global.APP_DB.Where("instance_id = ?", instance.ID).Find(&ports).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instance.ID).Find(&ports).Error; err != nil {
 		return fmt.Errorf("读取实例端口映射失败: %w", err)
 	}
 	var providerConfig providerModel.Provider
-	_ = global.APP_DB.First(&providerConfig, l.config.ID).Error
+	_ = global.GetDB().First(&providerConfig, l.config.ID).Error
 	var mappings []providerModel.Port
 	for _, port := range ports {
 		mappings = append(mappings, providerModel.ExpandPortMappingFamilies(port, providerConfig.NetworkType,

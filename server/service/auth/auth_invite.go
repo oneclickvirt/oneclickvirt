@@ -16,7 +16,7 @@ import (
 // verifyInviteCode 验证邀请码
 func (s *AuthService) verifyInviteCode(code string) error {
 	var inviteCode system.InviteCode
-	err := global.APP_DB.Where("code = ? AND status = ?", code, 1).First(&inviteCode).Error
+	err := global.GetDB().Where("code = ? AND status = ?", code, 1).First(&inviteCode).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return common.NewError(common.CodeInviteCodeInvalid)
@@ -113,7 +113,7 @@ func (s *AuthService) validateInviteCodeBeforeUse(code string) error {
 	var inviteCode system.InviteCode
 
 	// 查询邀请码记录
-	err := global.APP_DB.Where("code = ? AND status = ?", code, 1).First(&inviteCode).Error
+	err := global.GetDB().Where("code = ? AND status = ?", code, 1).First(&inviteCode).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return common.NewError(common.CodeInviteCodeInvalid, "邀请码无效")

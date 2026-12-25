@@ -98,7 +98,7 @@ func (s *ThreeTierLimitService) CheckUserInstanceOperationLock(userID, instanceI
 	}
 
 	var row lockRow
-	err := global.APP_DB.Table("instances").
+	err := global.GetDB().Table("instances").
 		Select(`instances.traffic_limited AS instance_traffic_limited,
 			instances.traffic_limit_reason,
 			users.traffic_limited AS user_traffic_limited,
@@ -135,7 +135,7 @@ func (s *ThreeTierLimitService) RefreshUserInstanceTrafficLimits(userID, instanc
 		ProviderID uint
 	}
 	var ref instanceRef
-	if err := global.APP_DB.Table("instances").
+	if err := global.GetDB().Table("instances").
 		Select("provider_id").
 		Where("id = ? AND user_id = ? AND deleted_at IS NULL", instanceID, userID).
 		Take(&ref).Error; err != nil {

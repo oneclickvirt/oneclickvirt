@@ -32,7 +32,7 @@ func (s *Service) configurePmacctForIPs(providerInstance provider.Provider, inst
 
 	// 从数据库获取实例信息（用于获取已保存的网络接口）
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ?", instanceName).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ?", instanceName).First(&instance).Error; err != nil {
 		global.APP_LOG.Warn("无法从数据库获取实例信息",
 			zap.String("instance", instanceName),
 			zap.Error(err))

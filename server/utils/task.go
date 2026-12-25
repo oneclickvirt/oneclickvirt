@@ -48,11 +48,11 @@ func normalizeTaskLogField(s string, maxLen int) string {
 
 func currentTaskProgress(taskID uint, fallback int) int {
 	fallback = normalizeTaskLogProgress(fallback)
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return fallback
 	}
 	var task adminModel.Task
-	if err := global.APP_DB.Select("progress").Where("id = ?", taskID).First(&task).Error; err == nil {
+	if err := global.GetDB().Select("progress").Where("id = ?", taskID).First(&task).Error; err == nil {
 		return normalizeTaskLogProgress(task.Progress)
 	}
 	return fallback
@@ -82,7 +82,7 @@ func appendProgressLogEntry(taskID uint, entry progressLogEntry) {
 	if entry.M == "" && entry.Command == "" && entry.Output == "" && entry.Error == "" {
 		return
 	}
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return
 	}
 	entry.P = normalizeTaskLogProgress(entry.P)
@@ -101,10 +101,10 @@ func appendProgressLogEntry(taskID uint, entry progressLogEntry) {
 	// 使用参数化 SQL 原子追加日志（避免单引号/反斜杠注入问题）：
 	// 若已有日志则追加 ",<entry>" ，否则初始化为 "[<entry>]"。
 	entryText := string(entryJSON)
-	appendExpr := gorm.Expr(taskLogAppendSQL(global.APP_DB),
+	appendExpr := gorm.Expr(taskLogAppendSQL(global.GetDB()),
 		entryText, entryText, entryText, entryText, entryText)
 
-	if err := global.APP_DB.Model(&adminModel.Task{}).
+	if err := global.GetDB().Model(&adminModel.Task{}).
 		Where("id = ?", taskID).
 		Update("progress_logs", appendExpr).Error; err != nil {
 		global.APP_LOG.Debug("追加进度日志失败", zap.Uint("taskId", taskID), zap.Error(err))
@@ -187,7 +187,7 @@ func UpdateTaskProgress(taskID uint, progress int, message string) {
 	// Progress callbacks can arrive after cancellation or completion. Restrict
 	// writes to active states so a late provider response cannot resurrect the
 	// visible progress or status message of a terminal task.
-	result := global.APP_DB.Model(&adminModel.Task{}).
+	result := global.GetDB().Model(&adminModel.Task{}).
 		Where("id = ? AND status IN ? AND progress <= ?", taskID, []string{"pending", "processing", "running"}, progress).
 		Updates(updates)
 	if result.Error != nil {
@@ -226,7 +226,7 @@ func MarkTaskCompleted(taskID uint, message string) {
 	}
 
 	// 只在任务状态为running/processing时才更新为completed，避免覆盖failed状态
-	result := global.APP_DB.Model(&adminModel.Task{}).Where("id = ? AND status IN ?", taskID, []string{"running", "processing"}).Updates(updates)
+	result := global.GetDB().Model(&adminModel.Task{}).Where("id = ? AND status IN ?", taskID, []string{"running", "processing"}).Updates(updates)
 	if result.Error != nil {
 		global.APP_LOG.Error("标记任务完成失败",
 			zap.Uint("taskId", taskID),
@@ -255,7 +255,7 @@ func MarkTaskCompleted(taskID uint, message string) {
 // MarkTaskFailed 标记任务失败（全局统一函数）
 func MarkTaskFailed(taskID uint, errorMessage string) {
 	progress := currentTaskProgress(taskID, 0)
-	result := global.APP_DB.Model(&adminModel.Task{}).Where("id = ? AND status IN ?", taskID,
+	result := global.GetDB().Model(&adminModel.Task{}).Where("id = ? AND status IN ?", taskID,
 		[]string{"pending", "processing", "running"}).Updates(map[string]interface{}{
 		"status":        "failed",
 		"completed_at":  time.Now(),

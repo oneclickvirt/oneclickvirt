@@ -68,7 +68,7 @@ func ResolveControllerTargetHost(port *providerModel.Port, instance *providerMod
 
 	targetHost, shouldUpdate := agentService.ResolveControllerPortTarget(port.InternalHost, instance.PrivateIP)
 	if shouldUpdate {
-		global.APP_DB.Model(&providerModel.Port{}).
+		global.GetDB().Model(&providerModel.Port{}).
 			Where("id = ?", port.ID).
 			Update("internal_host", targetHost)
 	}
@@ -97,8 +97,8 @@ func ResolveInstanceSSHTarget(instance *providerModel.Instance) (*SSHAccessTarge
 
 	var provider providerModel.Provider
 	hasProvider := false
-	if global.APP_DB != nil {
-		if err := global.APP_DB.Select("id", "connection_type", "endpoint", "port_ip").
+	if global.GetDB() != nil {
+		if err := global.GetDB().Select("id", "connection_type", "endpoint", "port_ip").
 			Where("id = ?", instance.ProviderID).
 			First(&provider).Error; err == nil {
 			hasProvider = true
@@ -127,7 +127,7 @@ func ResolveInstanceSSHTarget(instance *providerModel.Instance) (*SSHAccessTarge
 	}
 
 	var sshPortMapping providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ? AND is_ssh = true AND status = 'active'", instance.ID).First(&sshPortMapping).Error; err == nil {
+	if err := global.GetDB().Where("instance_id = ? AND is_ssh = true AND status = 'active'", instance.ID).First(&sshPortMapping).Error; err == nil {
 		if sshPortMapping.MappingType == "controller" {
 			target.UseAgentTunnel = true
 			target.Host = ResolveControllerTargetHost(&sshPortMapping, instance)

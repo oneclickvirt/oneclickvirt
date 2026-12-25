@@ -146,7 +146,7 @@ func (tsm *TaskStateManager) CancelConfigTask(taskID uint, reason string) error 
 		zap.String("reason", reason))
 
 	var task adminModel.ConfigurationTask
-	if err := global.APP_DB.First(&task, taskID).Error; err != nil {
+	if err := global.GetDB().First(&task, taskID).Error; err != nil {
 		return fmt.Errorf("获取配置任务信息失败: %w", err)
 	}
 
@@ -221,7 +221,7 @@ func (tsm *TaskStateManager) UpdateTaskProgress(taskID uint, tableType string, p
 		tsm.taskService.updateTaskProgress(taskID, progress, message)
 		return nil
 	case "configuration_tasks":
-		return global.APP_DB.Model(&adminModel.ConfigurationTask{}).
+		return global.GetDB().Model(&adminModel.ConfigurationTask{}).
 			Where("id = ? AND status IN ? AND progress <= ?", taskID,
 				[]string{adminModel.TaskStatusPending, adminModel.TaskStatusRunning}, progress).
 			Updates(map[string]interface{}{
@@ -236,7 +236,7 @@ func (tsm *TaskStateManager) UpdateTaskProgress(taskID uint, tableType string, p
 func (tsm *TaskStateManager) GetTaskInfo(taskID uint) (*TaskInfo, error) {
 	// 先尝试主任务表
 	var mainTask adminModel.Task
-	if err := global.APP_DB.First(&mainTask, taskID).Error; err == nil {
+	if err := global.GetDB().First(&mainTask, taskID).Error; err == nil {
 		return &TaskInfo{
 			ID:         mainTask.ID,
 			TableType:  "tasks",
@@ -247,7 +247,7 @@ func (tsm *TaskStateManager) GetTaskInfo(taskID uint) (*TaskInfo, error) {
 
 	// 再尝试配置任务表
 	var configTask adminModel.ConfigurationTask
-	if err := global.APP_DB.First(&configTask, taskID).Error; err == nil {
+	if err := global.GetDB().First(&configTask, taskID).Error; err == nil {
 		return &TaskInfo{
 			ID:         configTask.ID,
 			TableType:  "configuration_tasks",

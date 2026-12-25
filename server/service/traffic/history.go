@@ -59,7 +59,7 @@ func (h *HistoryService) AggregateDailyInstanceTraffic(date time.Time) error {
 	day := date.Day()
 	now := time.Now()
 
-	return dbcompat.Exec(global.APP_DB,
+	return dbcompat.Exec(global.GetDB(),
 		// MariaDB / MySQL < 9: VALUES() syntax
 		`INSERT INTO instance_traffic_histories
 			(instance_id, provider_id, user_id, traffic_in, traffic_out, total_used, year, month, day, hour, record_time, created_at, updated_at)
@@ -118,7 +118,7 @@ func (h *HistoryService) AggregateProviderTrafficHistory(providerID uint) error 
 	hour := now.Hour()
 
 	// 聚合该Provider所有实例的当前小时流量
-	return dbcompat.Exec(global.APP_DB,
+	return dbcompat.Exec(global.GetDB(),
 		// MariaDB / MySQL < 9
 		`INSERT INTO provider_traffic_histories 
 			(provider_id, traffic_in, traffic_out, total_used, instance_count, year, month, day, hour, record_time, created_at, updated_at)
@@ -174,7 +174,7 @@ func (h *HistoryService) AggregateDailyProviderTraffic(providerID uint, date tim
 	day := date.Day()
 
 	// 从小时级数据聚合到日级
-	return dbcompat.Exec(global.APP_DB,
+	return dbcompat.Exec(global.GetDB(),
 		// MariaDB / MySQL < 9
 		`INSERT INTO provider_traffic_histories 
 			(provider_id, traffic_in, traffic_out, total_used, instance_count, year, month, day, hour, record_time, created_at, updated_at)
@@ -233,7 +233,7 @@ func (h *HistoryService) AggregateUserTrafficHistory(userID uint) error {
 	hour := now.Hour()
 
 	// 聚合该用户所有实例的当前小时流量
-	return dbcompat.Exec(global.APP_DB,
+	return dbcompat.Exec(global.GetDB(),
 		// MariaDB / MySQL < 9
 		`INSERT INTO user_traffic_histories 
 			(user_id, traffic_in, traffic_out, total_used, instance_count, year, month, day, hour, record_time, created_at, updated_at)
@@ -289,21 +289,21 @@ func (h *HistoryService) CleanupOldHistory() error {
 	cutoffTime := time.Now().Add(-72 * time.Hour)
 
 	// 清理实例历史
-	if err := global.APP_DB.Where("record_time < ?", cutoffTime).
+	if err := global.GetDB().Where("record_time < ?", cutoffTime).
 		Delete(&monitoringModel.InstanceTrafficHistory{}).Error; err != nil {
 		global.APP_LOG.Error("清理实例流量历史失败", zap.Error(err))
 		return err
 	}
 
 	// 清理Provider历史
-	if err := global.APP_DB.Where("record_time < ?", cutoffTime).
+	if err := global.GetDB().Where("record_time < ?", cutoffTime).
 		Delete(&monitoringModel.ProviderTrafficHistory{}).Error; err != nil {
 		global.APP_LOG.Error("清理Provider流量历史失败", zap.Error(err))
 		return err
 	}
 
 	// 清理用户历史
-	if err := global.APP_DB.Where("record_time < ?", cutoffTime).
+	if err := global.GetDB().Where("record_time < ?", cutoffTime).
 		Delete(&monitoringModel.UserTrafficHistory{}).Error; err != nil {
 		global.APP_LOG.Error("清理用户流量历史失败", zap.Error(err))
 		return err
@@ -349,7 +349,7 @@ func (h *HistoryService) BatchRecordInstanceHistory(instances []providerModel.In
 	}
 
 	// 使用批量插入，提高性能
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		for _, history := range histories {
 			// 检查是否存在
 			var existing monitoringModel.InstanceTrafficHistory

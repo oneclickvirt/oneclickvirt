@@ -31,7 +31,7 @@ func getAgentProviderForFM(c *gin.Context) (*providerModel.Provider, error) {
 		return nil, common.NewError(common.CodeValidationError, "Provider ID 不能为空")
 	}
 	var provider providerModel.Provider
-	err := global.APP_DB.Select("id", "name", "connection_type").
+	err := global.GetDB().Select("id", "name", "connection_type").
 		Where("id = ?", providerID).First(&provider).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {

@@ -129,7 +129,7 @@ func (s *TaskService) parseTaskDataForConfig(taskData string) (cpu int, memory i
 		var systemImage struct {
 			InstanceType string
 		}
-		if err := global.APP_DB.Table("system_images").
+		if err := global.GetDB().Table("system_images").
 			Select("instance_type").
 			Where("id = ?", taskReq.ImageId).
 			First(&systemImage).Error; err == nil {
@@ -156,7 +156,7 @@ func (s *TaskService) CreateTask(userID uint, providerID *uint, instanceID *uint
 	// 如果是非create任务，从instance获取实例类型
 	if instanceType == "" && instanceID != nil {
 		var instance providerModel.Instance
-		if err := global.APP_DB.Select("instance_type").First(&instance, *instanceID).Error; err == nil {
+		if err := global.GetDB().Select("instance_type").First(&instance, *instanceID).Error; err == nil {
 			instanceType = instance.InstanceType
 		}
 	}
@@ -287,7 +287,7 @@ func (s *TaskService) GetUserTasks(userID uint, req userModel.UserTasksRequest) 
 	var total int64
 
 	// 构建查询 - 不使用事务包装
-	query := global.APP_DB.Model(&adminModel.Task{}).Where("user_id = ?", userID)
+	query := global.GetDB().Model(&adminModel.Task{}).Where("user_id = ?", userID)
 
 	// 应用筛选条件
 	hasFilter := false
@@ -360,7 +360,7 @@ func (s *TaskService) GetUserTasks(userID uint, req userModel.UserTasksRequest) 
 
 		// 一次性查询所有 provider 的 pending 和 running 任务
 		var allProviderTasks []adminModel.Task
-		if err := global.APP_DB.Select("id", "provider_id", "status", "created_at", "estimated_duration", "started_at").
+		if err := global.GetDB().Select("id", "provider_id", "status", "created_at", "estimated_duration", "started_at").
 			Where("provider_id IN ? AND status IN ?", providerIDList, []string{mainTaskStatusPending, mainTaskStatusRunning, mainTaskStatusProcessing}).
 			Order("provider_id ASC, created_at ASC").
 			Find(&allProviderTasks).Error; err == nil {
@@ -386,7 +386,7 @@ func (s *TaskService) GetUserTasks(userID uint, req userModel.UserTasksRequest) 
 	instanceMap := make(map[uint]providerModel.Instance) // instanceID -> Instance
 	if len(instanceIDs) > 0 {
 		var instances []providerModel.Instance
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Select("id", "name", "instance_type").
 			Where("id IN ?", instanceIDs).
 			Limit(500). // 限制最多500条，防止单次查询过大
@@ -531,11 +531,11 @@ func (s *TaskService) GetAdminTasks(req adminModel.AdminTaskListRequest, ownerAd
 	var total int64
 
 	// 构建查询 - 不使用事务包装
-	query := global.APP_DB.Model(&adminModel.Task{})
+	query := global.GetDB().Model(&adminModel.Task{})
 
 	// 普通管理员数据隔离：只能看到归属自己的Provider的任务
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("tasks.provider_id IN (?)", providerIDs)
@@ -606,7 +606,7 @@ func (s *TaskService) GetAdminTasks(req adminModel.AdminTaskListRequest, ownerAd
 	userMap := make(map[uint]userModel.User)
 	if len(userIDs) > 0 {
 		var users []userModel.User
-		if err := global.APP_DB.Select("id", "username").
+		if err := global.GetDB().Select("id", "username").
 			Where("id IN ?", userIDs).
 			Limit(500). // 限制最多500条
 			Find(&users).Error; err == nil {
@@ -625,7 +625,7 @@ func (s *TaskService) GetAdminTasks(req adminModel.AdminTaskListRequest, ownerAd
 	providerMap := make(map[uint]providerModel.Provider)
 	if len(providerIDs) > 0 {
 		var providers []providerModel.Provider
-		if err := global.APP_DB.Select("id", "name").
+		if err := global.GetDB().Select("id", "name").
 			Where("id IN ?", providerIDs).
 			Limit(500).
 			Find(&providers).Error; err == nil {
@@ -639,7 +639,7 @@ func (s *TaskService) GetAdminTasks(req adminModel.AdminTaskListRequest, ownerAd
 	instanceMap := make(map[uint]providerModel.Instance)
 	if len(instanceIDs) > 0 {
 		var instances []providerModel.Instance
-		if err := global.APP_DB.Select("id", "name", "instance_type").
+		if err := global.GetDB().Select("id", "name", "instance_type").
 			Where("id IN ?", instanceIDs).
 			Limit(500).
 			Find(&instances).Error; err == nil {
@@ -724,9 +724,9 @@ func (s *TaskService) GetAdminTasks(req adminModel.AdminTaskListRequest, ownerAd
 func (s *TaskService) GetTaskStats(ownerAdminID uint) (map[string]interface{}, error) {
 	stats := make(map[string]interface{})
 
-	query := global.APP_DB.Model(&adminModel.Task{})
+	query := global.GetDB().Model(&adminModel.Task{})
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("provider_id IN (?)", providerIDs)
@@ -759,10 +759,10 @@ func (s *TaskService) GetTaskStats(ownerAdminID uint) (map[string]interface{}, e
 func (s *TaskService) GetTaskOverallStats(ownerAdminID uint) (*adminModel.TaskStatsResponse, error) {
 	var stats adminModel.TaskStatsResponse
 
-	baseQuery := global.APP_DB.Model(&adminModel.Task{})
-	configQuery := global.APP_DB.Model(&adminModel.ConfigurationTask{})
+	baseQuery := global.GetDB().Model(&adminModel.Task{})
+	configQuery := global.GetDB().Model(&adminModel.ConfigurationTask{})
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		baseQuery = baseQuery.Where("provider_id IN (?)", providerIDs)
@@ -831,9 +831,9 @@ func (s *TaskService) GetTaskOverallStats(ownerAdminID uint) (*adminModel.TaskSt
 // GetTaskDetail 获取任务详情
 func (s *TaskService) GetTaskDetail(taskID, ownerAdminID uint) (*adminModel.AdminTaskDetailResponse, error) {
 	var task adminModel.Task
-	query := global.APP_DB.Where("tasks.id = ?", taskID)
+	query := global.GetDB().Where("tasks.id = ?", taskID)
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("tasks.provider_id IN (?)", providerIDs)
@@ -889,7 +889,7 @@ func (s *TaskService) GetTaskDetail(taskID, ownerAdminID uint) (*adminModel.Admi
 	// 获取用户信息 - 只查询需要的字段
 	if task.UserID != 0 {
 		var user userModel.User
-		if err := global.APP_DB.Select("id, username").First(&user, task.UserID).Error; err == nil {
+		if err := global.GetDB().Select("id, username").First(&user, task.UserID).Error; err == nil {
 			response.UserName = user.Username
 		}
 	}
@@ -897,7 +897,7 @@ func (s *TaskService) GetTaskDetail(taskID, ownerAdminID uint) (*adminModel.Admi
 	// 获取Provider信息 - 只查询需要的字段
 	if task.ProviderID != nil {
 		var provider providerModel.Provider
-		if err := global.APP_DB.Select("id, name").First(&provider, *task.ProviderID).Error; err == nil {
+		if err := global.GetDB().Select("id, name").First(&provider, *task.ProviderID).Error; err == nil {
 			response.ProviderName = provider.Name
 		}
 	}
@@ -905,7 +905,7 @@ func (s *TaskService) GetTaskDetail(taskID, ownerAdminID uint) (*adminModel.Admi
 	// 获取实例信息 - 只查询需要的字段
 	if task.InstanceID != nil {
 		var instance providerModel.Instance
-		if err := global.APP_DB.Select("id, name, instance_type").First(&instance, *task.InstanceID).Error; err == nil {
+		if err := global.GetDB().Select("id, name, instance_type").First(&instance, *task.InstanceID).Error; err == nil {
 			response.InstanceID = &instance.ID
 			response.InstanceName = instance.Name
 			response.InstanceType = instance.InstanceType

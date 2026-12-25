@@ -17,7 +17,7 @@ type Service struct{}
 // GetUserKYC 获取用户实名认证状态
 func (s *Service) GetUserKYC(userID uint) (*kycModel.KYCRecord, error) {
 	var record kycModel.KYCRecord
-	err := global.APP_DB.Where("user_id = ?", userID).First(&record).Error
+	err := global.GetDB().Where("user_id = ?", userID).First(&record).Error
 	if err != nil {
 		return nil, err
 	}
@@ -28,7 +28,7 @@ func (s *Service) GetUserKYC(userID uint) (*kycModel.KYCRecord, error) {
 func (s *Service) SubmitKYC(userID uint, req *SubmitKYCRequest) (*kycModel.KYCRecord, error) {
 	// 检查是否已有认证记录
 	var existing kycModel.KYCRecord
-	err := global.APP_DB.Where("user_id = ?", userID).First(&existing).Error
+	err := global.GetDB().Where("user_id = ?", userID).First(&existing).Error
 	if err == nil {
 		if existing.Status == "approved" {
 			return nil, fmt.Errorf("已通过实名认证，不能重复提交")
@@ -40,7 +40,7 @@ func (s *Service) SubmitKYC(userID uint, req *SubmitKYCRequest) (*kycModel.KYCRe
 		idHash := fmt.Sprintf("%x", sha256.Sum256([]byte(req.IDNumber)))
 		existingID := existing.ID
 		var updatedRecord kycModel.KYCRecord
-		if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+		if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 			var hashCount int64
 			if err := tx.Model(&kycModel.KYCRecord{}).Where("id_number_hash = ? AND user_id != ?", idHash, userID).Count(&hashCount).Error; err != nil {
 				return fmt.Errorf("校验身份证号失败: %w", err)
@@ -78,7 +78,7 @@ func (s *Service) SubmitKYC(userID uint, req *SubmitKYCRequest) (*kycModel.KYCRe
 		Method:       "manual",
 		Status:       "pending",
 	}
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		var hashCount int64
 		if err := tx.Model(&kycModel.KYCRecord{}).Where("id_number_hash = ?", idHash).Count(&hashCount).Error; err != nil {
 			return err
@@ -102,21 +102,21 @@ func (s *Service) SubmitKYC(userID uint, req *SubmitKYCRequest) (*kycModel.KYCRe
 func (s *Service) SubmitAlipayKYC(userID uint, req *SubmitKYCRequest) (certifyURL string, err error) {
 	// 检查是否已有通过的认证
 	var existing kycModel.KYCRecord
-	findErr := global.APP_DB.Where("user_id = ?", userID).First(&existing).Error
+	findErr := global.GetDB().Where("user_id = ?", userID).First(&existing).Error
 	if findErr == nil && existing.Status == "approved" {
 		return "", fmt.Errorf("已通过实名认证")
 	}
 
 	idHash := fmt.Sprintf("%x", sha256.Sum256([]byte(req.IDNumber)))
 	var hashCount int64
-	if err := global.APP_DB.Model(&kycModel.KYCRecord{}).Where("id_number_hash = ? AND user_id != ?", idHash, userID).Count(&hashCount).Error; err != nil {
+	if err := global.GetDB().Model(&kycModel.KYCRecord{}).Where("id_number_hash = ? AND user_id != ?", idHash, userID).Count(&hashCount).Error; err != nil {
 		return "", fmt.Errorf("校验身份证号失败: %w", err)
 	}
 	if hashCount > 0 {
 		return "", fmt.Errorf("该身份证号已被其他账户认证")
 	}
 
-	outerOrderNo := fmt.Sprintf("kyc_%d_%d", userID, global.APP_DB.NowFunc().Unix())
+	outerOrderNo := fmt.Sprintf("kyc_%d_%d", userID, global.GetDB().NowFunc().Unix())
 
 	certifyID, err := s.AlipayFaceCertifyInit(req.RealName, req.IDNumber, outerOrderNo)
 	if err != nil {
@@ -137,7 +137,7 @@ func (s *Service) SubmitAlipayKYC(userID uint, req *SubmitKYCRequest) (certifyUR
 		existing.Status = "pending"
 		existing.AlipayCertifyID = certifyID
 		existing.RejectReason = ""
-		if err := global.APP_DB.Save(&existing).Error; err != nil {
+		if err := global.GetDB().Save(&existing).Error; err != nil {
 			return "", fmt.Errorf("更新KYC记录失败: %w", err)
 		}
 	} else {
@@ -151,7 +151,7 @@ func (s *Service) SubmitAlipayKYC(userID uint, req *SubmitKYCRequest) (certifyUR
 			Status:          "pending",
 			AlipayCertifyID: certifyID,
 		}
-		if err := global.APP_DB.Create(record).Error; err != nil {
+		if err := global.GetDB().Create(record).Error; err != nil {
 			return "", fmt.Errorf("创建KYC记录失败: %w", err)
 		}
 	}
@@ -166,7 +166,7 @@ func (s *Service) SubmitAlipayKYC(userID uint, req *SubmitKYCRequest) (certifyUR
 // QueryAlipayKYCResult 查询支付宝认证结果
 func (s *Service) QueryAlipayKYCResult(userID uint) (bool, error) {
 	var record kycModel.KYCRecord
-	if err := global.APP_DB.Where("user_id = ? AND method = ?", userID, "alipay").First(&record).Error; err != nil {
+	if err := global.GetDB().Where("user_id = ? AND method = ?", userID, "alipay").First(&record).Error; err != nil {
 		return false, fmt.Errorf("未找到支付宝认证记录")
 	}
 	if record.Status == "approved" {
@@ -182,12 +182,12 @@ func (s *Service) QueryAlipayKYCResult(userID uint) (bool, error) {
 	}
 
 	if passed {
-		tx := global.APP_DB.Begin()
+		tx := global.GetDB().Begin()
 		if tx.Error != nil {
 			return false, fmt.Errorf("开启事务失败: %w", tx.Error)
 		}
 		defer tx.Rollback()
-		now := global.APP_DB.NowFunc()
+		now := global.GetDB().NowFunc()
 		if err := tx.Model(&record).Updates(map[string]interface{}{
 			"status":      "approved",
 			"reviewed_by": 0,
@@ -212,7 +212,7 @@ func (s *Service) QueryAlipayKYCResult(userID uint) (bool, error) {
 func (s *Service) AdminGetKYCList(status string, page, pageSize int) ([]kycModel.KYCRecord, int64, error) {
 	var records []kycModel.KYCRecord
 	var total int64
-	query := global.APP_DB.Model(&kycModel.KYCRecord{})
+	query := global.GetDB().Model(&kycModel.KYCRecord{})
 	if status != "" {
 		query = query.Where("status = ?", status)
 	}
@@ -226,7 +226,7 @@ func (s *Service) AdminGetKYCList(status string, page, pageSize int) ([]kycModel
 // AdminReviewKYC 管理员审核认证
 func (s *Service) AdminReviewKYC(kycID, reviewerID uint, approved bool, rejectReason string) error {
 	var record kycModel.KYCRecord
-	if err := global.APP_DB.First(&record, kycID).Error; err != nil {
+	if err := global.GetDB().First(&record, kycID).Error; err != nil {
 		return fmt.Errorf("认证记录不存在")
 	}
 	if record.Status != "pending" {
@@ -238,13 +238,13 @@ func (s *Service) AdminReviewKYC(kycID, reviewerID uint, approved bool, rejectRe
 		status = "rejected"
 	}
 
-	tx := global.APP_DB.Begin()
+	tx := global.GetDB().Begin()
 	if tx.Error != nil {
 		return fmt.Errorf("开启事务失败: %w", tx.Error)
 	}
 	defer tx.Rollback()
 
-	now := global.APP_DB.NowFunc()
+	now := global.GetDB().NowFunc()
 	if err := tx.Model(&record).Updates(map[string]interface{}{
 		"status":        status,
 		"reviewed_by":   reviewerID,

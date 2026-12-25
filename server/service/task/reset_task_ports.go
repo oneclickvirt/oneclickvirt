@@ -34,7 +34,7 @@ func (s *TaskService) resetTask_RestorePortMappings(ctx context.Context, task *a
 		return err
 	}
 	var allPorts []providerModel.Port
-	if err := global.APP_DB.WithContext(ctx).Where("instance_id = ? AND provider_id = ?", resetCtx.NewInstanceID, resetCtx.Provider.ID).Order("id").Find(&allPorts).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).Where("instance_id = ? AND provider_id = ?", resetCtx.NewInstanceID, resetCtx.Provider.ID).Order("id").Find(&allPorts).Error; err != nil {
 		return fmt.Errorf("读取重建端口占用失败: %w", err)
 	}
 	if len(allPorts) == 0 && len(resetCtx.OldPortMappings) > 0 {
@@ -60,14 +60,14 @@ func (s *TaskService) resetTask_RestorePortMappings(ctx context.Context, task *a
 			if resetCtx.NewPrivateIP == "" {
 				return fmt.Errorf("控制端默认映射缺少重建实例地址")
 			}
-			if err := global.APP_DB.WithContext(ctx).Model(&providerModel.Instance{}).Where("id = ?", resetCtx.NewInstanceID).Update("private_ip", resetCtx.NewPrivateIP).Error; err != nil {
+			if err := global.GetDB().WithContext(ctx).Model(&providerModel.Instance{}).Where("id = ?", resetCtx.NewInstanceID).Update("private_ip", resetCtx.NewPrivateIP).Error; err != nil {
 				return err
 			}
 		}
 		if err := (&resources.PortMappingService{}).ReserveDefaultPortMappingsForReset(ctx, resetCtx.NewInstanceID, resetCtx.Provider.ID, networkType); err != nil {
 			return fmt.Errorf("创建重建默认端口失败: %w", err)
 		}
-		if err := global.APP_DB.WithContext(ctx).Where("instance_id = ? AND provider_id = ?", resetCtx.NewInstanceID, resetCtx.Provider.ID).Find(&allPorts).Error; err != nil {
+		if err := global.GetDB().WithContext(ctx).Where("instance_id = ? AND provider_id = ?", resetCtx.NewInstanceID, resetCtx.Provider.ID).Find(&allPorts).Error; err != nil {
 			return err
 		}
 	}
@@ -279,7 +279,7 @@ func (s *TaskService) resetTask_ReinitializeMonitoring(ctx context.Context, task
 	var providerTrafficEnabled bool
 	err := s.dbService.ExecuteQuery(ctx, func() error {
 		var dbProvider providerModel.Provider
-		if err := global.APP_DB.Select("enable_traffic_control").Where("id = ?", resetCtx.Provider.ID).
+		if err := global.GetDB().Select("enable_traffic_control").Where("id = ?", resetCtx.Provider.ID).
 			First(&dbProvider).Error; err != nil {
 			return err
 		}
@@ -303,9 +303,9 @@ func (s *TaskService) resetTask_ReinitializeMonitoring(ctx context.Context, task
 	// Agent监控：迁移旧监控记录到新实例（保留流量历史连续性）
 	if resetCtx.OldInstanceID != 0 && resetCtx.OldInstanceID != resetCtx.NewInstanceID {
 		var oldMonitor monitoringModel.AgentMonitor
-		if err := global.APP_DB.Where("instance_id = ?", resetCtx.OldInstanceID).First(&oldMonitor).Error; err == nil {
+		if err := global.GetDB().Where("instance_id = ?", resetCtx.OldInstanceID).First(&oldMonitor).Error; err == nil {
 			// 迁移 agent_monitor 到新实例ID
-			if err := global.APP_DB.Model(&oldMonitor).Updates(map[string]interface{}{
+			if err := global.GetDB().Model(&oldMonitor).Updates(map[string]interface{}{
 				"instance_id":   resetCtx.NewInstanceID,
 				"instance_name": resetCtx.OldInstanceName,
 			}).Error; err != nil {
@@ -317,17 +317,17 @@ func (s *TaskService) resetTask_ReinitializeMonitoring(ctx context.Context, task
 			}
 
 			// 迁移流量历史记录到新实例ID
-			global.APP_DB.Model(&monitoringModel.InstanceTrafficHistory{}).
+			global.GetDB().Model(&monitoringModel.InstanceTrafficHistory{}).
 				Where("instance_id = ?", resetCtx.OldInstanceID).
 				Update("instance_id", resetCtx.NewInstanceID)
 
 			// 迁移资源监控记录到新实例ID（保留硬件监控历史连续性）
-			global.APP_DB.Model(&monitoringModel.ResourceMetric{}).
+			global.GetDB().Model(&monitoringModel.ResourceMetric{}).
 				Where("instance_id = ?", resetCtx.OldInstanceID).
 				Update("instance_id", resetCtx.NewInstanceID)
 
 			// 迁移pmacct流量记录到新实例ID（保留流量监控历史连续性）
-			global.APP_DB.Model(&monitoringModel.PmacctTrafficRecord{}).
+			global.GetDB().Model(&monitoringModel.PmacctTrafficRecord{}).
 				Where("instance_id = ?", resetCtx.OldInstanceID).
 				Update("instance_id", resetCtx.NewInstanceID)
 		}
@@ -335,7 +335,7 @@ func (s *TaskService) resetTask_ReinitializeMonitoring(ctx context.Context, task
 
 	// Agent监控：重建后更新接口
 	agentCtx, agentCancel := context.WithTimeout(ctx, 2*time.Minute)
-	agentLifecycle.OnInstanceRebuilt(agentCtx, global.APP_DB, resetCtx.NewInstanceID)
+	agentLifecycle.OnInstanceRebuilt(agentCtx, global.GetDB(), resetCtx.NewInstanceID)
 	agentCancel()
 
 	// 迁移封禁规则应用从旧实例到新实例（保留封禁规则连续性）
@@ -347,7 +347,7 @@ func (s *TaskService) resetTask_ReinitializeMonitoring(ctx context.Context, task
 
 	// 更新兑换码关联的实例ID到新实例（保持兑换码链接有效）
 	if resetCtx.OldInstanceID != 0 && resetCtx.OldInstanceID != resetCtx.NewInstanceID {
-		result := global.APP_DB.Model(&systemModel.RedemptionCode{}).
+		result := global.GetDB().Model(&systemModel.RedemptionCode{}).
 			Where("instance_id = ?", resetCtx.OldInstanceID).
 			Update("instance_id", resetCtx.NewInstanceID)
 		if result.Error != nil {

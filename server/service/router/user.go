@@ -57,6 +57,7 @@ func InitUserRouter(Router *gin.RouterGroup) {
 		UserGroup.GET("/user/instances/:id/console/terminal/ws", user.UserInstanceConsoleTerminalWebSocket)
 		UserGroup.GET("/user/instances/:id/console/spice-ws", user.UserInstanceConsoleSpiceWebSocket)
 		UserGroup.GET("/user/instances/:id/console/spice/*path", user.UserInstanceConsoleSpiceAsset)
+		UserGroup.GET("/user/instances/:id/console/web/:ticket/*path", user.UserInstanceConsoleWeb)
 		UserGroup.GET("/user/instances/:id/exec", user.ExecWebSocket) // WebSocket Container Exec
 		UserGroup.GET("/user/instances/:id/sftp/list", user.UserSFTPList)
 		UserGroup.GET("/user/instances/:id/sftp/download", user.UserSFTPDownload)

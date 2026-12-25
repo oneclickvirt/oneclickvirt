@@ -38,11 +38,11 @@ func (p *ProxmoxProvider) configureInstancePortMappings(ctx context.Context, con
 	// booted VM may legitimately have no guest agent/IP yet, and that must not
 	// turn a no-op port configuration into a failed creation.
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ? AND provider_id = ?", config.Name, p.config.ID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND provider_id = ?", config.Name, p.config.ID).First(&instance).Error; err != nil {
 		return fmt.Errorf("获取实例信息失败: %w", err)
 	}
 	var requestedMappings []providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ? AND status = 'active'", instance.ID).Find(&requestedMappings).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ? AND status = 'active'", instance.ID).Find(&requestedMappings).Error; err != nil {
 		return fmt.Errorf("获取端口映射失败: %w", err)
 	}
 	if len(requestedMappings) == 0 {
@@ -127,14 +127,14 @@ func (p *ProxmoxProvider) cleanupInstancePortMappings(ctx context.Context, vmid 
 		if providerID == 0 {
 			providerID = p.config.ID
 		}
-		if err := global.APP_DB.Where("name = ? AND provider_id = ?", instanceName, providerID).
+		if err := global.GetDB().Where("name = ? AND provider_id = ?", instanceName, providerID).
 			Where("(provider_vm_id IS NULL OR provider_vm_id IN ?)", []string{"", vmid, instanceName}).First(&instance).Error; err != nil {
 			global.APP_LOG.Warn("从数据库获取实例信息失败", zap.String("instanceName", instanceName), zap.Error(err))
 		} else {
 			networkType = instance.NetworkType
 			// 获取实例的所有端口映射
 			var portMappings []providerModel.Port
-			if err := global.APP_DB.Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
+			if err := global.GetDB().Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
 				global.APP_LOG.Warn("获取端口映射失败", zap.String("instanceName", instanceName), zap.Error(err))
 			} else {
 				for _, row := range portMappings {
@@ -235,13 +235,13 @@ func (p *ProxmoxProvider) configurePortMappingsWithIP(ctx context.Context, insta
 
 	// 从数据库获取实例的端口映射配置
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ?", instanceName).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ?", instanceName).First(&instance).Error; err != nil {
 		return fmt.Errorf("获取实例信息失败: %w", err)
 	}
 
 	// 获取实例的所有端口映射
 	var portMappings []providerModel.Port
-	if err := global.APP_DB.Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ? AND status = 'active'", instance.ID).Find(&portMappings).Error; err != nil {
 		return fmt.Errorf("获取端口映射失败: %w", err)
 	}
 
@@ -335,11 +335,11 @@ func (p *ProxmoxProvider) cleanupLegacyPortMappingOwner(instanceName string, hos
 	if providerID == 0 {
 		providerID = p.config.ID
 	}
-	if providerID == 0 || global.APP_DB == nil || strings.TrimSpace(instanceName) == "" {
+	if providerID == 0 || global.GetDB() == nil || strings.TrimSpace(instanceName) == "" {
 		return nil
 	}
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("provider_id = ? AND name = ?", providerID, instanceName).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ? AND name = ?", providerID, instanceName).First(&instance).Error; err != nil {
 		// Mapping setup can also be used while importing a runtime before the
 		// controller row is visible. The normal owner cleanup still runs below.
 		return nil

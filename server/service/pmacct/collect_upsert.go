@@ -48,7 +48,7 @@ func (s *Service) fillGapRecords(instanceID uint, instance *providerModel.Instan
 	fillCount := 0
 	flush := func() bool {
 		err := s.retryDBOperation(func() error {
-			return global.APP_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			return global.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 				return s.execBatchInsertIgnore(tx, fillRecords, recordTimeStr)
 			})
 		})
@@ -102,7 +102,7 @@ func (s *Service) batchUpsertRecords(instanceID uint, records []monitoringModel.
 		batch := records[i:end]
 
 		err := s.retryDBOperation(func() error {
-			return global.APP_DB.WithContext(s.ctx).Transaction(func(tx *gorm.DB) error {
+			return global.GetDB().WithContext(s.ctx).Transaction(func(tx *gorm.DB) error {
 				return s.execBatchUpsert(tx, batch, recordTimeStr)
 			})
 		})

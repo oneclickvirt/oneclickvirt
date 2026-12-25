@@ -25,15 +25,15 @@ func UpdateForUser(ctx context.Context, userID, instanceID uint, alias string) (
 	if userID == 0 {
 		return "", common.NewError(common.CodeUnauthorized, "用户未登录")
 	}
-	return update(ctx, global.APP_DB.Table("instances").Where("user_id = ?", userID), instanceID, alias)
+	return update(ctx, global.GetDB().Table("instances").Where("user_id = ?", userID), instanceID, alias)
 }
 
 // ownerAdminID == 0 is the existing super-administrator scope. Ordinary
 // administrators can edit only instances on their own non-deleted providers.
 func UpdateForAdmin(ctx context.Context, ownerAdminID, instanceID uint, alias string) (string, error) {
-	query := global.APP_DB.Table("instances")
+	query := global.GetDB().Table("instances")
 	if ownerAdminID > 0 {
-		query = query.Where("provider_id IN (?)", global.APP_DB.Table("providers").
+		query = query.Where("provider_id IN (?)", global.GetDB().Table("providers").
 			Select("id").Where("owner_admin_id = ? AND deleted_at IS NULL", ownerAdminID))
 	}
 	return update(ctx, query, instanceID, alias)

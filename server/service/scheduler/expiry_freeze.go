@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"oneclickvirt/constant"
 	"oneclickvirt/global"
 	adminModel "oneclickvirt/model/admin"
 	"oneclickvirt/model/provider"
@@ -13,6 +14,7 @@ import (
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ExpiryFreezeService 过期冻结服务
@@ -29,7 +31,7 @@ func (s *ExpiryFreezeService) CheckAndFreezeExpiredProviders() error {
 
 	for {
 		var providers []provider.Provider
-		err := global.APP_DB.
+		err := global.GetDB().
 			Where("id > ? AND expires_at IS NOT NULL AND expires_at <= ? AND is_frozen = ?", lastID, now, false).
 			Order("id ASC").
 			Limit(batchSize).
@@ -68,7 +70,7 @@ func (s *ExpiryFreezeService) CheckAndFreezeExpiredProviders() error {
 
 // freezeProvider 冻结Provider及其非手动设置过期时间的实例
 func (s *ExpiryFreezeService) freezeProvider(p *provider.Provider) error {
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		now := time.Now()
 
 		// 1. 冻结Provider
@@ -115,7 +117,7 @@ func (s *ExpiryFreezeService) CheckAndFreezeExpiredInstances() error {
 	totalHandled := 0
 	for {
 		var instances []expiredInstance
-		if err := global.APP_DB.Table("instances i").
+		if err := global.GetDB().Table("instances i").
 			Joins("INNER JOIN providers p ON i.provider_id = p.id").
 			Select("i.id, i.user_id, i.provider_id, i.status, COALESCE(p.instance_expiry_action, 'delete') AS instance_expiry_action, COALESCE(p.instance_expiry_extend_days, 0) AS instance_expiry_extend_days").
 			Where("i.id > ? AND i.expires_at IS NOT NULL AND i.expires_at <= ? AND i.is_frozen = ? AND i.status NOT IN ?", lastID, now, false, []string{"deleted", "deleting"}).
@@ -167,7 +169,7 @@ func (s *ExpiryFreezeService) handleExpiredInstance(inst struct {
 			extendDays = 1
 		}
 		nextExpiry := now.Add(time.Duration(extendDays) * 24 * time.Hour)
-		return global.APP_DB.Model(&provider.Instance{}).
+		return global.GetDB().Model(&provider.Instance{}).
 			Where("id = ?", inst.ID).
 			Update("expires_at", nextExpiry).Error
 	case provider.InstanceExpiryActionStop:
@@ -175,7 +177,7 @@ func (s *ExpiryFreezeService) handleExpiredInstance(inst struct {
 	case provider.InstanceExpiryActionFreeze, provider.InstanceExpiryActionDelete:
 		fallthrough
 	default:
-		return global.APP_DB.Model(&provider.Instance{}).
+		return global.GetDB().Model(&provider.Instance{}).
 			Where("id = ?", inst.ID).
 			Updates(map[string]interface{}{
 				"is_frozen":     true,
@@ -186,53 +188,91 @@ func (s *ExpiryFreezeService) handleExpiredInstance(inst struct {
 }
 
 func (s *ExpiryFreezeService) stopExpiredInstance(instanceID, userID, providerID uint, status string, now time.Time) error {
-	updates := map[string]interface{}{
-		"is_frozen":     true,
-		"frozen_at":     now,
-		"frozen_reason": "expired",
-	}
-	if status == "running" {
+	if status == "running" || status == constant.InstanceStatusStopping {
 		if err := taskgate.EnsureAccepting(); err != nil {
 			return err
 		}
-		updates["status"] = "stopped"
-		updates["expiry_stopped"] = true
-		updates["expiry_stopped_at"] = now
-	}
-	if err := global.APP_DB.Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
-		return err
-	}
-	if status != "running" {
-		return nil
 	}
 
-	taskData, err := json.Marshal(map[string]interface{}{
-		"instanceId": instanceID,
-		"providerId": providerID,
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
+		// Lock the instance row and create the stop task in the same transaction.
+		// A failed task insert therefore cannot leave a frozen instance looking
+		// stopped while the provider is still running.
+		var current struct {
+			Status     string
+			UserID     uint
+			ProviderID uint
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Table("instances").
+			Select("status, user_id, provider_id").
+			Where("id = ?", instanceID).
+			Take(&current).Error; err != nil {
+			return err
+		}
+		if current.UserID != 0 {
+			userID = current.UserID
+		}
+		if current.ProviderID != 0 {
+			providerID = current.ProviderID
+		}
+
+		needsStopTask := current.Status == constant.InstanceStatusRunning || current.Status == constant.InstanceStatusStopping
+		updates := map[string]interface{}{
+			"is_frozen":         true,
+			"frozen_at":         now,
+			"frozen_reason":     "expired",
+			"expiry_stopped":    needsStopTask,
+			"expiry_stopped_at": nil,
+			"updated_at":        now,
+		}
+		if current.Status == constant.InstanceStatusRunning {
+			updates["status"] = constant.InstanceStatusStopping
+		}
+		if needsStopTask {
+			updates["expiry_stopped_at"] = now
+		}
+		if err := tx.Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
+			return err
+		}
+		if !needsStopTask {
+			return nil
+		}
+
+		var existing adminModel.Task
+		if err := tx.Where("instance_id = ? AND task_type = ? AND status IN ?",
+			instanceID, "stop", []string{"pending", "running", "processing"}).First(&existing).Error; err == nil {
+			return nil
+		} else if err != gorm.ErrRecordNotFound {
+			return err
+		}
+
+		taskData, err := json.Marshal(map[string]interface{}{
+			"instanceId": instanceID,
+			"providerId": providerID,
+		})
+		if err != nil {
+			return err
+		}
+		task := &adminModel.Task{
+			TaskType:         "stop",
+			Status:           "pending",
+			Progress:         0,
+			StatusMessage:    "实例到期自动关机",
+			TaskData:         string(taskData),
+			UserID:           userID,
+			ProviderID:       &providerID,
+			InstanceID:       &instanceID,
+			TimeoutDuration:  600,
+			IsForceStoppable: true,
+			CanForceStop:     false,
+		}
+		return tx.Create(task).Error
 	})
-	if err != nil {
-		return err
-	}
-	task := &adminModel.Task{
-		TaskType:         "stop",
-		Status:           "pending",
-		Progress:         0,
-		StatusMessage:    "实例到期自动关机",
-		TaskData:         string(taskData),
-		UserID:           userID,
-		ProviderID:       &providerID,
-		InstanceID:       &instanceID,
-		TimeoutDuration:  600,
-		IsForceStoppable: true,
-		CanForceStop:     false,
-	}
-	if err := global.APP_DB.Create(task).Error; err != nil {
-		return err
-	}
-	if global.APP_SCHEDULER != nil {
+	if err == nil && global.APP_SCHEDULER != nil && (status == constant.InstanceStatusRunning || status == constant.InstanceStatusStopping) {
 		global.APP_SCHEDULER.TriggerTaskProcessing()
 	}
-	return nil
+	return err
 }
 
 // CheckAndFreezeExpiredUsers 检查并冻结过期的用户
@@ -247,7 +287,7 @@ func (s *ExpiryFreezeService) CheckAndFreezeExpiredUsers() error {
 	for {
 		// 仅加载 ID 用于批量更新，避免加载全部字段
 		var userIDs []uint
-		err := global.APP_DB.Model(&user.User{}).
+		err := global.GetDB().Model(&user.User{}).
 			Select("id").
 			Where("id > ? AND expires_at IS NOT NULL AND expires_at <= ? AND status != ?", lastID, now, 0).
 			Order("id ASC").
@@ -262,7 +302,7 @@ func (s *ExpiryFreezeService) CheckAndFreezeExpiredUsers() error {
 		}
 
 		// 批量禁用
-		if err := global.APP_DB.Model(&user.User{}).
+		if err := global.GetDB().Model(&user.User{}).
 			Where("id IN ?", userIDs).
 			Update("status", 0).Error; err != nil {
 			global.APP_LOG.Error("批量禁用过期用户失败", zap.Error(err))

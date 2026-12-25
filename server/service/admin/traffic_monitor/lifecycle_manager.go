@@ -43,13 +43,13 @@ func (m *LifecycleManager) AttachMonitor(ctx context.Context, instanceID uint) e
 
 	// 检查实例是否存在
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return fmt.Errorf("实例不存在: %w", err)
 	}
 
 	// 检查Provider是否启用流量控制
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&provider, instance.ProviderID).Error; err != nil {
 		return fmt.Errorf("Provider不存在: %w", err)
 	}
 
@@ -62,7 +62,7 @@ func (m *LifecycleManager) AttachMonitor(ctx context.Context, instanceID uint) e
 
 	// 检查是否已存在监控记录
 	var existingMonitor monitoringModel.PmacctMonitor
-	err := global.APP_DB.Where("instance_id = ?", instanceID).First(&existingMonitor).Error
+	err := global.GetDB().Where("instance_id = ?", instanceID).First(&existingMonitor).Error
 	if err == nil {
 		if existingMonitor.IsEnabled {
 			global.APP_LOG.Debug("监控已存在且已启用",
@@ -94,7 +94,7 @@ func (m *LifecycleManager) DetachMonitor(ctx context.Context, instanceID uint) e
 
 	// 检查实例是否存在
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		global.APP_LOG.Warn("实例不存在，继续清理监控数据",
 			zap.Uint("instanceID", instanceID),
 			zap.Error(err))
@@ -259,14 +259,14 @@ func (m *LifecycleManager) updateTaskStatus(taskID uint, status string, progress
 		updates["completed_at"] = completedAt
 	}
 
-	return global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).
+	return global.GetDB().Model(&adminModel.TrafficMonitorTask{}).
 		Where("id = ?", taskID).
 		Updates(updates).Error
 }
 
 // updateTaskProgress 更新任务进度
 func (m *LifecycleManager) updateTaskProgress(taskID uint, progress int, message string) {
-	global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).
+	global.GetDB().Model(&adminModel.TrafficMonitorTask{}).
 		Where("id = ?", taskID).
 		Updates(map[string]interface{}{
 			"progress": progress,

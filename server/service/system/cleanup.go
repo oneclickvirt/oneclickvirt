@@ -56,7 +56,7 @@ func (s *InstanceCleanupService) RepairStuckInstances() error {
 	}
 
 	var stuckInstances []providerModel.Instance
-	if err := global.APP_DB.Where("status IN (?) AND updated_at < ?",
+	if err := global.GetDB().Where("status IN (?) AND updated_at < ?",
 		stuckStatuses, cutoffTime).Find(&stuckInstances).Error; err != nil {
 		global.APP_LOG.Error("查询卡住的实例失败", zap.Error(err))
 		return err
@@ -87,7 +87,7 @@ func (s *InstanceCleanupService) RepairStuckInstances() error {
 			// 重置操作会将旧实例重命名为 "<name>_deleted_<timestamp>" 后软删除，再创建同名新实例
 			// 若存在对应的软删除旧实例，说明这是重置中途中断遗留的新实例，应恢复为stopped
 			var deletedCount int64
-			global.APP_DB.Unscoped().Model(&providerModel.Instance{}).
+			global.GetDB().Unscoped().Model(&providerModel.Instance{}).
 				Where("name LIKE ? AND deleted_at IS NOT NULL", instance.Name+"_deleted_%").
 				Count(&deletedCount)
 			if deletedCount > 0 {
@@ -106,7 +106,7 @@ func (s *InstanceCleanupService) RepairStuckInstances() error {
 			continue
 		}
 
-		if err := global.APP_DB.Model(&instance).Updates(map[string]interface{}{
+		if err := global.GetDB().Model(&instance).Updates(map[string]interface{}{
 			"status":     newStatus,
 			"updated_at": time.Now(),
 		}).Error; err != nil {
@@ -134,7 +134,7 @@ func (s *InstanceCleanupService) RepairStuckInstances() error {
 
 func getLatestInstanceOriginalStatus(instanceID uint, taskTypes []string, fallback string) string {
 	var task adminModel.Task
-	if err := global.APP_DB.Where("instance_id = ? AND task_type IN ?", instanceID, taskTypes).
+	if err := global.GetDB().Where("instance_id = ? AND task_type IN ?", instanceID, taskTypes).
 		Order("id DESC").
 		First(&task).Error; err != nil {
 		return fallback
@@ -157,7 +157,7 @@ func (s *InstanceCleanupService) CleanupOldFailedInstances() error {
 	cutoffTime := time.Now().Add(-24 * time.Hour)
 
 	var failedInstances []providerModel.Instance
-	if err := global.APP_DB.Where("status = ? AND created_at < ?", "failed", cutoffTime).Find(&failedInstances).Error; err != nil {
+	if err := global.GetDB().Where("status = ? AND created_at < ?", "failed", cutoffTime).Find(&failedInstances).Error; err != nil {
 		global.APP_LOG.Error("查询旧失败实例失败", zap.Error(err))
 		return err
 	}
@@ -183,7 +183,7 @@ func (s *InstanceCleanupService) CleanupOldFailedInstances() error {
 	providerMap := make(map[uint]providerModel.Provider)
 	if len(providerIDs) > 0 {
 		var providers []providerModel.Provider
-		if err := global.APP_DB.Where("id IN ?", providerIDs).Find(&providers).Error; err == nil {
+		if err := global.GetDB().Where("id IN ?", providerIDs).Find(&providers).Error; err == nil {
 			for _, provider := range providers {
 				providerMap[provider.ID] = provider
 			}
@@ -215,7 +215,7 @@ func (s *InstanceCleanupService) cleanupSingleFailedInstance(instance *providerM
 			zap.Error(domainErr))
 	}
 
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 1. 清理实例相关的端口映射等资源
 		global.APP_LOG.Debug("清理失败实例端口映射",
 			zap.Uint("instanceId", instance.ID))
@@ -255,30 +255,13 @@ func (s *InstanceCleanupService) cleanupSingleFailedInstance(instance *providerM
 		// 保存需要用于日志的字段
 		instanceID := instance.ID
 		instanceName := instance.Name
-		instanceProviderID := instance.ProviderID
 
-		// 3. 释放资源配额（实例数量）- 使用预加载的provider数据
-		global.APP_LOG.Debug("释放失败实例资源配额",
-			zap.Uint("instanceId", instanceID))
-
-		// 从预加载的map获取Provider信息
-		if provider, ok := providerMap[instanceProviderID]; ok {
-			if provider.UsedQuota > 0 {
-				newUsedQuota := provider.UsedQuota - 1
-				if err := tx.Model(&providerModel.Provider{}).
-					Where("id = ?", instanceProviderID).
-					Update("used_quota", newUsedQuota).Error; err != nil {
-					global.APP_LOG.Error("更新Provider配额失败", zap.Error(err))
-				}
-			}
-		}
-
-		// 4. 删除实例域名绑定记录
+		// 3. 删除实例域名绑定记录
 		if err := domainSvc.DeleteInstanceDomainsInTx(tx, instanceID); err != nil {
 			return err
 		}
 
-		// 5. 删除实例记录
+		// 4. 删除实例记录
 		if err := tx.Delete(instance).Error; err != nil {
 			return err
 		}
@@ -301,7 +284,7 @@ func (s *InstanceCleanupService) CleanupExpiredInstances() error {
 	now := time.Now()
 
 	var expiredInstances []providerModel.Instance
-	if err := global.APP_DB.Where("expires_at < ? AND status NOT IN ?",
+	if err := global.GetDB().Where("expires_at < ? AND status NOT IN ?",
 		now, []string{"deleted", "deleting"}).Find(&expiredInstances).Error; err != nil {
 		global.APP_LOG.Error("查询过期实例失败", zap.Error(err))
 		return err
@@ -327,7 +310,7 @@ func (s *InstanceCleanupService) CleanupExpiredInstances() error {
 	providerMap := make(map[uint]providerModel.Provider)
 	if len(providerIDs) > 0 {
 		var providers []providerModel.Provider
-		if err := global.APP_DB.Where("id IN ?", providerIDs).Find(&providers).Error; err == nil {
+		if err := global.GetDB().Where("id IN ?", providerIDs).Find(&providers).Error; err == nil {
 			for _, provider := range providers {
 				providerMap[provider.ID] = provider
 			}
@@ -382,7 +365,7 @@ func (s *InstanceCleanupService) cleanupSingleExpiredInstance(instance *provider
 	}
 
 	// 第二步：在短事务内完成数据库操作
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 1. 标记实例为删除中
 		if err := tx.Model(instance).Updates(map[string]interface{}{
 			"status":     "deleting",
@@ -411,26 +394,13 @@ func (s *InstanceCleanupService) cleanupSingleExpiredInstance(instance *provider
 		instanceID := instance.ID
 		instanceName := instance.Name
 		instanceExpiresAt := instance.ExpiresAt
-		instanceProviderID := instance.ProviderID
 
-		// 从预加载的map获取Provider信息并更新使用配额
-		if provider, ok := providerMap[instanceProviderID]; ok {
-			if provider.UsedQuota > 0 {
-				newUsedQuota := provider.UsedQuota - 1
-				if err := tx.Model(&providerModel.Provider{}).
-					Where("id = ?", instanceProviderID).
-					Update("used_quota", newUsedQuota).Error; err != nil {
-					global.APP_LOG.Error("更新Provider配额失败", zap.Error(err))
-				}
-			}
-		}
-
-		// 3. 删除实例域名绑定记录
+		// 2. 删除实例域名绑定记录
 		if err := domainSvc.DeleteInstanceDomainsInTx(tx, instanceID); err != nil {
 			return err
 		}
 
-		// 4. 软删除实例记录（使用GORM的软删除）
+		// 3. 软删除实例记录（使用GORM的软删除）
 		if err := tx.Delete(instance).Error; err != nil {
 			return err
 		}
@@ -451,7 +421,7 @@ func (s *InstanceCleanupService) cleanupSingleExpiredInstance(instance *provider
 
 func (s *InstanceCleanupService) freezeExpiredInstance(instance *providerModel.Instance) error {
 	now := time.Now()
-	return global.APP_DB.Model(&providerModel.Instance{}).
+	return global.GetDB().Model(&providerModel.Instance{}).
 		Where("id = ?", instance.ID).
 		Updates(map[string]interface{}{
 			"is_frozen":     true,
@@ -463,7 +433,7 @@ func (s *InstanceCleanupService) freezeExpiredInstance(instance *providerModel.I
 
 func (s *InstanceCleanupService) stopExpiredInstance(instance *providerModel.Instance) error {
 	now := time.Now()
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		nextStatus := constant.InstanceStatusStopped
 		needsStopTask := instance.Status == constant.InstanceStatusRunning
 		if needsStopTask {
@@ -536,7 +506,7 @@ func (s *InstanceCleanupService) extendExpiredInstance(instance *providerModel.I
 		extendDays = 1
 	}
 	nextExpiry := time.Now().AddDate(0, 0, extendDays)
-	return global.APP_DB.Model(&providerModel.Instance{}).
+	return global.GetDB().Model(&providerModel.Instance{}).
 		Where("id = ?", instance.ID).
 		Updates(map[string]interface{}{
 			"expires_at":    nextExpiry,
@@ -554,7 +524,7 @@ func (s *InstanceCleanupService) RepairUserQuotas() error {
 
 	// 1. 获取所有用户ID（只查询ID，避免加载大量数据）
 	var userIDs []uint
-	if err := global.APP_DB.Model(&userModel.User{}).
+	if err := global.GetDB().Model(&userModel.User{}).
 		Pluck("id", &userIDs).Error; err != nil {
 		global.APP_LOG.Error("查询用户ID列表失败", zap.Error(err))
 		return err
@@ -607,11 +577,11 @@ func (s *InstanceCleanupService) RepairUserQuotas() error {
 
 // CleanupExpiredInstanceShareLinks removes expired or revoked temporary instance grants.
 func (s *InstanceCleanupService) CleanupExpiredInstanceShareLinks() error {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil
 	}
 	now := time.Now()
-	result := global.APP_DB.
+	result := global.GetDB().
 		Where("expires_at < ? OR revoked_at IS NOT NULL", now).
 		Delete(&providerModel.InstanceShareLink{})
 	if result.Error != nil {

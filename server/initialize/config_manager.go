@@ -17,13 +17,13 @@ func InitializeConfigManager() {
 	configManager := config.GetConfigManager()
 	if configManager == nil {
 		// 如果配置管理器还未创建，先创建一个临时的来注册回调
-		config.PreInitializeConfigManager(global.APP_DB, global.APP_LOG, syncConfigToGlobal)
+		config.PreInitializeConfigManager(global.GetDB(), global.APP_LOG, syncConfigToGlobal)
 	} else {
 		configManager.RegisterChangeCallback(syncConfigToGlobal)
 	}
 
 	// 正式初始化配置管理器（会调用 loadConfigFromDB）
-	config.InitializeConfigManager(global.APP_DB, global.APP_LOG)
+	config.InitializeConfigManager(global.GetDB(), global.APP_LOG)
 
 	// 标记 ConfigManager 已从数据库完成初始化。
 	// 此后 viper 文件监听器（OnConfigChange）不再覆盖 global.APP_CONFIG，
@@ -33,7 +33,7 @@ func InitializeConfigManager() {
 
 // ReInitializeConfigManager 重新初始化配置管理器（用于系统初始化完成后）
 func ReInitializeConfigManager() {
-	if global.APP_DB == nil || global.APP_LOG == nil {
+	if global.GetDB() == nil || global.APP_LOG == nil {
 		if global.APP_LOG != nil {
 			global.APP_LOG.Error("重新初始化配置管理器失败: 全局数据库或日志记录器未初始化")
 		}
@@ -43,8 +43,8 @@ func ReInitializeConfigManager() {
 	// Fresh installations enter this path without calling InitializeConfigManager
 	// first. PreInitialize is idempotent and guarantees the global sync callback
 	// exists in both fresh-init and reconnect paths.
-	config.PreInitializeConfigManager(global.APP_DB, global.APP_LOG, syncConfigToGlobal)
-	config.ReInitializeConfigManager(global.APP_DB, global.APP_LOG)
+	config.PreInitializeConfigManager(global.GetDB(), global.APP_LOG, syncConfigToGlobal)
+	config.ReInitializeConfigManager(global.GetDB(), global.APP_LOG)
 
 	// 确保标记已设置（ReInitialize 可能在系统初始化完成后调用）
 	global.CONFIG_MANAGER_READY.Store(true)

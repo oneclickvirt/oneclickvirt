@@ -383,7 +383,7 @@ func (p *ProxmoxProvider) downloadImageByTemplate(ctx context.Context, imageName
 // 用于镜像查询和文件名生成，确保自动架构检测纠正后立即生效。
 func (p *ProxmoxProvider) getCurrentArchitecture() string {
 	var prov providerModel.Provider
-	if err := global.APP_DB.Select("architecture").Where("id = ?", p.config.ID).First(&prov).Error; err == nil && prov.Architecture != "" {
+	if err := global.GetDB().Select("architecture").Where("id = ?", p.config.ID).First(&prov).Error; err == nil && prov.Architecture != "" {
 		return prov.Architecture
 	}
 	return p.config.Architecture
@@ -448,7 +448,7 @@ func (p *ProxmoxProvider) queryAndSetSystemImage(ctx context.Context, config *pr
 
 	// 构建查询条件
 	var systemImage systemModel.SystemImage
-	query := global.APP_DB.WithContext(ctx).Where("provider_type = ?", "proxmox")
+	query := global.GetDB().WithContext(ctx).Where("provider_type = ?", "proxmox")
 
 	// 按实例类型筛选
 	if config.InstanceType == "vm" {

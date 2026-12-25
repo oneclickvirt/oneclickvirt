@@ -11,9 +11,9 @@ path = "src/main.rs"
 axum = "0.8.9"
 axum-extra = { version = "0.10", default-features = false }
 regex = "1"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["full"] }
 utoipa = { version = "6", features = ["axum_extras"] }
 utoipa-swagger-ui = { version = "10.0.2", default-features = false, features = ["axum", "vendored"] }
@@ -31,7 +31,7 @@ tokio-rustls = "0.26"
 rustls = { version = "0.23", features = ["ring"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
-url = "2"
+url = "2.5.9"
 rand = "0.8"
 socket2 = "0.5"
 libc = "0.2"

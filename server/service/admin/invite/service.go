@@ -31,7 +31,7 @@ func (s *Service) GetInviteCodeList(req admin.InviteCodeListRequest) ([]admin.In
 	var inviteCodes []system.InviteCode
 	var total int64
 
-	query := global.APP_DB.Model(&system.InviteCode{})
+	query := global.GetDB().Model(&system.InviteCode{})
 
 	if req.Code != "" {
 		query = query.Where("code LIKE ?", "%"+req.Code+"%")
@@ -74,7 +74,7 @@ func (s *Service) GetInviteCodeList(req admin.InviteCodeListRequest) ([]admin.In
 	var users []userModel.User
 	userMap := make(map[uint]string)
 	if len(creatorIDs) > 0 {
-		if err := global.APP_DB.Select("id, username").
+		if err := global.GetDB().Select("id, username").
 			Where("id IN ?", creatorIDs).
 			Limit(500).
 			Find(&users).Error; err != nil {
@@ -138,7 +138,7 @@ func (s *Service) CreateInviteCode(req admin.CreateInviteCodeRequest, createdBy 
 
 		// 验证邀请码是否已存在
 		var existingCode system.InviteCode
-		if err := global.APP_DB.Where("code = ?", req.Code).First(&existingCode).Error; err == nil {
+		if err := global.GetDB().Where("code = ?", req.Code).First(&existingCode).Error; err == nil {
 			return fmt.Errorf("邀请码 %s 已存在", req.Code)
 		}
 		expiresAt := s.parseInviteExpiresAt(req.ExpiresAt, "解析自定义邀请码过期时间", "邀请码过期时间解析失败")
@@ -306,7 +306,7 @@ func (s *Service) BatchDeleteInviteCodes(ids []uint) error {
 // ExportInviteCodes 导出邀请码为文本格式（每行一个）
 func (s *Service) ExportInviteCodes(ids []uint) ([]string, error) {
 	var codes []system.InviteCode
-	query := global.APP_DB.Model(&system.InviteCode{})
+	query := global.GetDB().Model(&system.InviteCode{})
 
 	if len(ids) > 0 {
 		// 如果指定了ID，只导出指定的邀请码

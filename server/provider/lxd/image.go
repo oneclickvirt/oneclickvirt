@@ -427,7 +427,7 @@ func (l *LXDProvider) queryAndSetSystemImage(ctx context.Context, config *provid
 
 	// 构建查询条件
 	var systemImage systemModel.SystemImage
-	query := global.APP_DB.WithContext(ctx).Where("provider_type = ?", "lxd")
+	query := global.GetDB().WithContext(ctx).Where("provider_type = ?", "lxd")
 
 	// 按实例类型筛选
 	if config.InstanceType == "vm" {
@@ -491,7 +491,7 @@ func (l *LXDProvider) generateImageAlias(imageURL, imageName, architecture strin
 // 用于镜像别名生成，确保自动架构检测纠正后立即生效，避免使用 l.config.Architecture 中的缓存旧值。
 func (l *LXDProvider) getCurrentArchitecture() string {
 	var p providerModel.Provider
-	if err := global.APP_DB.Select("architecture").Where("id = ?", l.config.ID).First(&p).Error; err == nil && p.Architecture != "" {
+	if err := global.GetDB().Select("architecture").Where("id = ?", l.config.ID).First(&p).Error; err == nil && p.Architecture != "" {
 		return p.Architecture
 	}
 	return l.config.Architecture

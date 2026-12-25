@@ -93,7 +93,7 @@ func (s *SyncTriggerService) TriggerInstanceTrafficSync(instanceID uint, reason 
 		defer cancel()
 
 		var inst provider.Instance
-		if err := global.APP_DB.Select("user_id").First(&inst, instanceID).Error; err != nil {
+		if err := global.GetDB().Select("user_id").First(&inst, instanceID).Error; err != nil {
 			global.APP_LOG.Warn("触发实例流量同步：获取实例信息失败", zap.Uint("instanceID", instanceID), zap.Error(err))
 			return
 		}
@@ -178,7 +178,7 @@ func (s *SyncTriggerService) TriggerProviderTrafficSync(providerID uint, reason 
 
 		// 检查Provider是否启用了流量控制
 		var p provider.Provider
-		if err := global.APP_DB.Select("enable_traffic_control").First(&p, providerID).Error; err != nil {
+		if err := global.GetDB().Select("enable_traffic_control").First(&p, providerID).Error; err != nil {
 			global.APP_LOG.Error("查询Provider失败", zap.Uint("providerID", providerID), zap.String("reason", reason), zap.Error(err))
 			return
 		}

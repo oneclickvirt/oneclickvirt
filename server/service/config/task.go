@@ -59,12 +59,12 @@ func GetTaskService() *TaskService {
 
 // isSystemInitialized 检查系统是否已初始化（本地检查，避免循环依赖）
 func isSystemInitialized() bool {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return false
 	}
 
 	// 简单的数据库连接测试
-	sqlDB, err := global.APP_DB.DB()
+	sqlDB, err := global.GetDB().DB()
 	if err != nil {
 		return false
 	}
@@ -74,7 +74,7 @@ func isSystemInitialized() bool {
 	}
 
 	// 检查是否有用户表，这是一个基本的初始化标志
-	return global.APP_DB.Migrator().HasTable("users")
+	return global.GetDB().Migrator().HasTable("users")
 }
 
 // NewTaskService 创建配置任务服务实例
@@ -85,7 +85,7 @@ func NewTaskService() *TaskService {
 // cleanupUnfinishedTasks 清理未完成的任务（服务重启后）
 func (s *TaskService) cleanupUnfinishedTasks() {
 	// 再次检查数据库是否可用
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Warn("数据库连接不存在，无法清理未完成的配置任务")
 		return
 	}
@@ -94,7 +94,7 @@ func (s *TaskService) cleanupUnfinishedTasks() {
 	// worker from a previous process can still call FinishTask, so leaving these
 	// rows in "cancelling" would permanently block the Provider queue.
 	now := time.Now()
-	result := global.APP_DB.Model(&admin.ConfigurationTask{}).
+	result := global.GetDB().Model(&admin.ConfigurationTask{}).
 		Where("status IN ?", []string{admin.TaskStatusPending, admin.TaskStatusRunning, admin.TaskStatusCancelling}).
 		Updates(map[string]interface{}{
 			"status":        admin.TaskStatusCancelled,
@@ -139,9 +139,9 @@ func (s *TaskService) GetTaskContext(taskID uint) context.Context {
 	// If a cancelled task has no in-memory entry (for example after a restart),
 	// return an already-cancelled context instead of silently falling back to the
 	// process context and continuing the work.
-	if global.APP_DB != nil {
+	if global.GetDB() != nil {
 		var task admin.ConfigurationTask
-		if err := global.APP_DB.Select("status").First(&task, taskID).Error; err == nil && (task.Status == admin.TaskStatusCancelled || task.Status == admin.TaskStatusCancelling) {
+		if err := global.GetDB().Select("status").First(&task, taskID).Error; err == nil && (task.Status == admin.TaskStatusCancelled || task.Status == admin.TaskStatusCancelling) {
 			cancelled, cancel := context.WithCancel(context.Background())
 			cancel()
 			return cancelled
@@ -185,14 +185,14 @@ func (s *TaskService) WaitForTaskRelease(providerID, taskID uint, timeout time.D
 	// a legacy caller created a service without a release channel. Check the
 	// durable state once, then use a low-frequency fallback for that recovery
 	// case instead of turning every forced rerun into dozens of queries.
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return fmt.Errorf("数据库连接不可用，无法确认配置任务是否已停止")
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		var active admin.ConfigurationTask
-		activeQuery := global.APP_DB.WithContext(waitCtx).Model(&admin.ConfigurationTask{}).
+		activeQuery := global.GetDB().WithContext(waitCtx).Model(&admin.ConfigurationTask{}).
 			Select("id").
 			Where("id = ? AND provider_id = ? AND status IN ?", taskID, providerID, []string{admin.TaskStatusRunning, admin.TaskStatusCancelling}).
 			Limit(1).Find(&active)
@@ -213,7 +213,7 @@ func (s *TaskService) WaitForTaskRelease(providerID, taskID uint, timeout time.D
 // GetProviderHistory 获取Provider的历史任务
 func (s *TaskService) GetProviderHistory(providerID uint, limit int) ([]admin.ConfigurationTaskResponse, error) {
 	var tasks []admin.ConfigurationTask
-	db := global.APP_DB.Preload("Provider").
+	db := global.GetDB().Preload("Provider").
 		Where("provider_id = ?", providerID).
 		Order("created_at DESC")
 
@@ -289,9 +289,9 @@ func (s *TaskService) CancelTask(taskID uint) error {
 func (s *TaskService) CancelTaskScoped(taskID, ownerAdminID uint) error {
 
 	var task admin.ConfigurationTask
-	query := global.APP_DB.Where("configuration_tasks.id = ?", taskID)
+	query := global.GetDB().Where("configuration_tasks.id = ?", taskID)
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("configuration_tasks.provider_id IN (?)", providerIDs)
@@ -387,7 +387,7 @@ func (s *TaskService) StartTask(taskID uint) error {
 	global.APP_LOG.Debug("开始启动配置任务", zap.Uint("taskID", taskID))
 
 	var task admin.ConfigurationTask
-	if err := global.APP_DB.First(&task, taskID).Error; err != nil {
+	if err := global.GetDB().First(&task, taskID).Error; err != nil {
 		global.APP_LOG.Error("查询配置任务失败", zap.Uint("taskID", taskID), zap.Error(err))
 		return fmt.Errorf("任务不存在: %w", err)
 	}
@@ -405,7 +405,7 @@ func (s *TaskService) StartTask(taskID uint) error {
 	// across any database operation; a slow state transition must not block
 	// cancellation or status reads for every other Provider.
 	var existing admin.ConfigurationTask
-	if err := global.APP_DB.Where(
+	if err := global.GetDB().Where(
 		"provider_id = ? AND id <> ? AND (status IN ? OR (status = ? AND id < ?))",
 		task.ProviderID,
 		task.ID,
@@ -500,10 +500,10 @@ func (s *TaskService) removeRunningTask(providerID, taskID uint, expected *TaskC
 
 // GetTaskList 获取任务列表
 func (s *TaskService) GetTaskList(req *admin.ConfigurationTaskListRequest, ownerAdminID uint) ([]admin.ConfigurationTaskResponse, int64, error) {
-	db := global.APP_DB.Model(&admin.ConfigurationTask{}).
+	db := global.GetDB().Model(&admin.ConfigurationTask{}).
 		Preload("Provider")
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		db = db.Where("configuration_tasks.provider_id IN (?)", providerIDs)
@@ -550,9 +550,9 @@ func (s *TaskService) GetTaskList(req *admin.ConfigurationTaskListRequest, owner
 // GetTaskDetail 获取任务详情
 func (s *TaskService) GetTaskDetail(taskID, ownerAdminID uint) (*admin.ConfigurationTaskDetailResponse, error) {
 	var task admin.ConfigurationTask
-	query := global.APP_DB.Preload("Provider").Where("configuration_tasks.id = ?", taskID)
+	query := global.GetDB().Preload("Provider").Where("configuration_tasks.id = ?", taskID)
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("configuration_tasks.provider_id IN (?)", providerIDs)
@@ -569,7 +569,7 @@ func (s *TaskService) GetTaskDetail(taskID, ownerAdminID uint) (*admin.Configura
 func (s *TaskService) UpdateTaskLog(taskID uint, logMessage string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	return global.APP_DB.WithContext(ctx).Model(&admin.ConfigurationTask{}).
+	return global.GetDB().WithContext(ctx).Model(&admin.ConfigurationTask{}).
 		Where("id = ? AND status IN ?", taskID, []string{admin.TaskStatusPending, admin.TaskStatusRunning, admin.TaskStatusCancelling}).
 		Update("log_output", logMessage).Error
 }
@@ -582,7 +582,7 @@ func (s *TaskService) UpdateTaskProgress(taskID uint, progress int) error {
 	if progress > 100 {
 		progress = 100
 	}
-	return global.APP_DB.Model(&admin.ConfigurationTask{}).
+	return global.GetDB().Model(&admin.ConfigurationTask{}).
 		Where("id = ? AND status IN ? AND progress <= ?", taskID,
 			[]string{admin.TaskStatusPending, admin.TaskStatusRunning}, progress).
 		Update("progress", progress).Error

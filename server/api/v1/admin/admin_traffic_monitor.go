@@ -81,9 +81,9 @@ func GetTrafficMonitorTaskList(c *gin.Context) {
 		req.PageSize = 10
 	}
 
-	db := global.APP_DB.Model(&adminModel.TrafficMonitorTask{})
+	db := global.GetDB().Model(&adminModel.TrafficMonitorTask{})
 	if ownerAdminID := middleware.GetOwnerAdminID(c); ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		db = db.Where("provider_id IN (?)", providerIDs)
@@ -144,9 +144,9 @@ func GetTrafficMonitorTaskDetail(c *gin.Context) {
 	}
 
 	var task adminModel.TrafficMonitorTask
-	query := global.APP_DB.Where("traffic_monitor_tasks.id = ?", uint(id))
+	query := global.GetDB().Where("traffic_monitor_tasks.id = ?", uint(id))
 	if ownerAdminID := middleware.GetOwnerAdminID(c); ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("traffic_monitor_tasks.provider_id IN (?)", providerIDs)
@@ -189,7 +189,7 @@ func GetLatestTrafficMonitorTask(c *gin.Context) {
 	}
 
 	var task adminModel.TrafficMonitorTask
-	if err := global.APP_DB.Where("provider_id = ?", uint(providerID)).
+	if err := global.GetDB().Where("provider_id = ?", uint(providerID)).
 		Order("created_at DESC").
 		First(&task).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "没有找到任务"))

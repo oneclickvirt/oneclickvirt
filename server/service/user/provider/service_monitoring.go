@@ -7,17 +7,17 @@ import (
 	"oneclickvirt/global"
 	monitoringModel "oneclickvirt/model/monitoring"
 	providerModel "oneclickvirt/model/provider"
-	agentLifecycle "oneclickvirt/service/agent"
 	trafficMonitor "oneclickvirt/service/admin/traffic_monitor"
+	agentLifecycle "oneclickvirt/service/agent"
 
 	"go.uber.org/zap"
 )
 
 type postCreateMonitoringStatus struct {
-	TrafficEnabled   bool
-	TrafficMethod    string
-	PmacctExpected   bool
-	PmacctReady      bool
+	TrafficEnabled    bool
+	TrafficMethod     string
+	PmacctExpected    bool
+	PmacctReady       bool
 	AgentMonitorReady bool
 }
 
@@ -31,7 +31,7 @@ func (s *Service) ensurePostCreatePmacctMonitor(ctx context.Context, instanceID,
 	status := postCreateMonitoringStatus{}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", providerID).First(&dbProvider).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&dbProvider).Error; err != nil {
 		global.APP_LOG.Warn("查询Provider监控配置失败，跳过创建后监控确认",
 			zap.Uint("instanceId", instanceID),
 			zap.Uint("providerId", providerID),
@@ -45,7 +45,7 @@ func (s *Service) ensurePostCreatePmacctMonitor(ctx context.Context, instanceID,
 	status.PmacctExpected = dbProvider.EnableTrafficControl && dbProvider.TrafficSyncMethod != "agent"
 
 	var existingMonitor monitoringModel.PmacctMonitor
-	if err := global.APP_DB.Where("instance_id = ? AND is_enabled = ?", instanceID, true).First(&existingMonitor).Error; err == nil {
+	if err := global.GetDB().Where("instance_id = ? AND is_enabled = ?", instanceID, true).First(&existingMonitor).Error; err == nil {
 		status.PmacctReady = true
 		global.APP_LOG.Debug("pmacct监控已就绪",
 			zap.Uint("instanceId", instanceID),
@@ -80,7 +80,7 @@ func (s *Service) ensurePostCreatePmacctMonitor(ctx context.Context, instanceID,
 		return status
 	}
 
-	if err := global.APP_DB.Where("instance_id = ? AND is_enabled = ?", instanceID, true).First(&existingMonitor).Error; err == nil {
+	if err := global.GetDB().Where("instance_id = ? AND is_enabled = ?", instanceID, true).First(&existingMonitor).Error; err == nil {
 		status.PmacctReady = true
 		global.APP_LOG.Info("创建后自动附加pmacct监控成功",
 			zap.Uint("instanceId", instanceID),
@@ -99,7 +99,7 @@ func (s *Service) ensurePostCreatePmacctMonitor(ctx context.Context, instanceID,
 func (s *Service) ensurePostCreateAgentMonitor(ctx context.Context, instanceID, providerID uint, reason string, status *postCreateMonitoringStatus) {
 	var monConfig monitoringModel.MonitoringConfig
 	useAgent := true
-	if err := global.APP_DB.Where("provider_id = ?", providerID).First(&monConfig).Error; err == nil {
+	if err := global.GetDB().Where("provider_id = ?", providerID).First(&monConfig).Error; err == nil {
 		useAgent = monConfig.MonitoringMode != "pmacct"
 	}
 	if !useAgent {
@@ -111,11 +111,11 @@ func (s *Service) ensurePostCreateAgentMonitor(ctx context.Context, instanceID, 
 	}
 
 	agentCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	agentLifecycle.OnInstanceCreated(agentCtx, global.APP_DB, instanceID)
+	agentLifecycle.OnInstanceCreated(agentCtx, global.GetDB(), instanceID)
 	cancel()
 
 	var agentMonitor monitoringModel.AgentMonitor
-	if err := global.APP_DB.Where("instance_id = ? AND is_enabled = ?", instanceID, true).First(&agentMonitor).Error; err == nil {
+	if err := global.GetDB().Where("instance_id = ? AND is_enabled = ?", instanceID, true).First(&agentMonitor).Error; err == nil {
 		status.AgentMonitorReady = true
 		global.APP_LOG.Debug("Agent监控已就绪",
 			zap.Uint("instanceId", instanceID),
@@ -125,7 +125,7 @@ func (s *Service) ensurePostCreateAgentMonitor(ctx context.Context, instanceID, 
 	}
 
 	if status.TrafficEnabled && status.TrafficMethod == "agent" {
-		config, err := agentLifecycle.GetMonitoringConfig(global.APP_DB.WithContext(ctx), providerID)
+		config, err := agentLifecycle.GetMonitoringConfig(global.GetDB().WithContext(ctx), providerID)
 		if err != nil {
 			global.APP_LOG.Warn("获取Agent监控配置失败，跳过创建后即时流量同步",
 				zap.Uint("instanceId", instanceID),
@@ -145,7 +145,7 @@ func (s *Service) ensurePostCreateAgentMonitor(ctx context.Context, instanceID, 
 		}
 
 		syncCtx, syncCancel := context.WithTimeout(ctx, 90*time.Second)
-		err = agentLifecycle.NewSyncService(syncCtx, global.APP_DB).SyncProviderTraffic(providerID, config)
+		err = agentLifecycle.NewSyncService(syncCtx, global.GetDB()).SyncProviderTraffic(providerID, config)
 		syncCancel()
 		if err != nil {
 			global.APP_LOG.Warn("创建后即时Agent流量同步失败，等待调度器后续同步",

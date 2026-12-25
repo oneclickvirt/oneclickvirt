@@ -32,7 +32,7 @@ func (s *ExportService) ExportUsers(req auth.ExportUsersRequest) ([]byte, string
 	// 使用数据库抽象层执行查询
 	err := dbService.ExecuteQuery(context.Background(), func() error {
 		// 构建查询
-		db := global.APP_DB.Model(&user.User{})
+		db := global.GetDB().Model(&user.User{})
 
 		// 如果指定了用户ID，只导出指定用户
 		if len(req.UserIDs) > 0 {
@@ -216,7 +216,7 @@ func (s *ExportService) ExportOperationLogs(req auth.ExportOperationLogsRequest)
 	// 使用数据库抽象层执行查询
 	err := dbService.ExecuteQuery(context.Background(), func() error {
 		// 构建查询
-		db := global.APP_DB.Model(&adminModel.AuditLog{})
+		db := global.GetDB().Model(&adminModel.AuditLog{})
 
 		// 时间范围过滤（必需）
 		db = db.Where("created_at >= ? AND created_at <= ?", req.StartTime, req.EndTime)

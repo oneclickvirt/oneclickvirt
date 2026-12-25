@@ -105,7 +105,7 @@ func (s *TaskService) CompleteTask(taskID uint, success bool, errorMessage strin
 	if !wasCancelled && !success && errorMessage != "" {
 		var currentTask adminModel.Task
 		progress := 0
-		if err := global.APP_DB.Select("progress").First(&currentTask, taskID).Error; err == nil {
+		if err := global.GetDB().Select("progress").First(&currentTask, taskID).Error; err == nil {
 			progress = currentTask.Progress
 		}
 		utils.AppendTaskError(taskID, progress, "step.taskFailedDetail", fmt.Errorf("%s", errorMessage))
@@ -114,7 +114,7 @@ func (s *TaskService) CompleteTask(taskID uint, success bool, errorMessage strin
 	// 若任务失败且无关联实例，释放预留资源
 	if !success || wasCancelled {
 		var task adminModel.Task
-		if err := global.APP_DB.Select("instance_id").First(&task, taskID).Error; err == nil && task.InstanceID == nil {
+		if err := global.GetDB().Select("instance_id").First(&task, taskID).Error; err == nil && task.InstanceID == nil {
 			s.wg.Add(1)
 			go func() {
 				defer s.wg.Done()
@@ -126,7 +126,7 @@ func (s *TaskService) CompleteTask(taskID uint, success bool, errorMessage strin
 		s.handleCancelledTaskCleanup(taskID)
 	} else if !success {
 		var failedTask adminModel.Task
-		if err := global.APP_DB.First(&failedTask, taskID).Error; err == nil && (failedTask.TaskType == "delete" || failedTask.TaskType == "reset" || failedTask.TaskType == "rebuild") {
+		if err := global.GetDB().First(&failedTask, taskID).Error; err == nil && (failedTask.TaskType == "delete" || failedTask.TaskType == "reset" || failedTask.TaskType == "rebuild") {
 			s.reconcileDestructiveTask(failedTask)
 		}
 	}
@@ -389,7 +389,7 @@ func (s *TaskService) scheduleCancellationCleanup(taskID uint, cleanup cancellat
 			// the provider call is still active would allow a conflicting task.
 			time.Sleep(cancellationGracePeriod)
 			var currentTask adminModel.Task
-			if err := global.APP_DB.Select("status").First(&currentTask, taskID).Error; err != nil || currentTask.Status != mainTaskStatusCancelling {
+			if err := global.GetDB().Select("status").First(&currentTask, taskID).Error; err != nil || currentTask.Status != mainTaskStatusCancelling {
 				return
 			}
 			if s.contextManager != nil {
@@ -411,7 +411,7 @@ func (s *TaskService) finalizeCancelledTask(taskID uint) {
 	}
 
 	var current adminModel.Task
-	if err := global.APP_DB.Select("id", "cancel_reason").
+	if err := global.GetDB().Select("id", "cancel_reason").
 		Where("id = ? AND status = ?", taskID, mainTaskStatusCancelling).
 		First(&current).Error; err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -425,7 +425,7 @@ func (s *TaskService) finalizeCancelledTask(taskID uint) {
 		terminalStatus = mainTaskStatusTimeout
 	}
 	now := time.Now()
-	result := global.APP_DB.Model(&adminModel.Task{}).
+	result := global.GetDB().Model(&adminModel.Task{}).
 		Where("id = ? AND status = ? AND cancel_reason = ?", taskID, mainTaskStatusCancelling, current.CancelReason).
 		Updates(map[string]interface{}{"status": terminalStatus, "completed_at": &now})
 	if result.Error != nil {
@@ -462,7 +462,7 @@ func (s *TaskService) handleCancelledTaskCleanup(taskID uint) {
 	defer s.invalidateTaskInstanceCaches(taskID)
 
 	var task adminModel.Task
-	if err := global.APP_DB.First(&task, taskID).Error; err != nil {
+	if err := global.GetDB().First(&task, taskID).Error; err != nil {
 		global.APP_LOG.Error("获取被取消任务信息失败", zap.Uint("taskId", taskID), zap.Error(err))
 		return
 	}
@@ -479,7 +479,7 @@ func (s *TaskService) handleCancelledTaskCleanup(taskID uint) {
 	// completion must not overwrite a terminal state or make the instance appear
 	// successfully created.
 	if isCreateTaskType(task.TaskType) && task.InstanceID != nil {
-		result := global.APP_DB.Model(&providerModel.Instance{}).
+		result := global.GetDB().Model(&providerModel.Instance{}).
 			Where("id = ? AND status = ?", *task.InstanceID, constant.InstanceStatusCreating).
 			Updates(map[string]interface{}{
 				"status":        constant.InstanceStatusError,
@@ -505,7 +505,7 @@ func (s *TaskService) handleCancelledTaskCleanup(taskID uint) {
 	if (task.TaskType == "start" || task.TaskType == "stop" || task.TaskType == "restart") && task.InstanceID != nil {
 		// 获取实例信息
 		var instance providerModel.Instance
-		if err := global.APP_DB.First(&instance, *task.InstanceID).Error; err != nil {
+		if err := global.GetDB().First(&instance, *task.InstanceID).Error; err != nil {
 			if !errors.Is(err, gorm.ErrRecordNotFound) {
 				global.APP_LOG.Error("获取实例信息失败", zap.Uint("instanceId", *task.InstanceID), zap.Error(err))
 			}
@@ -517,7 +517,7 @@ func (s *TaskService) handleCancelledTaskCleanup(taskID uint) {
 		shouldRevert := ok && instance.Status == cancelledOperationTransitionStatus(task.TaskType)
 
 		if shouldRevert {
-			result := global.APP_DB.Model(&providerModel.Instance{}).
+			result := global.GetDB().Model(&providerModel.Instance{}).
 				Where("id = ? AND status = ?", instance.ID, cancelledOperationTransitionStatus(task.TaskType)).
 				Updates(map[string]interface{}{
 					"status":        originalStatus,
@@ -606,7 +606,7 @@ func cancelledOperationTransitionStatus(taskType string) string {
 func (s *TaskService) releaseTaskResources(taskID uint) {
 	// 获取任务信息
 	var task adminModel.Task
-	if err := global.APP_DB.First(&task, taskID).Error; err != nil {
+	if err := global.GetDB().First(&task, taskID).Error; err != nil {
 		global.APP_LOG.Error("获取任务信息失败", zap.Uint("taskId", taskID), zap.Error(err))
 		return
 	}
@@ -652,7 +652,7 @@ func (s *TaskService) releaseTaskResources(taskID uint) {
 			}
 
 			quotaService := resources.NewQuotaService()
-			err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+			err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 				return quotaService.ReleasePendingQuota(tx, task.UserID, resourceUsage)
 			})
 

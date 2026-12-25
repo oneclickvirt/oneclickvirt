@@ -29,7 +29,7 @@ func (s *IPv4PoolService) GetIPv4Pool(providerID uint, page, pageSize int) ([]pr
 	var entries []providerModel.ProviderIPv4Pool
 	var total int64
 
-	query := global.APP_DB.Model(&providerModel.ProviderIPv4Pool{}).
+	query := global.GetDB().Model(&providerModel.ProviderIPv4Pool{}).
 		Where("provider_id = ? AND deleted_at IS NULL", providerID)
 
 	if err := query.Count(&total).Error; err != nil {
@@ -63,7 +63,7 @@ func (s *IPv4PoolService) SetIPv4Pool(providerID uint, text string) (added []str
 	// Address has a global unique index. Use normal batch inserts for new
 	// addresses. If a concurrent writer won an overlapping insert, retry only
 	// that batch by address so its disjoint addresses are still added.
-	db := global.APP_DB
+	db := global.GetDB()
 	const batchSize = 200
 	for start := 0; start < len(ips); start += batchSize {
 		addresses := ips[start:min(start+batchSize, len(ips))]
@@ -118,7 +118,7 @@ func isIPv4PoolDuplicate(db *gorm.DB, err error) bool {
 
 // ClearUnallocated 软删除所有未分配的IP地址
 func (s *IPv4PoolService) ClearUnallocated(providerID uint) (int64, error) {
-	result := global.APP_DB.
+	result := global.GetDB().
 		Where("provider_id = ? AND is_allocated = ? AND deleted_at IS NULL", providerID, false).
 		Delete(&providerModel.ProviderIPv4Pool{})
 	return result.RowsAffected, result.Error
@@ -126,7 +126,7 @@ func (s *IPv4PoolService) ClearUnallocated(providerID uint) (int64, error) {
 
 // DeleteAddress 从地址池中删除一个未分配的IP（软删除）
 func (s *IPv4PoolService) DeleteAddress(providerID, entryID uint) error {
-	result := global.APP_DB.
+	result := global.GetDB().
 		Where("id = ? AND provider_id = ? AND is_allocated = ? AND deleted_at IS NULL",
 			entryID, providerID, false).
 		Delete(&providerModel.ProviderIPv4Pool{})
@@ -144,7 +144,7 @@ func (s *IPv4PoolService) DeleteAddress(providerID, entryID uint) error {
 func (s *IPv4PoolService) AllocateIPv4Address(providerID, instanceID uint) (string, error) {
 	var allocatedAddress string
 
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// SELECT ... FOR UPDATE 锁定第一行未分配地址
 		var entry struct {
 			ID      uint
@@ -181,7 +181,7 @@ func (s *IPv4PoolService) AllocateIPv4Address(providerID, instanceID uint) (stri
 
 // ReleaseIPv4 释放实例占用的IPv4地址回到地址池
 func (s *IPv4PoolService) ReleaseIPv4(instanceID uint) error {
-	result := global.APP_DB.Exec(
+	result := global.GetDB().Exec(
 		`UPDATE provider_ipv4_pools SET is_allocated = 0, instance_id = NULL, updated_at = NOW()
 		 WHERE instance_id = ? AND is_allocated = 1 AND deleted_at IS NULL`,
 		instanceID,
@@ -192,7 +192,7 @@ func (s *IPv4PoolService) ReleaseIPv4(instanceID uint) error {
 // GetAllocatedAddress 获取实例已分配的IPv4地址（未找到时返回空字符串）
 func (s *IPv4PoolService) GetAllocatedAddress(instanceID uint) (string, error) {
 	var entry struct{ Address string }
-	err := global.APP_DB.Raw(
+	err := global.GetDB().Raw(
 		`SELECT address FROM provider_ipv4_pools
 		 WHERE instance_id = ? AND is_allocated = 1 AND deleted_at IS NULL LIMIT 1`,
 		instanceID,
@@ -205,10 +205,10 @@ func (s *IPv4PoolService) GetAllocatedAddress(instanceID uint) (string, error) {
 
 // GetPoolStats 获取地址池统计信息
 func (s *IPv4PoolService) GetPoolStats(providerID uint) (total, allocated, available int64) {
-	global.APP_DB.Model(&providerModel.ProviderIPv4Pool{}).
+	global.GetDB().Model(&providerModel.ProviderIPv4Pool{}).
 		Where("provider_id = ? AND deleted_at IS NULL", providerID).
 		Count(&total)
-	global.APP_DB.Model(&providerModel.ProviderIPv4Pool{}).
+	global.GetDB().Model(&providerModel.ProviderIPv4Pool{}).
 		Where("provider_id = ? AND is_allocated = ? AND deleted_at IS NULL", providerID, true).
 		Count(&allocated)
 	available = total - allocated

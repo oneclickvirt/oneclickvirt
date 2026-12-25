@@ -41,11 +41,11 @@ func (s *Service) GetList(req adminModel.RedemptionCodeListRequest, ownerAdminID
 	var codes []systemModel.RedemptionCode
 	var total int64
 
-	query := global.APP_DB.Model(&systemModel.RedemptionCode{})
+	query := global.GetDB().Model(&systemModel.RedemptionCode{})
 
 	// 普通管理员数据隔离：只能看到归属自己的Provider的兑换码
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("provider_id IN (?)", providerIDs)
@@ -85,7 +85,7 @@ func (s *Service) GetList(req adminModel.RedemptionCodeListRequest, ownerAdminID
 	userMap := make(map[uint]string)
 	if len(creatorIDs) > 0 {
 		var users []userModel.User
-		if err := global.APP_DB.Select("id, username").Where("id IN ?", creatorIDs).Limit(500).Find(&users).Error; err != nil {
+		if err := global.GetDB().Select("id, username").Where("id IN ?", creatorIDs).Limit(500).Find(&users).Error; err != nil {
 			// 查询用户失败时记录日志但不中断流程，仅返回没有用户名的兑换码列表
 			global.APP_LOG.Warn("查询兑换码创建者用户信息失败，将返回不含用户名的列表",
 				zap.Error(err),
@@ -112,7 +112,7 @@ func (s *Service) GetList(req adminModel.RedemptionCodeListRequest, ownerAdminID
 	instanceNameMap := make(map[uint]string)
 	if len(instanceIDs) > 0 {
 		var instances []providerModel.Instance
-		if err := global.APP_DB.Select("id, name").Where("id IN ?", instanceIDs).Limit(500).Find(&instances).Error; err != nil {
+		if err := global.GetDB().Select("id, name").Where("id IN ?", instanceIDs).Limit(500).Find(&instances).Error; err != nil {
 			global.APP_LOG.Warn("查询兑换码关联实例名称失败",
 				zap.Error(err),
 				zap.Int("instanceCount", len(instanceIDs)))
@@ -163,7 +163,7 @@ func (s *Service) BatchCreate(req adminModel.BatchCreateRedemptionCodesRequest, 
 
 	// 验证 Provider 存在
 	var provider providerModel.Provider
-	providerQuery := global.APP_DB.Where("id = ?", req.ProviderID)
+	providerQuery := global.GetDB().Where("id = ?", req.ProviderID)
 	if ownerAdminID > 0 {
 		providerQuery = providerQuery.Where("owner_admin_id = ?", ownerAdminID)
 	}
@@ -450,9 +450,9 @@ func (s *Service) BatchDelete(ids []uint, adminID, ownerAdminID uint) error {
 		return fmt.Errorf("兑换码数量必须在1到100之间")
 	}
 	var codes []systemModel.RedemptionCode
-	query := global.APP_DB.Where("redemption_codes.id IN ?", ids)
+	query := global.GetDB().Where("redemption_codes.id IN ?", ids)
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("redemption_codes.provider_id IN (?)", providerIDs)
@@ -482,7 +482,7 @@ func (s *Service) BatchDelete(ids []uint, adminID, ownerAdminID uint) error {
 
 	var linkedTasks []adminModel.Task
 	if len(linkedTaskIDs) > 0 {
-		if err := global.APP_DB.Where("id IN ?", linkedTaskIDs).Find(&linkedTasks).Error; err != nil {
+		if err := global.GetDB().Where("id IN ?", linkedTaskIDs).Find(&linkedTasks).Error; err != nil {
 			return fmt.Errorf("批量查询兑换码任务失败: %w", err)
 		}
 	}
@@ -500,9 +500,9 @@ func (s *Service) BatchDelete(ids []uint, adminID, ownerAdminID uint) error {
 	}
 	var instances []providerModel.Instance
 	if len(instanceIDs) > 0 {
-		instanceQuery := global.APP_DB.Where("instances.id IN ?", instanceIDs)
+		instanceQuery := global.GetDB().Where("instances.id IN ?", instanceIDs)
 		if ownerAdminID > 0 {
-			providerIDs := global.APP_DB.Model(&providerModel.Provider{}).Select("id").Where("owner_admin_id = ?", ownerAdminID)
+			providerIDs := global.GetDB().Model(&providerModel.Provider{}).Select("id").Where("owner_admin_id = ?", ownerAdminID)
 			instanceQuery = instanceQuery.Where("instances.provider_id IN (?)", providerIDs)
 		}
 		if err := instanceQuery.Find(&instances).Error; err != nil {
@@ -517,7 +517,7 @@ func (s *Service) BatchDelete(ids []uint, adminID, ownerAdminID uint) error {
 	activeDeleteInstances := make(map[uint]struct{})
 	if len(instanceIDs) > 0 {
 		var activeDeleteTasks []adminModel.Task
-		if err := global.APP_DB.Select("instance_id").
+		if err := global.GetDB().Select("instance_id").
 			Where("instance_id IN ? AND task_type = ? AND status IN ?", instanceIDs, "delete", []string{"pending", "processing", "running", "cancelling"}).
 			Find(&activeDeleteTasks).Error; err != nil {
 			return fmt.Errorf("查询实例删除任务失败: %w", err)
@@ -642,10 +642,10 @@ func (s *Service) BatchDelete(ids []uint, adminID, ownerAdminID uint) error {
 // ExportByIDs 导出指定 ID 的兑换码详细信息
 func (s *Service) ExportByIDs(ids []uint, ownerAdminID uint) ([]adminModel.RedemptionCodeResponse, error) {
 	var codes []systemModel.RedemptionCode
-	query := global.APP_DB.Model(&systemModel.RedemptionCode{})
+	query := global.GetDB().Model(&systemModel.RedemptionCode{})
 	ids = uniqueUintIDs(ids)
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("provider_id IN (?)", providerIDs)
@@ -674,7 +674,7 @@ func (s *Service) ExportByIDs(ids []uint, ownerAdminID uint) ([]adminModel.Redem
 	instanceNameMap := make(map[uint]string)
 	if len(instanceIDs) > 0 {
 		var instances []providerModel.Instance
-		if err := global.APP_DB.Select("id, name").Where("id IN ?", instanceIDs).Limit(500).Find(&instances).Error; err == nil {
+		if err := global.GetDB().Select("id, name").Where("id IN ?", instanceIDs).Limit(500).Find(&instances).Error; err == nil {
 			for _, inst := range instances {
 				instanceNameMap[inst.ID] = inst.Name
 			}

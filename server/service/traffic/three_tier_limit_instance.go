@@ -33,7 +33,7 @@ func (s *ThreeTierLimitService) CheckAllInstancesTrafficLimit(ctx context.Contex
 
 		// 游标分页：每次获取200条，按id升序，从上次最大id之后开始
 		var instances []provider.Instance
-		err := global.APP_DB.
+		err := global.GetDB().
 			Where("id > ? AND status NOT IN (?) AND (traffic_limited = ? OR traffic_limit_reason = ?)",
 				lastID, []string{"deleted", "deleting"}, false, "instance").
 			Order("id ASC").
@@ -67,7 +67,7 @@ func (s *ThreeTierLimitService) CheckAllInstancesTrafficLimit(ctx context.Contex
 		}
 		var batchProviders []batchProviderConfig
 		if len(providerIDs) > 0 {
-			if err := global.APP_DB.Table("providers").
+			if err := global.GetDB().Table("providers").
 				Select("id, enable_traffic_control, traffic_over_limit_action, traffic_speed_limit_kbps, traffic_reset_day, COALESCE(traffic_count_mode, 'both') as traffic_count_mode, COALESCE(traffic_multiplier, 1.0) as traffic_multiplier").
 				Where("id IN ?", providerIDs).
 				Scan(&batchProviders).Error; err != nil {
@@ -166,13 +166,13 @@ func (s *ThreeTierLimitService) CheckAllInstancesTrafficLimit(ctx context.Contex
 // 返回是否被限制
 func (s *ThreeTierLimitService) CheckInstanceTrafficLimit(instanceID uint) (bool, error) {
 	var instance provider.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return false, fmt.Errorf("获取实例信息失败: %w", err)
 	}
 
 	// 检查实例所属 Provider 是否启用流量统计
 	var p provider.Provider
-	if err := global.APP_DB.Select("enable_traffic_control, traffic_over_limit_action, traffic_speed_limit_kbps, traffic_reset_day").First(&p, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().Select("enable_traffic_control, traffic_over_limit_action, traffic_speed_limit_kbps, traffic_reset_day").First(&p, instance.ProviderID).Error; err != nil {
 		global.APP_LOG.Warn("获取Provider流量统计开关失败，跳过实例检查",
 			zap.Uint("instanceID", instanceID),
 			zap.Uint("providerID", instance.ProviderID),
@@ -282,13 +282,13 @@ func (s *ThreeTierLimitService) checkInstanceTrafficLimitWithStats(instance prov
 // 支持两种限制模式：stop（停机）和speed_limit（限速）
 func (s *ThreeTierLimitService) limitInstance(instanceID uint, reason string, message string) (bool, error) {
 	var instance provider.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return false, err
 	}
 
 	// 查询Provider的流量超限动作配置
 	var p provider.Provider
-	if err := global.APP_DB.Select("traffic_over_limit_action, traffic_speed_limit_kbps").
+	if err := global.GetDB().Select("traffic_over_limit_action, traffic_speed_limit_kbps").
 		First(&p, instance.ProviderID).Error; err != nil {
 		global.APP_LOG.Warn("获取Provider限流配置失败，使用默认停机", zap.Error(err))
 		p.TrafficOverLimitAction = provider.TrafficOverLimitActionStop
@@ -312,7 +312,7 @@ func (s *ThreeTierLimitService) limitInstanceWithAction(instance provider.Instan
 			"traffic_stopped":      false,
 			"traffic_stopped_at":   nil,
 		}
-		if err := global.APP_DB.Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
+		if err := global.GetDB().Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
 			return false, fmt.Errorf("标记实例为限速状态失败: %w", err)
 		}
 
@@ -338,7 +338,7 @@ func (s *ThreeTierLimitService) limitInstanceWithAction(instance provider.Instan
 			"frozen_reason":        "traffic_limit",
 			"frozen_at":            now,
 		}
-		if err := global.APP_DB.Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
+		if err := global.GetDB().Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
 			return false, fmt.Errorf("冻结超流量实例失败: %w", err)
 		}
 		global.APP_LOG.Info("实例流量超限，已冻结",
@@ -352,7 +352,7 @@ func (s *ThreeTierLimitService) limitInstanceWithAction(instance provider.Instan
 			"traffic_stopped":      false,
 			"traffic_stopped_at":   nil,
 		}
-		if err := global.APP_DB.Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
+		if err := global.GetDB().Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
 			return false, fmt.Errorf("标记超流量实例失败: %w", err)
 		}
 		global.APP_LOG.Info("实例流量超限，仅标记不关机",
@@ -383,7 +383,7 @@ func (s *ThreeTierLimitService) limitInstanceWithAction(instance provider.Instan
 		updates["traffic_stopped"] = true
 		updates["traffic_stopped_at"] = now
 	}
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(updates).Error; err != nil {
 			return fmt.Errorf("标记实例为受限状态失败: %w", err)
 		}
@@ -403,7 +403,7 @@ func (s *ThreeTierLimitService) limitInstanceWithAction(instance provider.Instan
 
 // unlimitInstance 解除单个实例的限制
 func (s *ThreeTierLimitService) unlimitInstance(instanceID uint, reason string) (bool, error) {
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&provider.Instance{}).Where("id = ?", instanceID).Updates(map[string]interface{}{
 			"traffic_limited":      false,
 			"traffic_limit_reason": "",

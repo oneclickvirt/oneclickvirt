@@ -110,7 +110,7 @@ func (s *Service) ListSnapshots(filter ListFilter) ([]providerModel.InstanceSnap
 	if filter.PageSize <= 0 || filter.PageSize > 100 {
 		filter.PageSize = 20
 	}
-	db := global.APP_DB.Model(&providerModel.InstanceSnapshot{})
+	db := global.GetDB().Model(&providerModel.InstanceSnapshot{})
 	if filter.ProviderID > 0 {
 		db = db.Where("provider_id = ?", filter.ProviderID)
 	}
@@ -137,26 +137,26 @@ func (s *Service) ListSnapshots(filter ListFilter) ([]providerModel.InstanceSnap
 
 func (s *Service) Overview() (*Overview, error) {
 	result := &Overview{ByProviderType: map[string]int64{}, ByInstance: []InstanceSnapshotSum{}}
-	if err := global.APP_DB.Model(&providerModel.InstanceSnapshot{}).Count(&result.Total).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.InstanceSnapshot{}).Count(&result.Total).Error; err != nil {
 		return nil, err
 	}
-	if err := global.APP_DB.Model(&providerModel.InstanceSnapshot{}).Where("status = ?", StatusAvailable).Count(&result.Available).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.InstanceSnapshot{}).Where("status = ?", StatusAvailable).Count(&result.Available).Error; err != nil {
 		return nil, err
 	}
-	if err := global.APP_DB.Model(&providerModel.InstanceSnapshot{}).Where("status = ?", StatusFailed).Count(&result.Failed).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.InstanceSnapshot{}).Where("status = ?", StatusFailed).Count(&result.Failed).Error; err != nil {
 		return nil, err
 	}
 	var providerRows []struct {
 		ProviderType string
 		Count        int64
 	}
-	if err := global.APP_DB.Model(&providerModel.InstanceSnapshot{}).Select("provider_type, count(*) as count").Group("provider_type").Scan(&providerRows).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.InstanceSnapshot{}).Select("provider_type, count(*) as count").Group("provider_type").Scan(&providerRows).Error; err != nil {
 		return nil, err
 	}
 	for _, row := range providerRows {
 		result.ByProviderType[row.ProviderType] = row.Count
 	}
-	if err := global.APP_DB.Model(&providerModel.InstanceSnapshot{}).
+	if err := global.GetDB().Model(&providerModel.InstanceSnapshot{}).
 		Select("instance_id, instance_name, count(*) as count").
 		Group("instance_id, instance_name").
 		Order("count DESC").
@@ -164,7 +164,7 @@ func (s *Service) Overview() (*Overview, error) {
 		Scan(&result.ByInstance).Error; err != nil {
 		return nil, err
 	}
-	if err := global.APP_DB.Model(&providerModel.SnapshotSchedule{}).Count(&result.Schedules).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.SnapshotSchedule{}).Count(&result.Schedules).Error; err != nil {
 		return nil, err
 	}
 	return result, nil
@@ -172,9 +172,9 @@ func (s *Service) Overview() (*Overview, error) {
 
 func (s *Service) GetSnapshotTask(id, ownerAdminID uint) (*providerModel.SnapshotTask, error) {
 	var task providerModel.SnapshotTask
-	query := global.APP_DB.Where("snapshot_tasks.id = ?", id)
+	query := global.GetDB().Where("snapshot_tasks.id = ?", id)
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).
 			Select("id").
 			Where("owner_admin_id = ?", ownerAdminID)
 		query = query.Where("snapshot_tasks.provider_id IN (?)", providerIDs)
@@ -207,7 +207,7 @@ func (s *Service) StartDeleteSnapshotTask(snapshotID uint, createdBy uint) (*Sna
 	}
 
 	var snapshot providerModel.InstanceSnapshot
-	if err := global.APP_DB.First(&snapshot, snapshotID).Error; err != nil {
+	if err := global.GetDB().First(&snapshot, snapshotID).Error; err != nil {
 		return nil, err
 	}
 	return s.startSnapshotOperationTask(&snapshot, SnapshotTaskActionDelete, createdBy)
@@ -219,7 +219,7 @@ func (s *Service) StartRestoreSnapshotTask(snapshotID uint, createdBy uint) (*Sn
 	}
 
 	var snapshot providerModel.InstanceSnapshot
-	if err := global.APP_DB.First(&snapshot, snapshotID).Error; err != nil {
+	if err := global.GetDB().First(&snapshot, snapshotID).Error; err != nil {
 		return nil, err
 	}
 	return s.startSnapshotOperationTask(&snapshot, SnapshotTaskActionRestore, createdBy)
@@ -229,7 +229,7 @@ func (s *Service) createUnifiedSnapshotTask(snapshotTask *providerModel.Snapshot
 	if err := taskgate.EnsureAccepting(); err != nil {
 		return nil, err
 	}
-	task, err := s.createUnifiedSnapshotTaskInTx(global.APP_DB, snapshotTask, snapshot, action, createdBy)
+	task, err := s.createUnifiedSnapshotTaskInTx(global.GetDB(), snapshotTask, snapshot, action, createdBy)
 	if err != nil {
 		return nil, err
 	}
@@ -325,7 +325,7 @@ func (s *Service) ExecuteSnapshotAdminTask(ctx context.Context, task *adminModel
 
 func (s *Service) executeCreateSnapshotForTask(ctx context.Context, adminTaskID uint, data SnapshotAdminTaskData) error {
 	var snapshot providerModel.InstanceSnapshot
-	if err := global.APP_DB.First(&snapshot, data.SnapshotID).Error; err != nil {
+	if err := global.GetDB().First(&snapshot, data.SnapshotID).Error; err != nil {
 		return err
 	}
 	inst, err := loadInstance(snapshot.InstanceID)
@@ -349,12 +349,12 @@ func (s *Service) executeCreateSnapshotForTask(ctx context.Context, adminTaskID 
 		return err
 	}
 	utils.UpdateTaskProgress(adminTaskID, 90, "snapshot.updateDatabase")
-	if err := global.APP_DB.Model(&snapshot).Updates(map[string]interface{}{"status": StatusAvailable, "error_message": ""}).Error; err != nil {
+	if err := global.GetDB().Model(&snapshot).Updates(map[string]interface{}{"status": StatusAvailable, "error_message": ""}).Error; err != nil {
 		return err
 	}
 	if data.ScheduleID > 0 {
 		var schedule providerModel.SnapshotSchedule
-		if err := global.APP_DB.First(&schedule, data.ScheduleID).Error; err == nil && (schedule.RetentionDays > 0 || schedule.MaxSnapshots > 0) {
+		if err := global.GetDB().First(&schedule, data.ScheduleID).Error; err == nil && (schedule.RetentionDays > 0 || schedule.MaxSnapshots > 0) {
 			s.pruneScheduledSnapshots(ctx, schedule)
 		}
 	}
@@ -370,7 +370,7 @@ func (s *Service) runCreateSnapshotTask(taskID uint, snapshotID uint) {
 	defer cancel()
 
 	var snapshot providerModel.InstanceSnapshot
-	err := global.APP_DB.First(&snapshot, snapshotID).Error
+	err := global.GetDB().First(&snapshot, snapshotID).Error
 	if err == nil {
 		var inst *providerModel.Instance
 		inst, err = loadInstance(snapshot.InstanceID)
@@ -390,15 +390,15 @@ func (s *Service) runCreateSnapshotTask(taskID uint, snapshotID uint) {
 		s.finishSnapshotTask(taskID, SnapshotTaskStatusFailed, err)
 		return
 	}
-	if err := global.APP_DB.Model(&snapshot).Updates(map[string]interface{}{"status": StatusAvailable, "error_message": ""}).Error; err != nil {
+	if err := global.GetDB().Model(&snapshot).Updates(map[string]interface{}{"status": StatusAvailable, "error_message": ""}).Error; err != nil {
 		s.finishSnapshotTask(taskID, SnapshotTaskStatusFailed, err)
 		return
 	}
 
 	var task providerModel.SnapshotTask
-	if err := global.APP_DB.First(&task, taskID).Error; err == nil && task.ScheduleID > 0 {
+	if err := global.GetDB().First(&task, taskID).Error; err == nil && task.ScheduleID > 0 {
 		var schedule providerModel.SnapshotSchedule
-		if err := global.APP_DB.First(&schedule, task.ScheduleID).Error; err == nil && (schedule.RetentionDays > 0 || schedule.MaxSnapshots > 0) {
+		if err := global.GetDB().First(&schedule, task.ScheduleID).Error; err == nil && (schedule.RetentionDays > 0 || schedule.MaxSnapshots > 0) {
 			s.pruneScheduledSnapshots(ctx, schedule)
 		}
 	}
@@ -436,7 +436,7 @@ func acquireSnapshotTaskSlot() func() {
 
 func (s *Service) markSnapshotTaskRunning(taskID uint) {
 	now := time.Now()
-	_ = global.APP_DB.Model(&providerModel.SnapshotTask{}).Where("id = ?", taskID).Updates(map[string]interface{}{
+	_ = global.GetDB().Model(&providerModel.SnapshotTask{}).Where("id = ?", taskID).Updates(map[string]interface{}{
 		"status":     SnapshotTaskStatusRunning,
 		"started_at": &now,
 	}).Error
@@ -453,7 +453,7 @@ func (s *Service) finishSnapshotTask(taskID uint, status string, err error) {
 	} else {
 		updates["error_message"] = ""
 	}
-	_ = global.APP_DB.Model(&providerModel.SnapshotTask{}).Where("id = ?", taskID).Updates(updates).Error
+	_ = global.GetDB().Model(&providerModel.SnapshotTask{}).Where("id = ?", taskID).Updates(updates).Error
 }
 
 func (s *Service) CreateSnapshot(ctx context.Context, instanceID uint, req SnapshotRequest, createdBy uint, source string) (*providerModel.InstanceSnapshot, error) {
@@ -463,7 +463,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, instanceID uint, req Snaps
 	}
 	var inst providerModel.Instance
 	snapshot := &providerModel.InstanceSnapshot{}
-	if err := global.APP_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		current, err := lockSnapshotInstance(tx, instanceID)
 		if err != nil {
 			return err
@@ -502,7 +502,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, instanceID uint, req Snaps
 		markSnapshotFailed(snapshot.ID, err)
 		return snapshot, err
 	}
-	if err := global.APP_DB.Model(snapshot).Updates(map[string]interface{}{"status": StatusAvailable, "error_message": ""}).Error; err != nil {
+	if err := global.GetDB().Model(snapshot).Updates(map[string]interface{}{"status": StatusAvailable, "error_message": ""}).Error; err != nil {
 		return snapshot, err
 	}
 	snapshot.Status = StatusAvailable
@@ -511,7 +511,7 @@ func (s *Service) CreateSnapshot(ctx context.Context, instanceID uint, req Snaps
 
 func (s *Service) DeleteSnapshot(ctx context.Context, snapshotID uint) error {
 	var snapshot providerModel.InstanceSnapshot
-	if err := global.APP_DB.First(&snapshot, snapshotID).Error; err != nil {
+	if err := global.GetDB().First(&snapshot, snapshotID).Error; err != nil {
 		return err
 	}
 	inst, err := loadInstance(snapshot.InstanceID)
@@ -532,7 +532,7 @@ func (s *Service) DeleteSnapshot(ctx context.Context, snapshotID uint) error {
 			zap.String("snapshotName", snapshot.Name),
 			zap.Error(err))
 	}
-	return global.APP_DB.Delete(&snapshot).Error
+	return global.GetDB().Delete(&snapshot).Error
 }
 
 func isSnapshotDeleteAlreadySatisfied(err error) bool {
@@ -570,7 +570,7 @@ func isSnapshotDeleteAlreadySatisfied(err error) bool {
 
 func (s *Service) RestoreSnapshot(ctx context.Context, snapshotID uint) error {
 	var snapshot providerModel.InstanceSnapshot
-	if err := global.APP_DB.First(&snapshot, snapshotID).Error; err != nil {
+	if err := global.GetDB().First(&snapshot, snapshotID).Error; err != nil {
 		return err
 	}
 	if snapshot.Status != StatusAvailable {
@@ -598,7 +598,7 @@ func (s *Service) ListSchedules(page, pageSize int) ([]providerModel.SnapshotSch
 		pageSize = 20
 	}
 	var total int64
-	db := global.APP_DB.Model(&providerModel.SnapshotSchedule{})
+	db := global.GetDB().Model(&providerModel.SnapshotSchedule{})
 	if err := db.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -645,12 +645,12 @@ func (s *Service) CreateSchedule(req ScheduleRequest, createdBy uint) (*provider
 		NextRunAt:     &nextRun,
 		CreatedBy:     createdBy,
 	}
-	return schedule, global.APP_DB.Create(schedule).Error
+	return schedule, global.GetDB().Create(schedule).Error
 }
 
 func (s *Service) UpdateSchedule(id uint, req ScheduleUpdateRequest) (*providerModel.SnapshotSchedule, error) {
 	var schedule providerModel.SnapshotSchedule
-	if err := global.APP_DB.First(&schedule, id).Error; err != nil {
+	if err := global.GetDB().First(&schedule, id).Error; err != nil {
 		return nil, err
 	}
 	updates := map[string]interface{}{}
@@ -674,20 +674,20 @@ func (s *Service) UpdateSchedule(id uint, req ScheduleUpdateRequest) (*providerM
 	if len(updates) == 0 {
 		return &schedule, nil
 	}
-	if err := global.APP_DB.Model(&schedule).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Model(&schedule).Updates(updates).Error; err != nil {
 		return nil, err
 	}
 	return &schedule, nil
 }
 
 func (s *Service) DeleteSchedule(id uint) error {
-	return global.APP_DB.Delete(&providerModel.SnapshotSchedule{}, id).Error
+	return global.GetDB().Delete(&providerModel.SnapshotSchedule{}, id).Error
 }
 
 func (s *Service) RunDueSchedules(ctx context.Context) {
 	now := time.Now()
 	var schedules []providerModel.SnapshotSchedule
-	if err := global.APP_DB.Where("enabled = ? AND next_run_at IS NOT NULL AND next_run_at <= ?", true, now).
+	if err := global.GetDB().Where("enabled = ? AND next_run_at IS NOT NULL AND next_run_at <= ?", true, now).
 		Order("next_run_at ASC").
 		Limit(20).
 		Find(&schedules).Error; err != nil {
@@ -716,13 +716,13 @@ func (s *Service) runOneSchedule(ctx context.Context, schedule providerModel.Sna
 	} else {
 		updates["last_error"] = ""
 	}
-	if updateErr := global.APP_DB.Model(&schedule).Updates(updates).Error; updateErr != nil {
+	if updateErr := global.GetDB().Model(&schedule).Updates(updates).Error; updateErr != nil {
 		global.APP_LOG.Warn("更新计划快照状态失败", zap.Uint("scheduleID", schedule.ID), zap.Error(updateErr))
 	}
 }
 
 func (s *Service) pruneScheduledSnapshots(ctx context.Context, schedule providerModel.SnapshotSchedule) {
-	query := global.APP_DB.Where("instance_id = ? AND source = ? AND status = ?", schedule.InstanceID, "scheduled", StatusAvailable)
+	query := global.GetDB().Where("instance_id = ? AND source = ? AND status = ?", schedule.InstanceID, "scheduled", StatusAvailable)
 	if schedule.RetentionDays > 0 {
 		cutoff := time.Now().Add(-time.Duration(schedule.RetentionDays) * 24 * time.Hour)
 		var expired []providerModel.InstanceSnapshot
@@ -734,7 +734,7 @@ func (s *Service) pruneScheduledSnapshots(ctx context.Context, schedule provider
 	}
 	if schedule.MaxSnapshots > 0 {
 		var snapshots []providerModel.InstanceSnapshot
-		if err := global.APP_DB.Where("instance_id = ? AND source = ? AND status = ?", schedule.InstanceID, "scheduled", StatusAvailable).Order("created_at DESC").Find(&snapshots).Error; err == nil && len(snapshots) > schedule.MaxSnapshots {
+		if err := global.GetDB().Where("instance_id = ? AND source = ? AND status = ?", schedule.InstanceID, "scheduled", StatusAvailable).Order("created_at DESC").Find(&snapshots).Error; err == nil && len(snapshots) > schedule.MaxSnapshots {
 			for _, snapshot := range snapshots[schedule.MaxSnapshots:] {
 				_ = s.DeleteSnapshot(ctx, snapshot.ID)
 			}
@@ -744,7 +744,7 @@ func (s *Service) pruneScheduledSnapshots(ctx context.Context, schedule provider
 
 func loadInstance(id uint) (*providerModel.Instance, error) {
 	var inst providerModel.Instance
-	if err := global.APP_DB.First(&inst, id).Error; err != nil {
+	if err := global.GetDB().First(&inst, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, fmt.Errorf("实例不存在")
 		}
@@ -754,7 +754,7 @@ func loadInstance(id uint) (*providerModel.Instance, error) {
 }
 
 func providerTypeForInstance(inst providerModel.Instance) string {
-	return lookupProviderType(global.APP_DB, inst)
+	return lookupProviderType(global.GetDB(), inst)
 }
 
 func lookupProviderType(db *gorm.DB, inst providerModel.Instance) string {
@@ -766,7 +766,7 @@ func lookupProviderType(db *gorm.DB, inst providerModel.Instance) string {
 }
 
 func markSnapshotFailed(id uint, err error) {
-	_ = global.APP_DB.Model(&providerModel.InstanceSnapshot{}).Where("id = ?", id).Updates(map[string]interface{}{
+	_ = global.GetDB().Model(&providerModel.InstanceSnapshot{}).Where("id = ?", id).Updates(map[string]interface{}{
 		"status":        StatusFailed,
 		"error_message": err.Error(),
 	}).Error

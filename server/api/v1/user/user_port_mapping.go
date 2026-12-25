@@ -85,7 +85,7 @@ func GetInstancePorts(c *gin.Context) {
 
 	// 验证实例是否属于当前用户
 	var instance providerModel.Instance
-	err = global.APP_DB.Select("id", "name", "user_id", "provider_id", "public_ip", "username").
+	err = global.GetDB().Select("id", "name", "user_id", "provider_id", "public_ip", "username").
 		Where("id = ? AND user_id = ?", uint(instanceID), userID).
 		First(&instance).Error
 	if err != nil {
@@ -111,7 +111,7 @@ func GetInstancePorts(c *gin.Context) {
 	// 获取Provider信息以判断是否为agent+no_port_mapping模式
 	var providerInfo providerModel.Provider
 	agentNoPortMapping := false
-	if err := global.APP_DB.Select("connection_type, network_type").
+	if err := global.GetDB().Select("connection_type, network_type").
 		Where("id = ?", instance.ProviderID).First(&providerInfo).Error; err == nil {
 		if providerInfo.ConnectionType == "agent" && providerInfo.NetworkType == "no_port_mapping" {
 			agentNoPortMapping = true

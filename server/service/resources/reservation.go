@@ -70,8 +70,8 @@ func (s *ResourceReservationService) startPeriodicCleanup() {
 			case <-ticker.C:
 				// 检查是否有预留记录
 				var count int64
-				if global.APP_DB != nil {
-					global.APP_DB.Model(&resource.ResourceReservation{}).Count(&count)
+				if global.GetDB() != nil {
+					global.GetDB().Model(&resource.ResourceReservation{}).Count(&count)
 				}
 
 				// 有预留时10分钟清理，无预留时1小时检查（节省资源）
@@ -101,7 +101,7 @@ func (s *ResourceReservationService) StopCleanup() {
 // cleanupExpiredReservations 清理过期的预留记录
 func (s *ResourceReservationService) cleanupExpiredReservations() error {
 	// 使用Unscoped进行硬删除，确保过期预留记录真正从数据库中移除
-	result := global.APP_DB.Unscoped().Where("expires_at < ?", time.Now()).Delete(&resource.ResourceReservation{})
+	result := global.GetDB().Unscoped().Where("expires_at < ?", time.Now()).Delete(&resource.ResourceReservation{})
 	if result.Error != nil {
 		return result.Error
 	}
@@ -139,7 +139,7 @@ func (s *ResourceReservationService) ReserveResources(userID uint, providerID ui
 		ExpiresAt:    expiresAt,
 	}
 
-	if err := global.APP_DB.Create(reservation).Error; err != nil {
+	if err := global.GetDB().Create(reservation).Error; err != nil {
 		global.APP_LOG.Error("创建预留记录失败",
 			zap.Error(err),
 			zap.String("sessionId", sessionID),
@@ -289,7 +289,7 @@ func (s *ResourceReservationService) ReleaseReservationBySession(sessionID strin
 	var reservation resource.ResourceReservation
 
 	// 查找预留记录
-	if err := global.APP_DB.Where("session_id = ?", sessionID).First(&reservation).Error; err != nil {
+	if err := global.GetDB().Where("session_id = ?", sessionID).First(&reservation).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			// 预留记录不存在或已被消费，这是正常情况
 			global.APP_LOG.Debug("预留记录不存在或已消费", zap.String("sessionId", sessionID))
@@ -300,7 +300,7 @@ func (s *ResourceReservationService) ReleaseReservationBySession(sessionID strin
 	}
 
 	// 删除预留记录（释放资源）
-	if err := global.APP_DB.Unscoped().Delete(&reservation).Error; err != nil {
+	if err := global.GetDB().Unscoped().Delete(&reservation).Error; err != nil {
 		global.APP_LOG.Error("释放预留记录失败",
 			zap.Error(err),
 			zap.String("sessionId", sessionID))
@@ -324,7 +324,7 @@ func (s *ResourceReservationService) GetActiveReservations() ([]resource.Resourc
 	var reservations []resource.ResourceReservation
 
 	// 查询未过期的预留记录
-	err := global.APP_DB.Where("expires_at > ?", time.Now()).
+	err := global.GetDB().Where("expires_at > ?", time.Now()).
 		Limit(5000). // 限制最多5000条预留记录
 		Find(&reservations).Error
 	if err != nil {

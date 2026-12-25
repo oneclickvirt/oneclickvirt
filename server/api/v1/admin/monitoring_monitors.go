@@ -56,13 +56,13 @@ func GetProviderMonitors(c *gin.Context) {
 	}
 
 	var total int64
-	if err := global.APP_DB.Model(&monitoringModel.AgentMonitor{}).Where("provider_id = ?", providerID).Count(&total).Error; err != nil {
+	if err := global.GetDB().Model(&monitoringModel.AgentMonitor{}).Where("provider_id = ?", providerID).Count(&total).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
 
 	var monitors []monitoringModel.AgentMonitor
-	if err := global.APP_DB.Where("provider_id = ?", providerID).
+	if err := global.GetDB().Where("provider_id = ?", providerID).
 		Order("id DESC").
 		Offset((page - 1) * pageSize).Limit(pageSize).
 		Find(&monitors).Error; err != nil {
@@ -79,7 +79,7 @@ func GetProviderMonitors(c *gin.Context) {
 	activeInstanceIDs := make(map[uint]bool)
 	if len(instanceIDs) > 0 {
 		var activeInstances []struct{ ID uint }
-		global.APP_DB.Model(&providerModel.Instance{}).
+		global.GetDB().Model(&providerModel.Instance{}).
 			Select("id").
 			Where("id IN ?", instanceIDs).
 			Scan(&activeInstances)
@@ -130,7 +130,7 @@ func SyncProviderMonitors(c *gin.Context) {
 		return
 	}
 
-	config, err := agentService.GetMonitoringConfig(global.APP_DB, uint(providerID))
+	config, err := agentService.GetMonitoringConfig(global.GetDB(), uint(providerID))
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
@@ -142,7 +142,7 @@ func SyncProviderMonitors(c *gin.Context) {
 	}
 
 	var running monitoringModel.MonitorSyncTask
-	if err := global.APP_DB.Where("provider_id = ? AND status IN ?", providerID, []string{
+	if err := global.GetDB().Where("provider_id = ? AND status IN ?", providerID, []string{
 		monitoringModel.MonitorSyncTaskStatusPending,
 		monitoringModel.MonitorSyncTaskStatusRunning,
 	}).
@@ -165,13 +165,13 @@ func SyncProviderMonitors(c *gin.Context) {
 		TaskID:     fmt.Sprintf("monitor-sync-%d-%d", providerID, now.UnixNano()),
 		Status:     monitoringModel.MonitorSyncTaskStatusPending,
 	}
-	if err := global.APP_DB.Create(&task).Error; err != nil {
+	if err := global.GetDB().Create(&task).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
 	adminTask, err := taskService.CreateMonitorSyncAdminTask(uint(providerID), task.ID, middleware.GetOwnerAdminID(c))
 	if err != nil {
-		_ = global.APP_DB.Model(&task).Updates(map[string]interface{}{
+		_ = global.GetDB().Model(&task).Updates(map[string]interface{}{
 			"status":        monitoringModel.MonitorSyncTaskStatusFailed,
 			"error_message": err.Error(),
 			"finished_at":   time.Now(),
@@ -179,7 +179,7 @@ func SyncProviderMonitors(c *gin.Context) {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
-	_ = global.APP_DB.Model(&task).Update("admin_task_id", adminTask.ID).Error
+	_ = global.GetDB().Model(&task).Update("admin_task_id", adminTask.ID).Error
 
 	common.ResponseSuccess(c, buildMonitorSyncTaskResponse(&task), "同步任务已提交")
 }
@@ -211,7 +211,7 @@ func GetProviderMonitorSyncTask(c *gin.Context) {
 	}
 
 	var task monitoringModel.MonitorSyncTask
-	if err := global.APP_DB.Where("provider_id = ? AND task_id = ?", providerID, taskID).First(&task).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ? AND task_id = ?", providerID, taskID).First(&task).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
@@ -240,7 +240,7 @@ func GetLatestProviderMonitorSyncTask(c *gin.Context) {
 	}
 
 	var task monitoringModel.MonitorSyncTask
-	if err := global.APP_DB.Where("provider_id = ?", providerID).Order("id DESC").First(&task).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ?", providerID).Order("id DESC").First(&task).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			common.ResponseSuccess(c, nil)
 			return
@@ -285,7 +285,7 @@ func buildMonitorSyncTaskResponse(task *monitoringModel.MonitorSyncTask) map[str
 
 func runProviderMonitorSyncTask(taskID string, providerID uint, config monitoringModel.MonitoringConfig) {
 	now := time.Now()
-	_ = global.APP_DB.Model(&monitoringModel.MonitorSyncTask{}).Where("task_id = ?", taskID).
+	_ = global.GetDB().Model(&monitoringModel.MonitorSyncTask{}).Where("task_id = ?", taskID).
 		Updates(map[string]interface{}{"status": monitoringModel.MonitorSyncTaskStatusRunning, "started_at": &now}).Error
 
 	finish := func(status string, summary *agentService.MonitorSyncSummary, taskErr error) {
@@ -313,7 +313,7 @@ func runProviderMonitorSyncTask(taskID string, providerID uint, config monitorin
 			"errors_json":   string(errorsJSON),
 			"finished_at":   &finished,
 		}
-		if err := global.APP_DB.Model(&monitoringModel.MonitorSyncTask{}).Where("task_id = ?", taskID).Updates(updates).Error; err != nil && global.APP_LOG != nil {
+		if err := global.GetDB().Model(&monitoringModel.MonitorSyncTask{}).Where("task_id = ?", taskID).Updates(updates).Error; err != nil && global.APP_LOG != nil {
 			global.APP_LOG.Warn("update monitor sync task failed", zap.String("task_id", taskID), zap.Error(err))
 		}
 	}
@@ -326,7 +326,7 @@ func runProviderMonitorSyncTask(taskID string, providerID uint, config monitorin
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	monitorSvc := agentService.NewMonitorService(ctx, global.APP_DB.Session(&gorm.Session{}))
+	monitorSvc := agentService.NewMonitorService(ctx, global.GetDB().Session(&gorm.Session{}))
 	summary, err := monitorSvc.EnsureMonitorsForProvider(providerInstance, providerID, &config)
 	if err != nil {
 		finish(monitoringModel.MonitorSyncTaskStatusFailed, summary, err)
@@ -367,7 +367,7 @@ func ListAgentMonitors(c *gin.Context) {
 		return
 	}
 
-	config, err := agentService.GetMonitoringConfig(global.APP_DB, uint(providerID))
+	config, err := agentService.GetMonitoringConfig(global.GetDB(), uint(providerID))
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
@@ -394,7 +394,7 @@ func ListAgentMonitors(c *gin.Context) {
 		AgentRemoteIP  string
 		ConnectionType string
 	}
-	if err := global.APP_DB.Raw(
+	if err := global.GetDB().Raw(
 		"SELECT endpoint, agent_remote_ip, connection_type FROM providers WHERE id = ?", providerID,
 	).Scan(&p).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
@@ -450,7 +450,7 @@ func ListAgentMonitors(c *gin.Context) {
 	activeInstanceNames := make(map[string]bool)
 	if len(instanceNames) > 0 {
 		var activeInstances []struct{ Name string }
-		global.APP_DB.Model(&providerModel.Instance{}).
+		global.GetDB().Model(&providerModel.Instance{}).
 			Select("name").
 			Where("name IN ? AND provider_id = ?", instanceNames, providerID).
 			Scan(&activeInstances)
@@ -534,10 +534,10 @@ func ListAgentMonitors(c *gin.Context) {
 // listAgentMonitorsFromDB returns agent monitors from MySQL for agent-mode providers.
 func listAgentMonitorsFromDB(c *gin.Context, providerID uint, page, pageSize int) {
 	var total int64
-	global.APP_DB.Model(&monitoringModel.AgentMonitor{}).Where("provider_id = ?", providerID).Count(&total)
+	global.GetDB().Model(&monitoringModel.AgentMonitor{}).Where("provider_id = ?", providerID).Count(&total)
 
 	var monitors []monitoringModel.AgentMonitor
-	if err := global.APP_DB.Where("provider_id = ?", providerID).
+	if err := global.GetDB().Where("provider_id = ?", providerID).
 		Order("id DESC").
 		Offset((page - 1) * pageSize).Limit(pageSize).
 		Find(&monitors).Error; err != nil {
@@ -554,7 +554,7 @@ func listAgentMonitorsFromDB(c *gin.Context, providerID uint, page, pageSize int
 	activeInstanceIDs := make(map[uint]bool)
 	if len(instanceIDs) > 0 {
 		var activeInstances []struct{ ID uint }
-		global.APP_DB.Model(&providerModel.Instance{}).
+		global.GetDB().Model(&providerModel.Instance{}).
 			Select("id").
 			Where("id IN ?", instanceIDs).
 			Scan(&activeInstances)
@@ -634,7 +634,7 @@ func GetInstanceResources(c *gin.Context) {
 		return
 	}
 	var instance providerModel.Instance
-	if err := global.APP_DB.Select("id", "status").First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().Select("id", "status").First(&instance, instanceID).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "实例不存在"))
 		return
 	}
@@ -653,7 +653,7 @@ func GetInstanceResources(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	resSvc := agentService.NewResourceSyncService(ctx, global.APP_DB)
+	resSvc := agentService.NewResourceSyncService(ctx, global.GetDB())
 	metrics, err := resSvc.GetInstanceResources(uint(instanceID), hours)
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -684,7 +684,7 @@ func GetProviderResourceSummary(c *gin.Context) {
 	}
 
 	ctx := c.Request.Context()
-	resSvc := agentService.NewResourceSyncService(ctx, global.APP_DB)
+	resSvc := agentService.NewResourceSyncService(ctx, global.GetDB())
 	metrics, err := resSvc.GetProviderResourceSummary(uint(providerID))
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -716,12 +716,12 @@ func ClearProviderMonitors(c *gin.Context) {
 
 	// 检查Provider是否存在
 	var p providerModel.Provider
-	if err := global.APP_DB.First(&p, providerID).Error; err != nil {
+	if err := global.GetDB().First(&p, providerID).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
 		return
 	}
 
-	config, err := agentService.GetMonitoringConfig(global.APP_DB, uint(providerID))
+	config, err := agentService.GetMonitoringConfig(global.GetDB(), uint(providerID))
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
@@ -729,7 +729,7 @@ func ClearProviderMonitors(c *gin.Context) {
 
 	// Get all monitors for this provider
 	var monitors []monitoringModel.AgentMonitor
-	if err := global.APP_DB.Where("provider_id = ?", providerID).Find(&monitors).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ?", providerID).Find(&monitors).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
@@ -741,7 +741,7 @@ func ClearProviderMonitors(c *gin.Context) {
 			AgentRemoteIP  string
 			ConnectionType string
 		}
-		if err := global.APP_DB.Raw(
+		if err := global.GetDB().Raw(
 			"SELECT endpoint, agent_remote_ip, connection_type FROM providers WHERE id = ?", providerID,
 		).Scan(&p).Error; err == nil {
 			host := agentService.ResolveAgentHost(p.Endpoint, p.AgentRemoteIP)
@@ -766,13 +766,13 @@ func ClearProviderMonitors(c *gin.Context) {
 
 	// Hard-delete all agent monitors from local DB
 	deletedCount := len(monitors)
-	if err := global.APP_DB.Unscoped().Where("provider_id = ?", providerID).Delete(&monitoringModel.AgentMonitor{}).Error; err != nil {
+	if err := global.GetDB().Unscoped().Where("provider_id = ?", providerID).Delete(&monitoringModel.AgentMonitor{}).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
 
 	// Also clear resource metrics for this provider
-	global.APP_DB.Where("provider_id = ?", providerID).Delete(&monitoringModel.ResourceMetric{})
+	global.GetDB().Where("provider_id = ?", providerID).Delete(&monitoringModel.ResourceMetric{})
 
 	common.ResponseSuccess(c, map[string]interface{}{
 		"deleted_count": deletedCount,

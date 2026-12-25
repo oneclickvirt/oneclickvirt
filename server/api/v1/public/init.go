@@ -65,7 +65,7 @@ type InitSystemRequest struct {
 // @Success 200 {object} common.Response{data=object} "检查成功"
 // @Router /public/init/check [get]
 func CheckInit(c *gin.Context) {
-	initialized, err := system.IsDatabaseInitialized(global.APP_DB)
+	initialized, err := system.IsDatabaseInitialized(global.GetDB())
 	if err != nil {
 		// A marker only means this installation was initialized before. When the
 		// database is temporarily unavailable it prevents an existing deployment
@@ -97,7 +97,7 @@ func CheckInit(c *gin.Context) {
 		}
 		ready := config.GetConfigManager() != nil &&
 			global.CONFIG_MANAGER_READY.Load() &&
-			strings.TrimSpace(global.APP_JWT_SECRET) != ""
+			strings.TrimSpace(global.GetJWTSecret()) != ""
 		state := "ready"
 		message := "数据库无需初始化"
 		if !ready {
@@ -276,7 +276,7 @@ func InitSystem(c *gin.Context) {
 
 	// Step 1: 检查是否已初始化
 	global.APP_INIT_PROGRESS.StartStep(1)
-	if global.APP_DB != nil {
+	if global.GetDB() != nil {
 		systemStatsService := resources.SystemStatsService{}
 		hasUsers, err := systemStatsService.CheckUserExists()
 		if err == nil && hasUsers {
@@ -302,7 +302,7 @@ func InitSystem(c *gin.Context) {
 	// callback starts schedulers and other services. Load the persistent signing
 	// key before creating users so the first token cannot be invalidated by that
 	// callback switching away from the startup fallback key.
-	if _, err := system.InitializePersistentJWTSecret(global.APP_DB); err != nil {
+	if _, err := system.InitializePersistentJWTSecret(global.GetDB()); err != nil {
 		global.APP_INIT_PROGRESS.FailStep(2, fmt.Sprintf("JWT密钥初始化失败: %v", err))
 		common.ResponseWithError(c, common.NewError(common.CodeDatabaseError, "JWT密钥初始化失败，请稍后重试"))
 		return
@@ -485,9 +485,9 @@ func GetPublicSystemConfig(c *gin.Context) {
 		result["site_name"] = other.SiteName
 	}
 
-	if global.APP_DB != nil {
+	if global.GetDB() != nil {
 		var configs []config.SystemConfig
-		if err := global.APP_DB.WithContext(c.Request.Context()).
+		if err := global.GetDB().WithContext(c.Request.Context()).
 			Select("`key`", "`value`", "created_at", "updated_at").
 			Where("is_public = ?", true).
 			Order("updated_at ASC, id ASC").

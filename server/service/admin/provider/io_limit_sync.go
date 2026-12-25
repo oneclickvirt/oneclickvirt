@@ -32,12 +32,12 @@ func (s *Service) syncProviderIOLimitsWithContext(parent context.Context, provid
 			resultErr = fmt.Errorf("同步Provider IO限速发生异常: %v", r)
 		}
 	}()
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return fmt.Errorf("数据库未初始化")
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		global.APP_LOG.Warn("同步Provider IO限速失败：节点不存在",
 			zap.Uint("providerID", providerID),
 			zap.Error(err))
@@ -53,7 +53,7 @@ func (s *Service) syncProviderIOLimitsWithContext(parent context.Context, provid
 	}
 
 	var instances []providerModel.Instance
-	if err := global.APP_DB.
+	if err := global.GetDB().
 		Where("provider_id = ? AND deleted_at IS NULL AND status NOT IN ?",
 			providerID, constant.GetTerminalStatuses()).
 		Find(&instances).Error; err != nil {

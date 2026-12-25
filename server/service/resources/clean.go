@@ -15,13 +15,13 @@ import (
 func (s *PortMappingService) DeleteInstancePortMappings(instanceID uint) error {
 	// 获取实例的所有端口映射
 	var ports []provider.Port
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).Find(&ports).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).Find(&ports).Error; err != nil {
 		global.APP_LOG.Error("获取实例端口映射失败", zap.Error(err))
 		return err
 	}
 
 	// 使用事务确保端口释放的原子性
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		return s.DeleteInstancePortMappingsInTx(tx, instanceID)
 	})
 }
@@ -78,7 +78,7 @@ func (s *PortMappingService) BatchDeletePortMappingWithTask(req admin.BatchDelet
 
 	// 获取所有要删除的端口
 	var ports []provider.Port
-	if err := global.APP_DB.Where("id IN ?", req.IDs).Find(&ports).Error; err != nil {
+	if err := global.GetDB().Where("id IN ?", req.IDs).Find(&ports).Error; err != nil {
 		return nil, fmt.Errorf("获取端口映射失败: %v", err)
 	}
 
@@ -101,7 +101,7 @@ func (s *PortMappingService) BatchDeletePortMappingWithTask(req admin.BatchDelet
 		}
 	}
 	var instances []provider.Instance
-	if err := global.APP_DB.Select("id", "status").Where("id IN ?", instanceIDs).Find(&instances).Error; err != nil {
+	if err := global.GetDB().Select("id", "status").Where("id IN ?", instanceIDs).Find(&instances).Error; err != nil {
 		return nil, fmt.Errorf("获取端口关联实例失败: %v", err)
 	}
 	instanceMap := make(map[uint]provider.Instance, len(instances))
@@ -119,7 +119,7 @@ func (s *PortMappingService) BatchDeletePortMappingWithTask(req admin.BatchDelet
 	}
 
 	// 将所有端口状态更新为 deleting
-	if err := global.APP_DB.Model(&provider.Port{}).Where("id IN ?", req.IDs).Update("status", "deleting").Error; err != nil {
+	if err := global.GetDB().Model(&provider.Port{}).Where("id IN ?", req.IDs).Update("status", "deleting").Error; err != nil {
 		return nil, fmt.Errorf("更新端口状态为deleting失败: %v", err)
 	}
 
@@ -149,7 +149,7 @@ func (s *PortMappingService) DeletePortMappingWithTask(id uint) (*admin.DeletePo
 	}
 
 	var port provider.Port
-	if err := global.APP_DB.Where("id = ?", id).First(&port).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", id).First(&port).Error; err != nil {
 		return nil, fmt.Errorf("端口映射不存在")
 	}
 
@@ -160,7 +160,7 @@ func (s *PortMappingService) DeletePortMappingWithTask(id uint) (*admin.DeletePo
 
 	// 获取实例和 Provider 信息验证
 	var instance provider.Instance
-	if err := global.APP_DB.Where("id = ?", port.InstanceID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", port.InstanceID).First(&instance).Error; err != nil {
 		return nil, fmt.Errorf("关联的实例不存在")
 	}
 	if err := ensureInstanceReadyForPortMapping(instance); err != nil {
@@ -168,12 +168,12 @@ func (s *PortMappingService) DeletePortMappingWithTask(id uint) (*admin.DeletePo
 	}
 
 	var providerInfo provider.Provider
-	if err := global.APP_DB.Where("id = ?", port.ProviderID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", port.ProviderID).First(&providerInfo).Error; err != nil {
 		return nil, fmt.Errorf("关联的 Provider 不存在")
 	}
 
 	// 将端口状态更新为 deleting
-	if err := global.APP_DB.Model(&port).Update("status", "deleting").Error; err != nil {
+	if err := global.GetDB().Model(&port).Update("status", "deleting").Error; err != nil {
 		return nil, fmt.Errorf("更新端口状态为deleting失败: %v", err)
 	}
 

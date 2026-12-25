@@ -48,7 +48,7 @@ func init() {
 // recovery. It deliberately uses the normal task pool so a slow SSH/Agent/API
 // discovery never occupies an administrator HTTP request.
 func CreateProviderRecoverySyncTask(providerID, requestedBy uint) (*adminModel.Task, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, fmt.Errorf("数据库连接不可用")
 	}
 	if providerID == 0 || requestedBy == 0 {
@@ -60,7 +60,7 @@ func CreateProviderRecoverySyncTask(providerID, requestedBy uint) (*adminModel.T
 	taskService := task.GetTaskService()
 
 	var created *adminModel.Task
-	createErr := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	createErr := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// Lock the Provider row while checking active recovery tasks. This makes
 		// two controllers clicking the same node serialize before either inserts
 		// a pending task; the execution lease remains the protection for remote
@@ -152,7 +152,7 @@ func executeProviderRecoverySyncTask(ctx context.Context, adminTask *adminModel.
 // the same tokenized DB lease used by the periodic scheduler. It is exported
 // for the durable task executor and tests, not for HTTP handlers directly.
 func RecoverProviderManually(ctx context.Context, providerID uint) (*ManualProviderRecoveryResult, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, fmt.Errorf("数据库连接不可用")
 	}
 	if providerID == 0 {
@@ -217,7 +217,7 @@ func RecoverProviderManually(ctx context.Context, providerID uint) (*ManualProvi
 	completed = true
 	scheduleProviderPostRecoveryRepairs(candidate)
 	if queued > 0 {
-		agentService.ScheduleProviderRecoveryRuntimeNetworkRefresh(global.APP_DB, candidate.ID)
+		agentService.ScheduleProviderRecoveryRuntimeNetworkRefresh(global.GetDB(), candidate.ID)
 		if global.APP_SCHEDULER != nil {
 			global.APP_SCHEDULER.TriggerTaskProcessing()
 		}
@@ -230,7 +230,7 @@ func RecoverProviderManually(ctx context.Context, providerID uint) (*ManualProvi
 		QueuedStartTasks:     queued,
 		NDPRecoveryAttempted: ndpRecoveryEligible(candidate),
 		EgressReplayScheduled: candidate.IsReverseAgent() ||
-			agentService.ProviderHasInstalledAgent(global.APP_DB, candidate.ID),
+			agentService.ProviderHasInstalledAgent(global.GetDB(), candidate.ID),
 		TunnelRepairScheduled: candidate.IsReverseAgent(),
 	}
 	global.APP_LOG.Info("Provider强制恢复同步完成",
@@ -247,7 +247,7 @@ func claimManualProviderRecovery(providerID uint, now time.Time) (*providerRecov
 }
 
 func claimManualProviderRecoveryContext(ctx context.Context, providerID uint, now time.Time) (*providerRecoveryClaim, bool, error) {
-	if global.APP_DB == nil || providerID == 0 {
+	if global.GetDB() == nil || providerID == 0 {
 		return nil, false, fmt.Errorf("Provider恢复数据库连接不可用")
 	}
 	if ctx == nil {
@@ -259,7 +259,7 @@ func claimManualProviderRecoveryContext(ctx context.Context, providerID uint, no
 	claim := &providerRecoveryClaim{Token: uuid.NewString(), ClaimedAt: now}
 	leaseExpiresAt := now.Add(instanceRecoveryRemoteProbeTimeout + instanceRecoveryLeasePadding)
 	result := manualRecoveryProviderCandidateScope(
-		global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).Where("id = ?", providerID), now,
+		global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).Where("id = ?", providerID), now,
 	).Updates(map[string]interface{}{
 		"recovery_last_recovery_attempt_at": now,
 		"recovery_lease_token":              claim.Token,
@@ -297,7 +297,7 @@ func loadManualRecoveryProviderContext(ctx context.Context, providerID uint) (pr
 		ctx = context.Background()
 	}
 	var provider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).
+	if err := global.GetDB().WithContext(ctx).
 		Select("id", "name", "type", "status", "is_frozen", "frozen_reason", "expires_at", "connection_type", "agent_status", "execution_rule", "recovery_offline_since").
 		Where("id = ?", providerID).
 		First(&provider).Error; err != nil {

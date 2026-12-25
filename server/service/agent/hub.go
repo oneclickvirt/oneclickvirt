@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
+	"strings"
 	"sync"
 	"time"
 
@@ -136,7 +137,7 @@ func (h *AgentHub) Register(ac *AgentConn) {
 
 	// 记录重连信息：Provider 离线了多久，是否在宽限期内
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("name, agent_connected_at, agent_last_seen").
+	if err := global.GetDB().Select("name, agent_connected_at, agent_last_seen").
 		Where("id = ?", ac.ProviderID).First(&provider).Error; err == nil {
 		prevConnected := provider.AgentConnectedAt
 		prevLastSeen := provider.AgentLastSeen
@@ -168,7 +169,7 @@ func (h *AgentHub) Register(ac *AgentConn) {
 	h.recoverProviderOnReconnect(ac.ProviderID, now)
 
 	// 记录本次连接建立时间（用于前端显示在线时长）
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", ac.ProviderID).
 		Update("agent_connected_at", now).Error; err != nil {
 		global.APP_LOG.Warn("更新 Agent 连接时间失败", zap.Uint("providerID", ac.ProviderID), zap.Error(err))
@@ -260,7 +261,7 @@ func (h *AgentHub) triggerPendingDiscovery(ac *AgentConn) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := completePendingDiscovery(global.APP_DB.WithContext(ctx), ac.ProviderID, OnAgentConnected)
+		err := completePendingDiscovery(global.GetDB().WithContext(ctx), ac.ProviderID, OnAgentConnected)
 		cancel()
 		if err == nil {
 			if global.APP_SCHEDULER != nil {
@@ -367,7 +368,7 @@ func (h *AgentHub) unregister(ac *AgentConn) {
 	// is idempotent, so duplicate disconnect paths cannot extend the window.
 	providerService.RecordAgentProviderRecoveryOffline(providerID, time.Now())
 	// 清除连接建立时间（离线后无在线时长）
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", providerID).
 		Update("agent_connected_at", nil).Error; err != nil {
 		global.APP_LOG.Warn("清除 Agent 连接时间失败", zap.Uint("providerID", providerID), zap.Error(err))
@@ -487,7 +488,7 @@ func (h *AgentHub) readLoop(ac *AgentConn) {
 				// Optional second-factor: validate secret in info frame.
 				if info.Secret != "" {
 					var p providerModel.Provider
-					if err := global.APP_DB.Select("agent_secret").
+					if err := global.GetDB().Select("agent_secret").
 						Where("id = ?", ac.ProviderID).First(&p).Error; err == nil {
 						if p.AgentSecret != "" && info.Secret != p.AgentSecret {
 							global.APP_LOG.Warn("Agent info 帧 secret 验证失败，断开连接",
@@ -504,8 +505,17 @@ func (h *AgentHub) readLoop(ac *AgentConn) {
 				ac.mu.Unlock()
 				now := time.Now()
 				go h.withCurrent(ac, func() {
-					h.updateProviderAgentStatusWithVersion(ac.ProviderID, "online", &now, ac.remoteAddr, info.Hostname, info.Version)
+					h.updateProviderAgentStatusWithCapabilities(ac.ProviderID, "online", &now, ac.remoteAddr, info.Hostname, info.Version, string(info.Capabilities))
 				})
+				// Old agents omit capabilities. Once the info frame proves the
+				// transport is live, fill the gap with the controller-side probe.
+				if len(info.Capabilities) == 0 || strings.TrimSpace(string(info.Capabilities)) == "null" {
+					go func(providerID uint) {
+						if prov, ok := providerService.GetProviderService().GetProviderByID(providerID); ok {
+							providerService.DetectAndUpdateHostCapabilities(providerID, prov)
+						}
+					}(ac.ProviderID)
+				}
 			}
 
 		case msgTypeTunnelAck:

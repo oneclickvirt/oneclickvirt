@@ -225,7 +225,7 @@ func (s *TaskService) StartTaskWithPool(taskID uint) error {
 	// 查询任务信息
 	var task adminModel.Task
 	err := s.dbService.ExecuteQuery(context.Background(), func() error {
-		return global.APP_DB.First(&task, taskID).Error
+		return global.GetDB().First(&task, taskID).Error
 	})
 
 	if err != nil {
@@ -239,7 +239,7 @@ func (s *TaskService) StartTaskWithPool(taskID uint) error {
 	// 获取Provider配置
 	var provider providerModel.Provider
 	err = s.dbService.ExecuteQuery(context.Background(), func() error {
-		return global.APP_DB.First(&provider, *task.ProviderID).Error
+		return global.GetDB().First(&provider, *task.ProviderID).Error
 	})
 
 	if err != nil {
@@ -292,7 +292,7 @@ func (pool *ProviderWorkerPool) trySubmit(task adminModel.Task) error {
 	// Never hold a pool mutex across database I/O: the manager also needs it
 	// when cancelling/resizing, and must remain available to other providers.
 	ctx, cancel := context.WithTimeout(pool.Ctx, 5*time.Second)
-	claim := global.APP_DB.WithContext(ctx).Model(&adminModel.Task{}).
+	claim := global.GetDB().WithContext(ctx).Model(&adminModel.Task{}).
 		Where("id = ? AND status = ?", task.ID, mainTaskStatusPending).
 		Update("status", mainTaskStatusProcessing)
 	cancel()
@@ -326,7 +326,7 @@ func (s *TaskService) requeueUnstartedTask(taskID uint) {
 	defer s.queuedTasks.Delete(taskID)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := global.APP_DB.WithContext(ctx).Model(&adminModel.Task{}).
+	if err := global.GetDB().WithContext(ctx).Model(&adminModel.Task{}).
 		Where("id = ? AND status = ?", taskID, mainTaskStatusProcessing).
 		Update("status", mainTaskStatusPending).Error; err != nil {
 		global.APP_LOG.Error("退回未执行任务失败，将由维护任务恢复", zap.Uint("taskId", taskID), zap.Error(err))
@@ -364,9 +364,9 @@ func (pool *ProviderWorkerPool) releaseQueuedTasks(requests []TaskRequest) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Warn("数据库连接不存在，无法批量退回排队任务", zap.Int("count", len(ids)))
-	} else if err := global.APP_DB.WithContext(ctx).Model(&adminModel.Task{}).
+	} else if err := global.GetDB().WithContext(ctx).Model(&adminModel.Task{}).
 		Where("id IN ? AND status = ?", ids, mainTaskStatusProcessing).
 		Update("status", mainTaskStatusPending).Error; err != nil {
 		global.APP_LOG.Error("批量退回未执行任务失败，将由维护任务恢复", zap.Int("count", len(ids)), zap.Error(err))

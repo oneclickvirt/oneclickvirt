@@ -254,7 +254,7 @@ func (s *QuotaSyncService) syncLevelUsers(level int, levelConfig *config.LevelLi
 	}
 
 	updateData := userquota.BuildLimitUpdateMapFromLimit(level, *levelConfig)
-	result := global.APP_DB.Table("users").
+	result := global.GetDB().Table("users").
 		Where("level = ? AND deleted_at IS NULL", level).
 		Updates(updateData)
 	if result.Error != nil {
@@ -307,7 +307,7 @@ func (s *QuotaSyncService) SyncUserToLevel(level int, userIDs []uint) error {
 		return err
 	}
 	for _, batch := range splitUintBatch(userIDs, 500) {
-		if err := global.APP_DB.Table("users").
+		if err := global.GetDB().Table("users").
 			Where("id IN ? AND level = ? AND deleted_at IS NULL", batch, level).
 			Updates(updateData).Error; err != nil {
 			return err
@@ -320,7 +320,6 @@ func (s *QuotaSyncService) SyncUserToLevel(level int, userIDs []uint) error {
 	}
 	return nil
 }
-
 
 func firstExisting(values map[string]interface{}, keys ...string) (interface{}, bool) {
 	for _, key := range keys {

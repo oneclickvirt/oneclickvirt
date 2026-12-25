@@ -26,7 +26,7 @@ func (s *Service) GetAvailableProviders(userID uint) ([]userModel.AvailableProvi
 	var dbProviders []providerModel.Provider
 
 	// 可用性口径：标准节点看 active/partial，agent 节点仅看在线状态
-	err := global.APP_DB.Where("((connection_type <> ? AND status IN (?, ?)) OR (connection_type = ? AND agent_status = ?)) AND allow_claim = ? AND is_frozen = ?",
+	err := global.GetDB().Where("((connection_type <> ? AND status IN (?, ?)) OR (connection_type = ? AND agent_status = ?)) AND allow_claim = ? AND is_frozen = ?",
 		"agent", "active", "partial", "agent", "online", true, false).
 		Limit(1000). // 限制最多1000条，防止单次查询过大
 		Find(&dbProviders).Error
@@ -55,7 +55,7 @@ func (s *Service) GetAvailableProviders(userID uint) ([]userModel.AvailableProvi
 			groupIDs = append(groupIDs, id)
 		}
 		var groups []providerModel.AdminGroupSetting
-		if err := global.APP_DB.Where("id IN ?", groupIDs).Find(&groups).Error; err == nil {
+		if err := global.GetDB().Where("id IN ?", groupIDs).Find(&groups).Error; err == nil {
 			for _, group := range groups {
 				groupByID[group.ID] = group
 			}
@@ -66,7 +66,7 @@ func (s *Service) GetAvailableProviders(userID uint) ([]userModel.AvailableProvi
 
 	var allReservations []resourceModel.ResourceReservation
 	if len(providerIDs) > 0 {
-		global.APP_DB.Where("provider_id IN ? AND expires_at > ?", providerIDs, time.Now()).
+		global.GetDB().Where("provider_id IN ? AND expires_at > ?", providerIDs, time.Now()).
 			Find(&allReservations)
 	}
 
@@ -254,7 +254,7 @@ func (s *Service) GetSystemImages(userID uint, req userModel.SystemImagesRequest
 	var images []systemModel.SystemImage
 
 	// 从数据库获取镜像
-	query := global.APP_DB.Where("status = ?", "active")
+	query := global.GetDB().Where("status = ?", "active")
 
 	if err := query.Order("os_type ASC, name ASC").Find(&images).Error; err != nil {
 		return nil, err
@@ -302,13 +302,13 @@ func (s *Service) GetInstanceConfig(userID uint, providerID uint) (*userModel.In
 	var providerLevelLimits *config.LevelLimitInfo
 	if providerID > 0 {
 		var provider providerModel.Provider
-		if err := global.APP_DB.First(&provider, providerID).Error; err == nil && provider.LevelLimits != "" {
+		if err := global.GetDB().First(&provider, providerID).Error; err == nil && provider.LevelLimits != "" {
 			// 解析节点的 levelLimits JSON
 			var allLevelLimits map[int]config.LevelLimitInfo
 			if err := json.Unmarshal([]byte(provider.LevelLimits), &allLevelLimits); err == nil {
 				// 获取用户等级对应的限制
 				var user userModel.User
-				if err := global.APP_DB.First(&user, userID).Error; err == nil {
+				if err := global.GetDB().First(&user, userID).Error; err == nil {
 					if limits, ok := allLevelLimits[user.Level]; ok {
 						normalized := config.NormalizeLevelLimitInfo(user.Level, limits)
 						providerLevelLimits = &normalized
@@ -436,7 +436,7 @@ func (s *Service) GetInstanceConfig(userID uint, providerID uint) (*userModel.In
 func (s *Service) GetFilteredSystemImages(userID uint, providerID uint, instanceType string) ([]userModel.SystemImageResponse, error) {
 	// 验证Provider是否存在
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return nil, errors.New("Provider不存在")
 	}
 
@@ -479,7 +479,7 @@ func (s *Service) GetFilteredSystemImages(userID uint, providerID uint, instance
 // GetProviderCapabilities 获取Provider能力
 func (s *Service) GetProviderCapabilities(userID uint, providerID uint) (map[string]interface{}, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return nil, errors.New("Provider不存在")
 	}
 
@@ -493,13 +493,13 @@ func (s *Service) GetProviderCapabilities(userID uint, providerID uint) (map[str
 	}
 
 	var containerCount, vmCount int64
-	if err := global.APP_DB.Model(&providerModel.Instance{}).
+	if err := global.GetDB().Model(&providerModel.Instance{}).
 		Where("provider_id = ? AND instance_type = ? AND deleted_at IS NULL AND status NOT IN (?)",
 			provider.ID, "container", constant.GetTerminalStatuses()).
 		Count(&containerCount).Error; err != nil {
 		return nil, err
 	}
-	if err := global.APP_DB.Model(&providerModel.Instance{}).
+	if err := global.GetDB().Model(&providerModel.Instance{}).
 		Where("provider_id = ? AND instance_type = ? AND deleted_at IS NULL AND status NOT IN (?)",
 			provider.ID, "vm", constant.GetTerminalStatuses()).
 		Count(&vmCount).Error; err != nil {
@@ -509,7 +509,7 @@ func (s *Service) GetProviderCapabilities(userID uint, providerID uint) (map[str
 		ReservedContainers int64
 		ReservedVMs        int64
 	}
-	if err := global.APP_DB.Model(&resourceModel.ResourceReservation{}).
+	if err := global.GetDB().Model(&resourceModel.ResourceReservation{}).
 		Select("COALESCE(SUM(CASE WHEN instance_type = 'vm' THEN 0 ELSE 1 END), 0) AS reserved_containers, COALESCE(SUM(CASE WHEN instance_type = 'vm' THEN 1 ELSE 0 END), 0) AS reserved_vms").
 		Where("provider_id = ? AND expires_at > ?", provider.ID, time.Now()).
 		Scan(&reservedByType).Error; err != nil {
@@ -548,6 +548,13 @@ func (s *Service) GetProviderCapabilities(userID uint, providerID uint) (map[str
 		"availableVMSlots":        availableVMSlots,
 		"maxContainerInstances":   provider.MaxContainerInstances,
 		"maxVMInstances":          provider.MaxVMInstances,
+		"guestProfiles":           utils.GuestProfiles(),
+	}
+	if provider.Capabilities != "" {
+		var hostCapabilities utils.HostCapabilities
+		if err := json.Unmarshal([]byte(provider.Capabilities), &hostCapabilities); err == nil {
+			capabilities["hostCapabilities"] = hostCapabilities
+		}
 	}
 
 	return capabilities, nil
@@ -557,7 +564,7 @@ func (s *Service) GetProviderCapabilities(userID uint, providerID uint) (map[str
 func (s *Service) GetInstanceTypePermissions(userID uint) (map[string]interface{}, error) {
 	// 获取用户信息
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return nil, errors.New("用户不存在")
 	}
 

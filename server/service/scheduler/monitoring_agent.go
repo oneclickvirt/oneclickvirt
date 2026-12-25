@@ -81,7 +81,7 @@ func (s *MonitoringSchedulerService) startAgentCollection(ctx context.Context) {
 	global.APP_LOG.Info("starting agent traffic collection")
 
 	// Wait for DB
-	for global.APP_DB == nil {
+	for global.GetDB() == nil {
 		timer := time.NewTimer(10 * time.Second)
 		select {
 		case <-s.stopChan:
@@ -110,7 +110,7 @@ func (s *MonitoringSchedulerService) startAgentCollection(ctx context.Context) {
 		case <-ticker.C:
 			// Get all providers with agent mode monitoring
 			var configs []monitoringModel.MonitoringConfig
-			if err := global.APP_DB.Where("monitoring_mode = ? AND agent_installed = ?", "agent", true).
+			if err := global.GetDB().Where("monitoring_mode = ? AND agent_installed = ?", "agent", true).
 				Find(&configs).Error; err != nil {
 				global.APP_LOG.Error("query agent monitoring configs failed", zap.Error(err))
 				continue
@@ -123,7 +123,7 @@ func (s *MonitoringSchedulerService) startAgentCollection(ctx context.Context) {
 					candidateIDs = append(candidateIDs, cfg.ProviderID)
 				}
 				var existingIDs []uint
-				if err := global.APP_DB.Model(&providerModel.Provider{}).
+				if err := global.GetDB().Model(&providerModel.Provider{}).
 					Where("id IN ?", candidateIDs).
 					Pluck("id", &existingIDs).Error; err != nil {
 					global.APP_LOG.Error("query existing providers failed", zap.Error(err))
@@ -150,7 +150,7 @@ func (s *MonitoringSchedulerService) startAgentCollection(ctx context.Context) {
 				providerIDs = append(providerIDs, cfg.ProviderID)
 			}
 			var providers []providerModel.Provider
-			if err := global.APP_DB.Select("id, enable_traffic_control, traffic_sync_method").
+			if err := global.GetDB().Select("id, enable_traffic_control, traffic_sync_method").
 				Where("id IN ?", providerIDs).Find(&providers).Error; err != nil {
 				continue
 			}
@@ -219,7 +219,7 @@ func (s *MonitoringSchedulerService) startAgentCollection(ctx context.Context) {
 					syncCtx, cancel := context.WithTimeout(baseCtx, 3*time.Minute)
 					defer func() { cancel(); baseCancel() }()
 
-					syncSvc := agentService.NewSyncService(syncCtx, global.APP_DB)
+					syncSvc := agentService.NewSyncService(syncCtx, global.GetDB())
 					if err := syncSvc.SyncProviderTraffic(providerID, &config); err != nil {
 						global.APP_LOG.Error("agent traffic sync failed",
 							zap.Uint("provider_id", providerID),
@@ -249,7 +249,7 @@ func (s *MonitoringSchedulerService) startAgentResourceCollection(ctx context.Co
 	global.APP_LOG.Info("starting agent resource collection")
 
 	// Wait for DB
-	for global.APP_DB == nil {
+	for global.GetDB() == nil {
 		timer := time.NewTimer(10 * time.Second)
 		select {
 		case <-s.stopChan:
@@ -276,7 +276,7 @@ func (s *MonitoringSchedulerService) startAgentResourceCollection(ctx context.Co
 			return
 		case <-ticker.C:
 			var configs []monitoringModel.MonitoringConfig
-			if err := global.APP_DB.Where("monitoring_mode = ? AND agent_installed = ?", "agent", true).
+			if err := global.GetDB().Where("monitoring_mode = ? AND agent_installed = ?", "agent", true).
 				Find(&configs).Error; err != nil {
 				continue
 			}
@@ -288,7 +288,7 @@ func (s *MonitoringSchedulerService) startAgentResourceCollection(ctx context.Co
 					candidateIDs = append(candidateIDs, cfg.ProviderID)
 				}
 				var existingIDs []uint
-				if err := global.APP_DB.Model(&providerModel.Provider{}).
+				if err := global.GetDB().Model(&providerModel.Provider{}).
 					Where("id IN ?", candidateIDs).
 					Pluck("id", &existingIDs).Error; err != nil {
 					continue
@@ -357,7 +357,7 @@ func (s *MonitoringSchedulerService) startAgentResourceCollection(ctx context.Co
 					syncCtx, cancel := context.WithTimeout(baseCtx, 2*time.Minute)
 					defer func() { cancel(); baseCancel() }()
 
-					resSvc := agentService.NewResourceSyncService(syncCtx, global.APP_DB)
+					resSvc := agentService.NewResourceSyncService(syncCtx, global.GetDB())
 					if err := resSvc.SyncProviderResources(providerID, &config); err != nil {
 						global.APP_LOG.Error("agent resource sync failed",
 							zap.Uint("provider_id", providerID),
@@ -390,7 +390,7 @@ func (s *MonitoringSchedulerService) startAgentMonitorReconciliation(ctx context
 	}()
 
 	global.APP_LOG.Info("starting agent monitor reconciliation")
-	for global.APP_DB == nil {
+	for global.GetDB() == nil {
 		timer := time.NewTimer(10 * time.Second)
 		select {
 		case <-s.stopChan:
@@ -413,7 +413,7 @@ func (s *MonitoringSchedulerService) startAgentMonitorReconciliation(ctx context
 			return
 		case <-ticker.C:
 			var configs []monitoringModel.MonitoringConfig
-			if err := global.APP_DB.Where("monitoring_mode = ? AND agent_installed = ?", "agent", true).
+			if err := global.GetDB().Where("monitoring_mode = ? AND agent_installed = ?", "agent", true).
 				Find(&configs).Error; err != nil {
 				global.APP_LOG.Error("query agent reconcile configs failed", zap.Error(err))
 				continue
@@ -427,7 +427,7 @@ func (s *MonitoringSchedulerService) startAgentMonitorReconciliation(ctx context
 				providerIDs = append(providerIDs, config.ProviderID)
 			}
 			var providers []providerModel.Provider
-			if err := global.APP_DB.Select("id", "enable_traffic_control", "traffic_sync_method").
+			if err := global.GetDB().Select("id", "enable_traffic_control", "traffic_sync_method").
 				Where("id IN ?", providerIDs).Find(&providers).Error; err != nil {
 				global.APP_LOG.Error("query providers for agent reconcile failed", zap.Error(err))
 				continue
@@ -489,7 +489,7 @@ func (s *MonitoringSchedulerService) startAgentMonitorReconciliation(ctx context
 							zap.Error(err))
 						return
 					}
-					monitorService := agentService.NewMonitorService(reconcileCtx, global.APP_DB)
+					monitorService := agentService.NewMonitorService(reconcileCtx, global.GetDB())
 					summary, err := monitorService.ReconcileMonitorsForProvider(
 						providerInstance,
 						providerID,

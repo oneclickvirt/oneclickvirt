@@ -30,7 +30,7 @@ func initDefaultRoles() {
 
 	for _, role := range roles {
 		var count int64
-		global.APP_DB.Model(&auth.Role{}).Where("name = ? OR code = ?", role.Name, role.Code).Count(&count)
+		global.GetDB().Model(&auth.Role{}).Where("name = ? OR code = ?", role.Name, role.Code).Count(&count)
 		if count == 0 {
 			// 使用数据库抽象层创建
 			dbService := database.GetDatabaseService()
@@ -74,7 +74,7 @@ func initDefaultAnnouncements() {
 
 	for _, announcement := range announcements {
 		var count int64
-		global.APP_DB.Model(&system.Announcement{}).Where("title = ? AND type = ?", announcement.Title, announcement.Type).Count(&count)
+		global.GetDB().Model(&system.Announcement{}).Where("title = ? AND type = ?", announcement.Title, announcement.Type).Count(&count)
 		if count == 0 {
 			dbService := database.GetDatabaseService()
 			dbService.ExecuteTransaction(context.Background(), func(tx *gorm.DB) error {
@@ -120,6 +120,7 @@ func getMinHardwareRequirements(osType string, instanceType string) (int, int) {
 		"windows":    {6144, 40960},
 		"macos":      {6144, 51200},
 		"android":    {2048, 15360},
+		"ios":        {8192, 40960},
 	}
 
 	// 虚拟机的最低要求（取容器要求和当前硬编码的最大值）

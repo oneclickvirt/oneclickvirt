@@ -132,7 +132,7 @@ func (s *Service) EnsureDefaultRules() error {
 // ListRules returns all block rules.
 func (s *Service) ListRules() ([]firewallModel.BlockRule, error) {
 	var rules []firewallModel.BlockRule
-	if err := global.APP_DB.Order("category, name").Find(&rules).Error; err != nil {
+	if err := global.GetDB().Order("category, name").Find(&rules).Error; err != nil {
 		return nil, err
 	}
 	return rules, nil
@@ -141,7 +141,7 @@ func (s *Service) ListRules() ([]firewallModel.BlockRule, error) {
 // GetRule returns a single rule by ID.
 func (s *Service) GetRule(id uint) (*firewallModel.BlockRule, error) {
 	var rule firewallModel.BlockRule
-	if err := global.APP_DB.First(&rule, id).Error; err != nil {
+	if err := global.GetDB().First(&rule, id).Error; err != nil {
 		return nil, err
 	}
 	return &rule, nil
@@ -166,7 +166,7 @@ func (s *Service) CreateRule(req *firewallModel.CreateBlockRuleRequest) (*firewa
 	}
 
 	var existing firewallModel.BlockRule
-	if err := global.APP_DB.Where("name = ?", name).First(&existing).Error; err == nil {
+	if err := global.GetDB().Where("name = ?", name).First(&existing).Error; err == nil {
 		return nil, commonModel.NewError(commonModel.CodeConflict, "规则名称已存在")
 	} else if err != gorm.ErrRecordNotFound {
 		return nil, err
@@ -188,7 +188,7 @@ func (s *Service) CreateRule(req *firewallModel.CreateBlockRuleRequest) (*firewa
 		Strings:     string(stringsJSON),
 		Enabled:     req.Enabled,
 	}
-	if err := global.APP_DB.Create(rule).Error; err != nil {
+	if err := global.GetDB().Create(rule).Error; err != nil {
 		return nil, err
 	}
 	return rule, nil
@@ -197,7 +197,7 @@ func (s *Service) CreateRule(req *firewallModel.CreateBlockRuleRequest) (*firewa
 // UpdateRule updates an existing block rule.
 func (s *Service) UpdateRule(id uint, req *firewallModel.UpdateBlockRuleRequest) (*firewallModel.BlockRule, error) {
 	var rule firewallModel.BlockRule
-	if err := global.APP_DB.First(&rule, id).Error; err != nil {
+	if err := global.GetDB().First(&rule, id).Error; err != nil {
 		return nil, err
 	}
 	if req.Name != nil {
@@ -209,7 +209,7 @@ func (s *Service) UpdateRule(id uint, req *firewallModel.UpdateBlockRuleRequest)
 			return nil, commonModel.NewError(commonModel.CodeValidationError, "规则名称长度不能超过64")
 		}
 		var dupCount int64
-		if err := global.APP_DB.Model(&firewallModel.BlockRule{}).
+		if err := global.GetDB().Model(&firewallModel.BlockRule{}).
 			Where("name = ? AND id <> ?", name, id).
 			Count(&dupCount).Error; err != nil {
 			return nil, err
@@ -240,11 +240,11 @@ func (s *Service) UpdateRule(id uint, req *firewallModel.UpdateBlockRuleRequest)
 	if req.Enabled != nil {
 		rule.Enabled = *req.Enabled
 	}
-	if err := global.APP_DB.Save(&rule).Error; err != nil {
+	if err := global.GetDB().Save(&rule).Error; err != nil {
 		return nil, err
 	}
 	var applications []firewallModel.BlockRuleApplication
-	if err := global.APP_DB.Where("rule_id = ?", rule.ID).Find(&applications).Error; err != nil {
+	if err := global.GetDB().Where("rule_id = ?", rule.ID).Find(&applications).Error; err != nil {
 		return nil, err
 	}
 	providerIDs, err := s.resolveApplicationProviders(applications)
@@ -260,7 +260,7 @@ func (s *Service) UpdateRule(id uint, req *firewallModel.UpdateBlockRuleRequest)
 // DeleteRule deletes a block rule and all its applications.
 func (s *Service) DeleteRule(id uint) error {
 	var applications []firewallModel.BlockRuleApplication
-	if err := global.APP_DB.Where("rule_id = ?", id).Find(&applications).Error; err != nil {
+	if err := global.GetDB().Where("rule_id = ?", id).Find(&applications).Error; err != nil {
 		return err
 	}
 	providerIDs, err := s.resolveApplicationProviders(applications)
@@ -305,7 +305,7 @@ func (s *Service) ApplyRules(ctx context.Context, req *firewallModel.ApplyBlockR
 	}
 
 	var rules []firewallModel.BlockRule
-	if err := global.APP_DB.Where("id IN ? AND enabled = ?", req.RuleIDs, true).Find(&rules).Error; err != nil {
+	if err := global.GetDB().Where("id IN ? AND enabled = ?", req.RuleIDs, true).Find(&rules).Error; err != nil {
 		return nil, fmt.Errorf("load rules: %w", err)
 	}
 	if len(rules) != len(req.RuleIDs) {
@@ -344,7 +344,7 @@ func (s *Service) ApplyRules(ctx context.Context, req *firewallModel.ApplyBlockR
 		}
 	}
 
-	db := global.APP_DB.WithContext(ctx)
+	db := global.GetDB().WithContext(ctx)
 	if err := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "rule_id"}, {Name: "scope"}, {Name: "target_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"status", "ip_version", "target_name"}),
@@ -382,7 +382,7 @@ func (s *Service) RemoveApplications(ctx context.Context, req *firewallModel.Rem
 	if len(applicationIDs) == 0 {
 		return commonModel.NewError(commonModel.CodeValidationError, "应用ID不能为空")
 	}
-	if err := global.APP_DB.Where("id IN ?", applicationIDs).Find(&apps).Error; err != nil {
+	if err := global.GetDB().Where("id IN ?", applicationIDs).Find(&apps).Error; err != nil {
 		return err
 	}
 	if len(apps) != len(applicationIDs) {
@@ -392,7 +392,7 @@ func (s *Service) RemoveApplications(ctx context.Context, req *firewallModel.Rem
 	if err != nil {
 		return err
 	}
-	if err := global.APP_DB.Unscoped().Where("id IN ?", applicationIDs).Delete(&firewallModel.BlockRuleApplication{}).Error; err != nil {
+	if err := global.GetDB().Unscoped().Where("id IN ?", applicationIDs).Delete(&firewallModel.BlockRuleApplication{}).Error; err != nil {
 		return err
 	}
 	if len(providerIDs) > 0 {
@@ -404,10 +404,10 @@ func (s *Service) RemoveApplications(ctx context.Context, req *firewallModel.Rem
 // ListApplications returns all rule applications, optionally filtered by rule ID.
 func (s *Service) ListApplications(ruleID, ownerAdminID uint) ([]firewallModel.BlockRuleApplication, error) {
 	var apps []firewallModel.BlockRuleApplication
-	db := global.APP_DB
+	db := global.GetDB()
 	if ownerAdminID > 0 {
-		providerIDs := global.APP_DB.Model(&providerModel.Provider{}).Select("id").Where("owner_admin_id = ?", ownerAdminID)
-		instanceIDs := global.APP_DB.Model(&providerModel.Instance{}).Select("id").Where("provider_id IN (?)", providerIDs)
+		providerIDs := global.GetDB().Model(&providerModel.Provider{}).Select("id").Where("owner_admin_id = ?", ownerAdminID)
+		instanceIDs := global.GetDB().Model(&providerModel.Instance{}).Select("id").Where("provider_id IN (?)", providerIDs)
 		db = db.Where("scope = 'global' OR (scope = 'provider' AND target_id IN (?)) OR (scope = 'instance' AND target_id IN (?))", providerIDs, instanceIDs)
 	}
 	if ruleID > 0 {
@@ -422,7 +422,7 @@ func (s *Service) ListApplications(ruleID, ownerAdminID uint) ([]firewallModel.B
 // GetProviderBlockStatus returns which rules are applied to a specific provider.
 func (s *Service) GetProviderBlockStatus(providerID uint) ([]map[string]interface{}, error) {
 	var apps []firewallModel.BlockRuleApplication
-	if err := global.APP_DB.Where(
+	if err := global.GetDB().Where(
 		"(scope = 'global' AND target_id = 0) OR (scope = 'provider' AND target_id = ?)",
 		providerID,
 	).Find(&apps).Error; err != nil {
@@ -438,7 +438,7 @@ func (s *Service) GetProviderBlockStatus(providerID uint) ([]map[string]interfac
 	}
 
 	var rules []firewallModel.BlockRule
-	if err := global.APP_DB.Where("id IN ?", ruleIDs).Find(&rules).Error; err != nil {
+	if err := global.GetDB().Where("id IN ?", ruleIDs).Find(&rules).Error; err != nil {
 		return nil, err
 	}
 	ruleMap := make(map[uint]firewallModel.BlockRule)
@@ -467,7 +467,7 @@ func (s *Service) GetProviderBlockStatus(providerID uint) ([]map[string]interfac
 // GetAgentEnabledProviders returns providers with agent monitoring enabled (excluding deleted providers).
 func (s *Service) GetAgentEnabledProviders(ownerAdminID uint) ([]map[string]interface{}, error) {
 	var configs []monitoringModel.MonitoringConfig
-	if err := global.APP_DB.Where("agent_installed = ? AND monitoring_mode = ?", true, "agent").
+	if err := global.GetDB().Where("agent_installed = ? AND monitoring_mode = ?", true, "agent").
 		Select("provider_id").Find(&configs).Error; err != nil {
 		return nil, err
 	}
@@ -480,7 +480,7 @@ func (s *Service) GetAgentEnabledProviders(ownerAdminID uint) ([]map[string]inte
 		candidateIDs = append(candidateIDs, c.ProviderID)
 	}
 	var providers []providerModel.Provider
-	providerQuery := global.APP_DB.Where("id IN ?", candidateIDs)
+	providerQuery := global.GetDB().Where("id IN ?", candidateIDs)
 	if ownerAdminID > 0 {
 		providerQuery = providerQuery.Where("owner_admin_id = ?", ownerAdminID)
 	}
@@ -502,7 +502,7 @@ func (s *Service) resolveTargetProviders(req *firewallModel.ApplyBlockRuleReques
 	switch req.Scope {
 	case "global":
 		var providerIDs []uint
-		if err := global.APP_DB.Model(&providerModel.Provider{}).
+		if err := global.GetDB().Model(&providerModel.Provider{}).
 			Joins("JOIN monitoring_configs ON monitoring_configs.provider_id = providers.id").
 			Where("monitoring_configs.agent_installed = ? AND monitoring_configs.monitoring_mode = ?", true, "agent").
 			Distinct().
@@ -514,7 +514,7 @@ func (s *Service) resolveTargetProviders(req *firewallModel.ApplyBlockRuleReques
 		return req.TargetIDs, nil
 	case "instance":
 		var instances []struct{ ProviderID uint }
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Select("DISTINCT provider_id").
 			Where("id IN ?", req.TargetIDs).
 			Scan(&instances).Error; err != nil {
@@ -527,7 +527,7 @@ func (s *Service) resolveTargetProviders(req *firewallModel.ApplyBlockRuleReques
 		return ids, nil
 	case "user":
 		var instances []struct{ ProviderID uint }
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Select("DISTINCT provider_id").
 			Where("user_id IN ?", req.TargetIDs).
 			Scan(&instances).Error; err != nil {
@@ -549,7 +549,7 @@ func (s *Service) resolveTargetNames(scope string, targetIDs []uint) (map[uint]s
 		names[0] = "All Nodes"
 	case "provider":
 		var providers []providerModel.Provider
-		if err := global.APP_DB.Select("id, name").Where("id IN ?", targetIDs).Find(&providers).Error; err != nil {
+		if err := global.GetDB().Select("id, name").Where("id IN ?", targetIDs).Find(&providers).Error; err != nil {
 			return nil, err
 		}
 		for _, provider := range providers {
@@ -557,7 +557,7 @@ func (s *Service) resolveTargetNames(scope string, targetIDs []uint) (map[uint]s
 		}
 	case "instance":
 		var instances []providerModel.Instance
-		if err := global.APP_DB.Select("id, name").Where("id IN ?", targetIDs).Find(&instances).Error; err != nil {
+		if err := global.GetDB().Select("id, name").Where("id IN ?", targetIDs).Find(&instances).Error; err != nil {
 			return nil, err
 		}
 		for _, instance := range instances {
@@ -565,7 +565,7 @@ func (s *Service) resolveTargetNames(scope string, targetIDs []uint) (map[uint]s
 		}
 	case "user":
 		var users []userModel.User
-		if err := global.APP_DB.Select("id, username").Where("id IN ?", targetIDs).Find(&users).Error; err != nil {
+		if err := global.GetDB().Select("id, username").Where("id IN ?", targetIDs).Find(&users).Error; err != nil {
 			return nil, err
 		}
 		for _, user := range users {
@@ -602,10 +602,10 @@ func uniqueIDs(ids []uint) []uint {
 // and resyncs all provider agents to update actual firewall rules.
 func CleanupInstanceApplications(instanceID uint) {
 	var applications []firewallModel.BlockRuleApplication
-	_ = global.APP_DB.Where("scope = ? AND target_id = ?", "instance", instanceID).Find(&applications).Error
+	_ = global.GetDB().Where("scope = ? AND target_id = ?", "instance", instanceID).Find(&applications).Error
 	svc := &Service{}
 	providerIDs, _ := svc.resolveApplicationProviders(applications)
-	result := global.APP_DB.Unscoped().Where("scope = ? AND target_id = ?", "instance", instanceID).
+	result := global.GetDB().Unscoped().Where("scope = ? AND target_id = ?", "instance", instanceID).
 		Delete(&firewallModel.BlockRuleApplication{})
 	if result.Error != nil {
 		if global.APP_LOG != nil {
@@ -630,14 +630,14 @@ func CleanupInstanceApplications(instanceID uint) {
 func CleanupProviderApplications(providerID uint, instanceIDs []uint) {
 	var totalAffected int64
 
-	result := global.APP_DB.Unscoped().Where("scope = ? AND target_id = ?", "provider", providerID).
+	result := global.GetDB().Unscoped().Where("scope = ? AND target_id = ?", "provider", providerID).
 		Delete(&firewallModel.BlockRuleApplication{})
 	if result.Error == nil {
 		totalAffected += result.RowsAffected
 	}
 
 	if len(instanceIDs) > 0 {
-		result = global.APP_DB.Unscoped().Where("scope = ? AND target_id IN ?", "instance", instanceIDs).
+		result = global.GetDB().Unscoped().Where("scope = ? AND target_id IN ?", "instance", instanceIDs).
 			Delete(&firewallModel.BlockRuleApplication{})
 		if result.Error == nil {
 			totalAffected += result.RowsAffected
@@ -658,7 +658,7 @@ func CleanupProviderApplications(providerID uint, instanceIDs []uint) {
 // MigrateInstanceApplications updates block rule applications from old instance ID to new instance ID
 // (used during instance rebuild/reset to maintain rule continuity).
 func MigrateInstanceApplications(oldInstanceID, newInstanceID uint) {
-	result := global.APP_DB.Model(&firewallModel.BlockRuleApplication{}).
+	result := global.GetDB().Model(&firewallModel.BlockRuleApplication{}).
 		Where("scope = ? AND target_id = ?", "instance", oldInstanceID).
 		Update("target_id", newInstanceID)
 	if result.Error != nil {

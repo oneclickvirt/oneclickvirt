@@ -85,7 +85,7 @@ func (s *Service) ImportUserSnapshotManifest(instanceID uint, userID uint, paylo
 	}
 
 	var imported providerModel.InstanceSnapshot
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		inst, err := lockSnapshotInstance(tx, instanceID)
 		if err != nil {
 			return err
@@ -228,7 +228,7 @@ func (s *Service) startCreateSnapshotTaskPrepared(inst *providerModel.Instance, 
 		task.ScheduleID = schedule.ID
 	}
 	var adminTask *adminModel.Task
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		current, err := lockSnapshotInstance(tx, inst.ID)
 		if err != nil {
 			return err
@@ -373,7 +373,7 @@ func (s *Service) ListAdminSnapshots(filter ListFilter, ownerAdminID uint) ([]pr
 	if filter.PageSize <= 0 || filter.PageSize > 100 {
 		filter.PageSize = 20
 	}
-	db := global.APP_DB.Model(&providerModel.InstanceSnapshot{})
+	db := global.GetDB().Model(&providerModel.InstanceSnapshot{})
 	if ownerAdminID > 0 {
 		db = db.Joins("JOIN providers ON providers.id = instance_snapshots.provider_id AND providers.owner_admin_id = ?", ownerAdminID)
 	}
@@ -479,7 +479,7 @@ func (s *Service) startSnapshotOperationTask(snapshot *providerModel.InstanceSna
 		CreatedBy:  createdBy,
 	}
 	var adminTask *adminModel.Task
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := taskgate.EnsureAcceptingInTx(tx); err != nil {
 			return err
 		}
@@ -612,7 +612,7 @@ func buildSnapshotDownloadPayload(snapshot *providerModel.InstanceSnapshot) ([]b
 
 func loadUserInstance(instanceID uint, userID uint) (*providerModel.Instance, error) {
 	var inst providerModel.Instance
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", instanceID, userID).First(&inst).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", instanceID, userID).First(&inst).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, fmt.Errorf("实例不存在或无权限")
 		}
@@ -623,7 +623,7 @@ func loadUserInstance(instanceID uint, userID uint) (*providerModel.Instance, er
 
 func loadAdminInstance(instanceID uint, ownerAdminID uint) (*providerModel.Instance, error) {
 	var inst providerModel.Instance
-	db := global.APP_DB.Model(&providerModel.Instance{})
+	db := global.GetDB().Model(&providerModel.Instance{})
 	if ownerAdminID > 0 {
 		db = db.Joins("JOIN providers ON providers.id = instances.provider_id AND providers.owner_admin_id = ?", ownerAdminID)
 	}
@@ -638,7 +638,7 @@ func loadAdminInstance(instanceID uint, ownerAdminID uint) (*providerModel.Insta
 
 func loadUserSnapshot(snapshotID uint, userID uint) (*providerModel.InstanceSnapshot, error) {
 	var snapshot providerModel.InstanceSnapshot
-	if err := global.APP_DB.Where("id = ? AND user_id = ?", snapshotID, userID).First(&snapshot).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ?", snapshotID, userID).First(&snapshot).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, fmt.Errorf("快照不存在或无权限")
 		}
@@ -649,7 +649,7 @@ func loadUserSnapshot(snapshotID uint, userID uint) (*providerModel.InstanceSnap
 
 func loadAdminSnapshot(snapshotID uint, ownerAdminID uint) (*providerModel.InstanceSnapshot, error) {
 	var snapshot providerModel.InstanceSnapshot
-	db := global.APP_DB.Model(&providerModel.InstanceSnapshot{})
+	db := global.GetDB().Model(&providerModel.InstanceSnapshot{})
 	if ownerAdminID > 0 {
 		db = db.Joins("JOIN providers ON providers.id = instance_snapshots.provider_id AND providers.owner_admin_id = ?", ownerAdminID)
 	}
@@ -681,7 +681,7 @@ func normalizeBatchIDs(input []uint) []uint {
 
 func (s *Service) loadBatchSnapshotContext(ids []uint, ownerAdminID uint) (map[uint]*providerModel.Instance, map[uint]string, map[uint]int, map[uint]int64, error) {
 	instances := []providerModel.Instance{}
-	db := global.APP_DB.Model(&providerModel.Instance{})
+	db := global.GetDB().Model(&providerModel.Instance{})
 	if ownerAdminID > 0 {
 		db = db.Joins("JOIN providers ON providers.id = instances.provider_id AND providers.owner_admin_id = ?", ownerAdminID)
 	}
@@ -707,7 +707,7 @@ func (s *Service) loadBatchSnapshotContext(ids []uint, ownerAdminID uint) (map[u
 			providerIDList = append(providerIDList, id)
 		}
 		var providers []providerModel.Provider
-		if err := global.APP_DB.Select("id", "type").Where("id IN ?", providerIDList).Find(&providers).Error; err != nil {
+		if err := global.GetDB().Select("id", "type").Where("id IN ?", providerIDList).Find(&providers).Error; err != nil {
 			return nil, nil, nil, nil, err
 		}
 		for _, provider := range providers {
@@ -722,7 +722,7 @@ func (s *Service) loadBatchSnapshotContext(ids []uint, ownerAdminID uint) (map[u
 			userIDList = append(userIDList, id)
 		}
 		var users []userModel.User
-		if err := global.APP_DB.Select("id", "level").Where("id IN ?", userIDList).Find(&users).Error; err != nil {
+		if err := global.GetDB().Select("id", "level").Where("id IN ?", userIDList).Find(&users).Error; err != nil {
 			return nil, nil, nil, nil, err
 		}
 		for _, usr := range users {
@@ -739,7 +739,7 @@ func (s *Service) loadBatchSnapshotContext(ids []uint, ownerAdminID uint) (map[u
 		InstanceID uint
 		Count      int64
 	}
-	if err := global.APP_DB.Model(&providerModel.InstanceSnapshot{}).
+	if err := global.GetDB().Model(&providerModel.InstanceSnapshot{}).
 		Select("instance_id, count(*) as count").
 		Where("instance_id IN ? AND status IN ?", ids, []string{StatusCreating, StatusAvailable}).
 		Group("instance_id").Scan(&rows).Error; err != nil {
@@ -758,7 +758,7 @@ func (s *Service) ListSchedulesForAdmin(page int, pageSize int, ownerAdminID uin
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 20
 	}
-	db := global.APP_DB.Model(&providerModel.SnapshotSchedule{})
+	db := global.GetDB().Model(&providerModel.SnapshotSchedule{})
 	if ownerAdminID > 0 {
 		db = db.Joins("JOIN providers ON providers.id = snapshot_schedules.provider_id AND providers.owner_admin_id = ?", ownerAdminID)
 	}
@@ -796,7 +796,7 @@ func (s *Service) DeleteScheduleForAdmin(id uint, ownerAdminID uint) error {
 
 func loadAdminSchedule(scheduleID uint, ownerAdminID uint) (*providerModel.SnapshotSchedule, error) {
 	var schedule providerModel.SnapshotSchedule
-	db := global.APP_DB.Model(&providerModel.SnapshotSchedule{})
+	db := global.GetDB().Model(&providerModel.SnapshotSchedule{})
 	if ownerAdminID > 0 {
 		db = db.Joins("JOIN providers ON providers.id = snapshot_schedules.provider_id AND providers.owner_admin_id = ?", ownerAdminID)
 	}
@@ -815,7 +815,7 @@ func (s *Service) OverviewForAdmin(ownerAdminID uint) (*Overview, error) {
 	}
 	result := &Overview{ByProviderType: map[string]int64{}, ByInstance: []InstanceSnapshotSum{}}
 	base := func() *gorm.DB {
-		return global.APP_DB.Model(&providerModel.InstanceSnapshot{}).
+		return global.GetDB().Model(&providerModel.InstanceSnapshot{}).
 			Joins("JOIN providers ON providers.id = instance_snapshots.provider_id AND providers.owner_admin_id = ?", ownerAdminID)
 	}
 	if err := base().Count(&result.Total).Error; err != nil {
@@ -845,7 +845,7 @@ func (s *Service) OverviewForAdmin(ownerAdminID uint) (*Overview, error) {
 		Scan(&result.ByInstance).Error; err != nil {
 		return nil, err
 	}
-	if err := global.APP_DB.Model(&providerModel.SnapshotSchedule{}).
+	if err := global.GetDB().Model(&providerModel.SnapshotSchedule{}).
 		Joins("JOIN providers ON providers.id = snapshot_schedules.provider_id AND providers.owner_admin_id = ?", ownerAdminID).
 		Count(&result.Schedules).Error; err != nil {
 		return nil, err

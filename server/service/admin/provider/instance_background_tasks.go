@@ -57,13 +57,13 @@ func init() {
 
 func (s *Service) CreateInstanceSyncTask(providerID, requestedBy uint, options InstanceSyncTaskOptions) (*adminModel.Task, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("id", "instance_discovery_enabled", "discovery_owner_user_id", "discovery_auto_adjust").
+	if err := global.GetDB().Select("id", "instance_discovery_enabled", "discovery_owner_user_id", "discovery_auto_adjust").
 		First(&provider, providerID).Error; err != nil {
 		return nil, fmt.Errorf("读取Provider实例同步配置失败: %w", err)
 	}
 	if !provider.InstanceDiscoveryEnabled {
 		var importedCount int64
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Where("provider_id = ? AND (is_imported = ? OR imported_at IS NOT NULL)", providerID, true).Count(&importedCount).Error; err != nil {
 			return nil, fmt.Errorf("检查历史导入实例失败: %w", err)
 		}
@@ -71,7 +71,7 @@ func (s *Service) CreateInstanceSyncTask(providerID, requestedBy uint, options I
 			return nil, common.NewError(common.CodeValidationError, "仅录入为非纯净节点的Provider可以同步实例")
 		}
 		// 升级兼容：旧版本没有持久能力字段，以已有导入实例为证据一次性回填。
-		if err := global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", providerID).
+		if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", providerID).
 			Update("instance_discovery_enabled", true).Error; err != nil {
 			return nil, fmt.Errorf("回填实例同步能力失败: %w", err)
 		}
@@ -93,7 +93,7 @@ func (s *Service) CreateInstanceSyncTask(providerID, requestedBy uint, options I
 
 func (s *Service) CreateConfiguredInstanceSyncTask(providerID, requestedBy uint) (*adminModel.Task, error) {
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("id", "instance_discovery_enabled", "discovery_owner_user_id", "discovery_auto_adjust").
+	if err := global.GetDB().Select("id", "instance_discovery_enabled", "discovery_owner_user_id", "discovery_auto_adjust").
 		First(&provider, providerID).Error; err != nil {
 		return nil, fmt.Errorf("读取Provider实例同步配置失败: %w", err)
 	}
@@ -112,7 +112,7 @@ func (s *Service) CreateOrphanCleanupTask(providerID, requestedBy uint) (*adminM
 
 func (s *Service) CreateHealthCheckTask(providerID, requestedBy uint, forceRefresh bool) (*adminModel.Task, error) {
 	var count int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", providerID).Count(&count).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", providerID).Count(&count).Error; err != nil {
 		return nil, fmt.Errorf("检查Provider失败: %w", err)
 	}
 	if count == 0 {
@@ -139,7 +139,7 @@ func (s *Service) CreateRuntimeReloadTask(providerID, requestedBy uint) (*adminM
 // the HTTP request that submitted it.
 func (s *Service) CreateDeleteTask(providerID, requestedBy uint, forceDelete bool) (*adminModel.Task, error) {
 	var count int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", providerID).Count(&count).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", providerID).Count(&count).Error; err != nil {
 		return nil, fmt.Errorf("检查Provider失败: %w", err)
 	}
 	if count == 0 {
@@ -152,7 +152,7 @@ func (s *Service) CreateTrafficMonitorToggleTask(providerID uint, enabled bool) 
 	providerTaskCreateMu.Lock()
 	defer providerTaskCreateMu.Unlock()
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("id", "owner_admin_id").First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().Select("id", "owner_admin_id").First(&provider, providerID).Error; err != nil {
 		return nil, err
 	}
 	userID, err := resolveProviderTaskUserID(provider.OwnerAdminID)
@@ -177,7 +177,7 @@ func createUniqueProviderTask(providerID, requestedBy uint, taskType string, pay
 		return nil, common.NewError(common.CodeValidationError, "后台任务参数无效")
 	}
 	var count int64
-	if err := global.APP_DB.Model(&adminModel.Task{}).
+	if err := global.GetDB().Model(&adminModel.Task{}).
 		Where("provider_id = ? AND task_type = ? AND status IN ?", providerID, taskType, []string{"pending", "processing", "running", "cancelling"}).
 		Count(&count).Error; err != nil {
 		return nil, fmt.Errorf("检查重复后台任务失败: %w", err)
@@ -214,7 +214,7 @@ func createConvergentProviderTask(providerID, requestedBy uint, taskType string,
 	// row when it eventually runs. A processing/running task may already have
 	// captured the previous configuration, so a new pending task must be queued
 	// behind it to converge rapid successive edits.
-	err := global.APP_DB.Where("provider_id = ? AND task_type = ? AND status = ?", providerID, taskType,
+	err := global.GetDB().Where("provider_id = ? AND task_type = ? AND status = ?", providerID, taskType,
 		convergentTaskReusableStatus()).Order("id DESC").First(&queued).Error
 	if err == nil {
 		return &queued, nil
@@ -246,7 +246,7 @@ func resolveProviderTaskUserID(preferred uint) (uint, error) {
 		return preferred, nil
 	}
 	var user struct{ ID uint }
-	if err := global.APP_DB.Table("users").Select("id").
+	if err := global.GetDB().Table("users").Select("id").
 		Where("user_type IN ?", []string{"admin", "super_admin"}).Order("id ASC").First(&user).Error; err != nil {
 		return 0, fmt.Errorf("未找到可记录后台任务的管理员: %w", err)
 	}
@@ -370,12 +370,12 @@ func executeProviderRuntimeReloadTask(ctx context.Context, adminTask *adminModel
 		return fmt.Errorf("刷新节点运行时连接失败: %w", err)
 	}
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
 		return fmt.Errorf("读取节点 Agent 配置失败: %w", err)
 	}
 	if !dbProvider.IsReverseAgent() {
 		var monitoring monitoringModel.MonitoringConfig
-		err := global.APP_DB.WithContext(ctx).Where("provider_id = ?", providerID).First(&monitoring).Error
+		err := global.GetDB().WithContext(ctx).Where("provider_id = ?", providerID).First(&monitoring).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && (!monitoring.AgentInstalled || monitoring.MonitoringMode != "agent")) {
 			utils.UpdateTaskProgress(adminTask.ID, 100, "节点运行时连接已刷新")
 			return nil
@@ -409,11 +409,11 @@ func executeProviderDeleteTask(ctx context.Context, adminTask *adminModel.Task) 
 	}
 
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("id", "name", "status").First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().Select("id", "name", "status").First(&provider, providerID).Error; err != nil {
 		return fmt.Errorf("读取待删除Provider失败: %w", err)
 	}
 	originalStatus := provider.Status
-	if err := global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", providerID).Update("status", "deleting").Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", providerID).Update("status", "deleting").Error; err != nil {
 		return fmt.Errorf("标记Provider删除状态失败: %w", err)
 	}
 	deletionSucceeded := false
@@ -424,7 +424,7 @@ func executeProviderDeleteTask(ctx context.Context, adminTask *adminModel.Task) 
 		// A failed/cancelled delete must not strand the node in a state that
 		// rejects every later operation. Do not recreate a Provider that was
 		// actually removed before a late cleanup error.
-		_ = global.APP_DB.Model(&providerModel.Provider{}).
+		_ = global.GetDB().Model(&providerModel.Provider{}).
 			Where("id = ? AND status = ?", providerID, "deleting").
 			Update("status", originalStatus).Error
 	}()
@@ -452,7 +452,7 @@ func waitForOtherProviderTasks(ctx context.Context, providerID, currentTaskID ui
 	// deadlock a single-worker pool, so cancel queued work first through the
 	// normal task service (which also releases reservations/transitional state).
 	var queued []adminModel.Task
-	if err := global.APP_DB.Select("id").
+	if err := global.GetDB().Select("id").
 		Where("provider_id = ? AND id <> ? AND status IN ?", providerID, currentTaskID,
 			[]string{"pending", "processing"}).
 		Find(&queued).Error; err != nil {
@@ -472,7 +472,7 @@ func waitForOtherProviderTasks(ctx context.Context, providerID, currentTaskID ui
 	defer ticker.Stop()
 	for {
 		var activeCount int64
-		if err := global.APP_DB.Model(&adminModel.Task{}).
+		if err := global.GetDB().Model(&adminModel.Task{}).
 			Where("provider_id = ? AND id <> ? AND status IN ?", providerID, currentTaskID,
 				[]string{"processing", "running", "cancelling"}).
 			Count(&activeCount).Error; err != nil {
@@ -494,7 +494,7 @@ func providerIDFromTask(adminTask *adminModel.Task) (uint, error) {
 		return 0, fmt.Errorf("任务缺少ProviderID")
 	}
 	var exists int64
-	if err := global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", *adminTask.ProviderID).Count(&exists).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", *adminTask.ProviderID).Count(&exists).Error; err != nil {
 		return 0, err
 	}
 	if exists == 0 {

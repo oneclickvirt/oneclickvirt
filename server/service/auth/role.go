@@ -23,7 +23,7 @@ func (s *RoleService) GetRoleList(req common.PageInfo) (interface{}, error) {
 	var roles []auth.Role
 	var total int64
 
-	db := global.APP_DB.Model(&auth.Role{})
+	db := global.GetDB().Model(&auth.Role{})
 
 	// 计算总数
 	if err := db.Count(&total).Error; err != nil {
@@ -47,13 +47,13 @@ func (s *RoleService) GetRoleList(req common.PageInfo) (interface{}, error) {
 func (s *RoleService) CreateRole(name, code, remark string) error {
 	// 检查角色名称是否已存在
 	var count int64
-	global.APP_DB.Model(&auth.Role{}).Where("name = ?", name).Count(&count)
+	global.GetDB().Model(&auth.Role{}).Where("name = ?", name).Count(&count)
 	if count > 0 {
 		return errors.New("角色名称已存在")
 	}
 
 	// 检查角色代码是否已存在
-	global.APP_DB.Model(&auth.Role{}).Where("code = ?", code).Count(&count)
+	global.GetDB().Model(&auth.Role{}).Where("code = ?", code).Count(&count)
 	if count > 0 {
 		return errors.New("角色代码已存在")
 	}
@@ -74,14 +74,14 @@ func (s *RoleService) CreateRole(name, code, remark string) error {
 // UpdateRole 更新角色
 func (s *RoleService) UpdateRole(roleID uint, name, code, remark string) error {
 	var role auth.Role
-	if err := global.APP_DB.First(&role, roleID).Error; err != nil {
+	if err := global.GetDB().First(&role, roleID).Error; err != nil {
 		return errors.New("角色不存在")
 	}
 
 	// 检查角色名称是否被其他角色使用
 	if name != role.Name {
 		var count int64
-		global.APP_DB.Model(&auth.Role{}).Where("name = ? AND id != ?", name, roleID).Count(&count)
+		global.GetDB().Model(&auth.Role{}).Where("name = ? AND id != ?", name, roleID).Count(&count)
 		if count > 0 {
 			return errors.New("角色名称已存在")
 		}
@@ -90,7 +90,7 @@ func (s *RoleService) UpdateRole(roleID uint, name, code, remark string) error {
 	// 检查角色代码是否被其他角色使用
 	if code != role.Code {
 		var count int64
-		global.APP_DB.Model(&auth.Role{}).Where("code = ? AND id != ?", code, roleID).Count(&count)
+		global.GetDB().Model(&auth.Role{}).Where("code = ? AND id != ?", code, roleID).Count(&count)
 		if count > 0 {
 			return errors.New("角色代码已存在")
 		}
@@ -102,19 +102,19 @@ func (s *RoleService) UpdateRole(roleID uint, name, code, remark string) error {
 		"remark": remark,
 	}
 
-	return global.APP_DB.Model(&role).Updates(updates).Error
+	return global.GetDB().Model(&role).Updates(updates).Error
 }
 
 // DeleteRole 删除角色
 func (s *RoleService) DeleteRole(roleID uint) error {
 	var role auth.Role
-	if err := global.APP_DB.First(&role, roleID).Error; err != nil {
+	if err := global.GetDB().First(&role, roleID).Error; err != nil {
 		return errors.New("角色不存在")
 	}
 
 	// 检查角色是否有关联的用户
 	var userCount int64
-	global.APP_DB.Model(&user.User{}).Where("role_id = ?", roleID).Count(&userCount)
+	global.GetDB().Model(&user.User{}).Where("role_id = ?", roleID).Count(&userCount)
 	if userCount > 0 {
 		return errors.New("角色还有关联的用户，无法删除")
 	}
@@ -128,7 +128,7 @@ func (s *RoleService) DeleteRole(roleID uint) error {
 // GetRoleByID 根据ID获取角色
 func (s *RoleService) GetRoleByID(roleID uint) (*auth.Role, error) {
 	var role auth.Role
-	if err := global.APP_DB.First(&role, roleID).Error; err != nil {
+	if err := global.GetDB().First(&role, roleID).Error; err != nil {
 		return nil, errors.New("角色不存在")
 	}
 	return &role, nil
@@ -137,7 +137,7 @@ func (s *RoleService) GetRoleByID(roleID uint) (*auth.Role, error) {
 // GetAllRoles 获取所有角色（不分页）
 func (s *RoleService) GetAllRoles() ([]auth.Role, error) {
 	var roles []auth.Role
-	if err := global.APP_DB.Find(&roles).Error; err != nil {
+	if err := global.GetDB().Find(&roles).Error; err != nil {
 		return nil, err
 	}
 	return roles, nil

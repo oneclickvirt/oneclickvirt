@@ -99,7 +99,7 @@ func GetSystemImageList(c *gin.Context) {
 	status := c.Query("status")
 	search := c.Query("search")
 
-	db := global.APP_DB.Model(&systemModel.SystemImage{})
+	db := global.GetDB().Model(&systemModel.SystemImage{})
 
 	// 应用过滤条件
 	if providerType != "" {
@@ -181,7 +181,7 @@ func SyncSystemImages(c *gin.Context) {
 }
 
 func findDuplicateSystemImage(candidate systemModel.SystemImage, excludeID uint) (string, error) {
-	db := global.APP_DB.Select("id", "name", "provider_type", "instance_type", "architecture", "os_type", "os_version", "url").
+	db := global.GetDB().Select("id", "name", "provider_type", "instance_type", "architecture", "os_type", "os_version", "url").
 		Where("provider_type = ? AND instance_type = ? AND architecture = ?",
 			candidate.ProviderType, candidate.InstanceType, candidate.Architecture)
 	if excludeID > 0 {
@@ -245,7 +245,7 @@ func CreateSystemImage(c *gin.Context) {
 
 	// 检查镜像名称是否已存在
 	var existingImage systemModel.SystemImage
-	if err := global.APP_DB.Where("name = ? AND provider_type = ? AND instance_type = ? AND architecture = ?",
+	if err := global.GetDB().Where("name = ? AND provider_type = ? AND instance_type = ? AND architecture = ?",
 		req.Name, req.ProviderType, req.InstanceType, req.Architecture).First(&existingImage).Error; err == nil {
 		common.ResponseWithError(c, common.NewError(common.CodeConflict, "该镜像名称已存在"))
 		return
@@ -325,7 +325,7 @@ func UpdateSystemImage(c *gin.Context) {
 
 	// 查找系统镜像
 	var image systemModel.SystemImage
-	if err := global.APP_DB.First(&image, id).Error; err != nil {
+	if err := global.GetDB().First(&image, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			common.ResponseWithError(c, common.NewError(common.CodeNotFound, "系统镜像不存在"))
 		} else {
@@ -384,7 +384,7 @@ func UpdateSystemImage(c *gin.Context) {
 		common.ResponseWithError(c, common.NewError(common.CodeConflict, duplicateMessage))
 		return
 	}
-	if err := global.APP_DB.Where("name = ? AND provider_type = ? AND instance_type = ? AND architecture = ? AND id <> ?",
+	if err := global.GetDB().Where("name = ? AND provider_type = ? AND instance_type = ? AND architecture = ? AND id <> ?",
 		finalName, finalProviderType, finalInstanceType, finalArchitecture, image.ID).First(&duplicate).Error; err == nil {
 		common.ResponseWithError(c, common.NewError(common.CodeConflict, "该镜像名称已存在"))
 		return
@@ -439,7 +439,7 @@ func UpdateSystemImage(c *gin.Context) {
 	}
 	updates["updated_at"] = time.Now()
 
-	if err := global.APP_DB.Model(&image).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Model(&image).Updates(updates).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
@@ -468,7 +468,7 @@ func DeleteSystemImage(c *gin.Context) {
 
 	// 查找系统镜像
 	var image systemModel.SystemImage
-	if err := global.APP_DB.First(&image, id).Error; err != nil {
+	if err := global.GetDB().First(&image, id).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			common.ResponseWithError(c, common.NewError(common.CodeNotFound, "系统镜像不存在"))
 		} else {
@@ -511,7 +511,7 @@ func BatchDeleteSystemImages(c *gin.Context) {
 		return
 	}
 
-	if err := global.APP_DB.Where("id IN ?", req.IDs).Delete(&systemModel.SystemImage{}).Error; err != nil {
+	if err := global.GetDB().Where("id IN ?", req.IDs).Delete(&systemModel.SystemImage{}).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
@@ -542,7 +542,7 @@ func BatchUpdateSystemImageStatus(c *gin.Context) {
 		return
 	}
 
-	if err := global.APP_DB.Model(&systemModel.SystemImage{}).Where("id IN ?", req.IDs).
+	if err := global.GetDB().Model(&systemModel.SystemImage{}).Where("id IN ?", req.IDs).
 		Updates(map[string]interface{}{
 			"status":     req.Status,
 			"updated_at": time.Now(),
@@ -622,14 +622,14 @@ func validateImageURL(providerType, instanceType, url string) error {
 		}
 	case "qemu":
 		if instanceType == "vm" && !strings.HasSuffix(cleanURL, ".qcow2") {
-			return fmt.Errorf("QEMU虚拟机镜像地址必须是.qcow2文件")
+			return fmt.Errorf("QEMU当前仅支持.qcow2磁盘镜像，ISO安装镜像请使用Proxmox installer provider")
 		}
 		if instanceType == "container" && !hasAnyImageSuffix(cleanURL, ".tar.xz", ".tar.zst") {
 			return fmt.Errorf("QEMU/LXC容器镜像地址必须是.tar.xz或.tar.zst文件")
 		}
 	case "kubevirt":
 		if instanceType == "vm" && !strings.HasSuffix(cleanURL, ".qcow2") {
-			return fmt.Errorf("KubeVirt虚拟机镜像地址必须是.qcow2文件")
+			return fmt.Errorf("KubeVirt当前仅支持.qcow2磁盘镜像，ISO安装镜像请使用Proxmox installer provider")
 		}
 		if instanceType == "container" && !strings.HasSuffix(cleanURL, ".tar.gz") {
 			return fmt.Errorf("KubeVirt容器镜像归档地址必须是.tar.gz文件")

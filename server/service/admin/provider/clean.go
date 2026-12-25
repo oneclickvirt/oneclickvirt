@@ -49,7 +49,7 @@ func (s *Service) deleteProviderWithTaskContext(ctx context.Context, providerID 
 
 	// 检查Provider是否存在
 	var existingProvider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&existingProvider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&existingProvider, providerID).Error; err != nil {
 		return fmt.Errorf("提供商不存在")
 	}
 
@@ -60,7 +60,7 @@ func (s *Service) deleteProviderWithTaskContext(ctx context.Context, providerID 
 
 		// 获取所有非删除状态的实例
 		var instances []providerModel.Instance
-		global.APP_DB.WithContext(ctx).Where("provider_id = ? AND status != ?", providerID, "deleted").
+		global.GetDB().WithContext(ctx).Where("provider_id = ? AND status != ?", providerID, "deleted").
 			Find(&instances)
 
 		if len(instances) > 0 {
@@ -154,7 +154,7 @@ func (s *Service) deleteProviderWithTaskContext(ctx context.Context, providerID 
 		// 强制删除模式：仅清理数据库，不触碰宿主机
 		// ==========================================
 		var instanceCount int64
-		global.APP_DB.WithContext(ctx).Model(&providerModel.Instance{}).
+		global.GetDB().WithContext(ctx).Model(&providerModel.Instance{}).
 			Where("provider_id = ?", providerID).
 			Count(&instanceCount)
 		if instanceCount > 0 {
@@ -163,7 +163,7 @@ func (s *Service) deleteProviderWithTaskContext(ctx context.Context, providerID 
 				zap.Int64("instanceCount", instanceCount))
 		}
 		var egressBindingCount int64
-		if err := global.APP_DB.WithContext(ctx).Model(&monitoring.EgressDesiredBinding{}).
+		if err := global.GetDB().WithContext(ctx).Model(&monitoring.EgressDesiredBinding{}).
 			Where("provider_id = ?", providerID).Count(&egressBindingCount).Error; err != nil {
 			return fmt.Errorf("检查Provider出口绑定失败: %w", err)
 		}
@@ -179,7 +179,7 @@ func (s *Service) deleteProviderWithTaskContext(ctx context.Context, providerID 
 		// provider-local policy routes, nftables rules and managed tunnels before
 		// deleting controller desired state. Any failure aborts normal deletion;
 		// force deletion remains the explicit database-only escape hatch.
-		if err := agentService.NewInstanceEgressService(global.APP_DB).
+		if err := agentService.NewInstanceEgressService(global.GetDB()).
 			CleanupProviderEgress(ctx, providerID); err != nil {
 			return fmt.Errorf("清理Provider宿主机出口状态失败: %w。请恢复Agent后重试，或使用强制删除并手动清理宿主机规则", err)
 		}
@@ -196,12 +196,12 @@ func (s *Service) deleteProviderWithTaskContext(ctx context.Context, providerID 
 
 	// 获取所有关联的实例ID（包括软删除的）
 	var instanceIDs []uint
-	global.APP_DB.WithContext(ctx).Unscoped().Model(&providerModel.Instance{}).
+	global.GetDB().WithContext(ctx).Unscoped().Model(&providerModel.Instance{}).
 		Where("provider_id = ?", providerID).
 		Pluck("id", &instanceIDs)
 
 	var controllerPortIDs []uint
-	if err := global.APP_DB.WithContext(ctx).Model(&providerModel.Port{}).
+	if err := global.GetDB().WithContext(ctx).Model(&providerModel.Port{}).
 		Where("provider_id = ? AND mapping_type = ?", providerID, "controller").
 		Pluck("id", &controllerPortIDs).Error; err != nil {
 		global.APP_LOG.Warn("查询Provider控制端端口转发失败",
@@ -213,7 +213,7 @@ func (s *Service) deleteProviderWithTaskContext(ctx context.Context, providerID 
 	}
 
 	var providerDomains []domainModel.Domain
-	if err := global.APP_DB.WithContext(ctx).Where("provider_id = ?", providerID).Find(&providerDomains).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).Where("provider_id = ?", providerID).Find(&providerDomains).Error; err != nil {
 		global.APP_LOG.Warn("查询Provider域名绑定失败",
 			zap.Uint("providerID", providerID),
 			zap.Error(err))
@@ -501,7 +501,7 @@ func (s *Service) batchCleanupProviderTrafficData(providerID uint, instanceIDs [
 		zap.Uint("providerID", providerID))
 
 	// 3. 删除Provider的pmacct监控记录（停止后续采集）
-	monitorResult := global.APP_DB.Unscoped().Where("provider_id = ?", providerID).
+	monitorResult := global.GetDB().Unscoped().Where("provider_id = ?", providerID).
 		Delete(&monitoring.PmacctMonitor{})
 	if monitorResult.Error != nil {
 		global.APP_LOG.Error("删除Provider pmacct监控记录失败",
@@ -514,7 +514,7 @@ func (s *Service) batchCleanupProviderTrafficData(providerID uint, instanceIDs [
 	}
 
 	// 4. 删除Provider的Agent监控记录
-	agentResult := global.APP_DB.Unscoped().Where("provider_id = ?", providerID).
+	agentResult := global.GetDB().Unscoped().Where("provider_id = ?", providerID).
 		Delete(&monitoring.AgentMonitor{})
 	if agentResult.Error != nil {
 		global.APP_LOG.Error("删除Provider Agent监控记录失败",
@@ -527,7 +527,7 @@ func (s *Service) batchCleanupProviderTrafficData(providerID uint, instanceIDs [
 	}
 
 	// 5. 删除Provider的资源指标记录
-	metricResult := global.APP_DB.Unscoped().Where("provider_id = ?", providerID).
+	metricResult := global.GetDB().Unscoped().Where("provider_id = ?", providerID).
 		Delete(&monitoring.ResourceMetric{})
 	if metricResult.Error != nil {
 		global.APP_LOG.Error("删除Provider资源指标记录失败",

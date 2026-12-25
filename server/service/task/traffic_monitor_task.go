@@ -49,7 +49,7 @@ func CreateTrafficMonitorTask(providerID uint, operation string, userID uint) (*
 	}
 
 	var activeCount int64
-	if err := global.APP_DB.Model(&adminModel.Task{}).
+	if err := global.GetDB().Model(&adminModel.Task{}).
 		Where("provider_id = ? AND task_type IN ? AND status IN ?", providerID,
 			[]string{"traffic-monitor-enable", "traffic-monitor-disable", "traffic-monitor-detect"},
 			[]string{"pending", "processing", "running", "cancelling"}).
@@ -67,15 +67,15 @@ func CreateTrafficMonitorTask(providerID uint, operation string, userID uint) (*
 		Progress:   0,
 		Message:    "任务已创建，等待执行",
 	}
-	if err := global.APP_DB.Create(trafficTask).Error; err != nil {
+	if err := global.GetDB().Create(trafficTask).Error; err != nil {
 		return nil, nil, err
 	}
 	created, err := createTrafficMonitorAdminTask(providerID, trafficTask.ID, operation, userID)
 	if err != nil {
-		_ = global.APP_DB.Model(trafficTask).Updates(map[string]interface{}{"status": "failed", "message": err.Error()}).Error
+		_ = global.GetDB().Model(trafficTask).Updates(map[string]interface{}{"status": "failed", "message": err.Error()}).Error
 		return nil, nil, err
 	}
-	_ = global.APP_DB.Model(trafficTask).Update("admin_task_id", created.ID).Error
+	_ = global.GetDB().Model(trafficTask).Update("admin_task_id", created.ID).Error
 	return trafficTask, created, nil
 }
 
@@ -99,7 +99,7 @@ func createTrafficMonitorAdminTask(providerID uint, trafficTaskID uint, operatio
 		IsForceStoppable:  true,
 		StatusMessage:     "trafficMonitor.pending",
 	}
-	if err := global.APP_DB.Create(task).Error; err != nil {
+	if err := global.GetDB().Create(task).Error; err != nil {
 		return nil, err
 	}
 	if global.APP_SCHEDULER != nil {
@@ -121,7 +121,7 @@ func (s *TaskService) executeTrafficMonitorTask(ctx context.Context, task *admin
 	}
 
 	utils.UpdateTaskProgress(task.ID, 5, "trafficMonitor.taskStarted")
-	_ = global.APP_DB.Model(&adminModel.TrafficMonitorTask{}).
+	_ = global.GetDB().Model(&adminModel.TrafficMonitorTask{}).
 		Where("id = ?", data.TrafficMonitorTaskID).
 		Update("admin_task_id", task.ID).Error
 
@@ -147,7 +147,7 @@ func (s *TaskService) executeTrafficMonitorTask(ctx context.Context, task *admin
 	}
 
 	var trafficTask adminModel.TrafficMonitorTask
-	if err := global.APP_DB.First(&trafficTask, data.TrafficMonitorTaskID).Error; err == nil {
+	if err := global.GetDB().First(&trafficTask, data.TrafficMonitorTaskID).Error; err == nil {
 		if trafficTask.Status == "failed" {
 			return fmt.Errorf("%s", trafficTask.ErrorMsg)
 		}
@@ -170,7 +170,7 @@ func mirrorTrafficMonitorTaskProgress(ctx context.Context, adminTaskID uint, tra
 			return
 		case <-ticker.C:
 			var trafficTask adminModel.TrafficMonitorTask
-			if err := global.APP_DB.Select("progress", "message", "status", "error_msg").First(&trafficTask, trafficTaskID).Error; err != nil {
+			if err := global.GetDB().Select("progress", "message", "status", "error_msg").First(&trafficTask, trafficTaskID).Error; err != nil {
 				continue
 			}
 			progress := trafficTask.Progress

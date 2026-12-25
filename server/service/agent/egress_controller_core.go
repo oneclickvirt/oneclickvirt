@@ -131,12 +131,13 @@ func egressMasterKey() ([]byte, error) {
 		}
 		return key, nil
 	}
-	if strings.TrimSpace(global.APP_JWT_SECRET) == "" {
+	jwtSecret := global.GetJWTSecret()
+	if strings.TrimSpace(jwtSecret) == "" {
 		return nil, fmt.Errorf("托管出口密钥加密不可用，请配置ONECLICKVIRT_EGRESS_MASTER_KEY")
 	}
 	// Compatibility fallback for existing installations. A dedicated egress
 	// key is preferred because rotating APP_JWT_SECRET invalidates this derivation.
-	digest := sha256.Sum256([]byte("oneclickvirt-egress-master-v1\x00" + global.APP_JWT_SECRET))
+	digest := sha256.Sum256([]byte("oneclickvirt-egress-master-v1\x00" + jwtSecret))
 	return digest[:], nil
 }
 

@@ -23,7 +23,7 @@ type instanceTrafficAccess struct {
 
 func ensureUserCanViewInstanceTraffic(userID, instanceID uint) error {
 	var access instanceTrafficAccess
-	tx := global.APP_DB.Table("instances").
+	tx := global.GetDB().Table("instances").
 		Select("instances.user_id, COALESCE(providers.traffic_quota_visible, 1) AS traffic_quota_visible").
 		Joins("LEFT JOIN providers ON providers.id = instances.provider_id").
 		Where("instances.id = ?", instanceID).

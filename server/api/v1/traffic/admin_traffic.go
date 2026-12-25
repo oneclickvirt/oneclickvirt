@@ -3,7 +3,6 @@ package traffic
 import (
 	"fmt"
 	"strconv"
-	"time"
 
 	"oneclickvirt/global"
 	"oneclickvirt/middleware"
@@ -26,7 +25,7 @@ func (api *AdminTrafficAPI) checkProviderOwnership(c *gin.Context, providerID ui
 		return true // 超级管理员
 	}
 	var count int64
-	global.APP_DB.Model(&providerModel.Provider{}).
+	global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ? AND owner_admin_id = ?", providerID, ownerAdminID).
 		Count(&count)
 	return count > 0
@@ -41,7 +40,7 @@ func (api *AdminTrafficAPI) checkUserOwnership(c *gin.Context, userID uint) bool
 		return true
 	}
 	var count int64
-	err := global.APP_DB.Table("instances").
+	err := global.GetDB().Table("instances").
 		Joins("INNER JOIN providers ON providers.id = instances.provider_id").
 		Where("instances.user_id = ? AND instances.deleted_at IS NULL AND providers.owner_admin_id = ?", userID, ownerAdminID).
 		Count(&count).Error
@@ -63,7 +62,7 @@ func (api *AdminTrafficAPI) checkUsersOwnership(c *gin.Context, userIDs []uint) 
 		return false
 	}
 	var ownedIDs []uint
-	err := global.APP_DB.Table("instances").
+	err := global.GetDB().Table("instances").
 		Joins("INNER JOIN providers ON providers.id = instances.provider_id").
 		Where("instances.user_id IN ? AND instances.deleted_at IS NULL AND providers.owner_admin_id = ?", userIDs, ownerAdminID).
 		Distinct("instances.user_id").
@@ -429,9 +428,6 @@ func (api *AdminTrafficAPI) BatchSyncUserTraffic(c *gin.Context) {
 	// 远程采集和流量检查必须在事务外异步执行，避免阻塞HTTP请求和持有数据库锁。
 	syncTrigger := trafficmanual.NewSyncService()
 	syncTrigger.TriggerUsersTrafficSync(userIDs, "管理员批量手动触发")
-	go func() {
-		_ = syncTrigger.Shutdown(30 * time.Minute)
-	}()
 
 	common.ResponseSuccess(c, map[string]interface{}{
 		"user_ids": userIDs,

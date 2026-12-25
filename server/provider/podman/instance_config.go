@@ -182,7 +182,7 @@ func (p *PodmanProvider) configureInstanceSSHPassword(ctx context.Context, confi
 	global.APP_LOG.Info("Podman容器SSH密码配置成功",
 		zap.String("instanceName", config.Name))
 
-	if dbErr := global.APP_DB.Model(&providerModel.Instance{}).
+	if dbErr := global.GetDB().Model(&providerModel.Instance{}).
 		Where("name = ? AND provider_id = ?", config.Name, p.config.ID).
 		Update("password", password).Error; dbErr != nil {
 		global.APP_LOG.Warn("更新实例密码到数据库失败",
@@ -240,12 +240,12 @@ func (p *PodmanProvider) getContainerPrivateIP(containerName string) (string, er
 // initializePmacctMonitoring 初始化流量监控
 func (p *PodmanProvider) initializePmacctMonitoring(ctx context.Context, config provider.InstanceConfig) error {
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
 		return fmt.Errorf("查找provider记录失败: %w", err)
 	}
 
 	var instance providerModel.Instance
-	if err := global.APP_DB.Where("name = ? AND provider_id = ?", config.Name, p.config.ID).First(&instance).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND provider_id = ?", config.Name, p.config.ID).First(&instance).Error; err != nil {
 		return fmt.Errorf("查找实例记录失败: %w", err)
 	}
 

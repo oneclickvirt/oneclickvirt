@@ -128,13 +128,13 @@ func GetFilteredSystemImages(c *gin.Context) {
 
 // GetProviderCapabilities 获取Provider能力信息
 // @Summary 获取Provider能力信息
-// @Description 获取指定Provider支持的实例类型和架构信息
+// @Description 获取指定Provider支持的实例类型、guest profile 与宿主能力。hostCapabilities 由 Agent 或主控远程探测提供，source 与 observedAt 标识来源和时间。
 // @Tags 用户管理
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path uint true "Provider ID"
-// @Success 200 {object} common.Response{data=object} "获取成功"
+// @Success 200 {object} common.Response{data=common.ProviderCapabilitiesResponse} "获取成功"
 // @Failure 400 {object} common.Response "参数错误"
 // @Failure 401 {object} common.Response "用户未登录"
 // @Failure 500 {object} common.Response "服务器内部错误"
@@ -196,7 +196,7 @@ func GetProviderGPUs(c *gin.Context) {
 	}
 
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("id, type, gpu_enabled, gpu_info").
+	if err := global.GetDB().Select("id, type, gpu_enabled, gpu_info").
 		Where("id = ? AND (type = ? OR type = ?)", uint(id), "lxd", "incus").
 		First(&provider).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider 不存在或非 lxd/incus 类型，不支持GPU直通"))

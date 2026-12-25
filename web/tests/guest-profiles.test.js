@@ -1,0 +1,80 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import {
+  filterGuestImages,
+  isGuestImageSelectable,
+  kernelVersionAtLeast
+} from '../src/utils/guest-profiles.js'
+
+const image = {
+  id: 1,
+  osType: 'ios',
+  instanceType: 'container',
+  architecture: 'arm64',
+  minDiskMB: 40960
+}
+
+const capabilities = (overrides = {}) => ({
+  guestProfiles: [{
+    osType: 'ios',
+    instanceType: 'container',
+    guestArchitectures: ['arm64'],
+    needSeccompUnconfined: true,
+    minDiskMB: 40960,
+    minKernelVersion: '5.13',
+    requiresKnownHost: true
+  }],
+  hostCapabilities: {
+    architecture: 'aarch64',
+    kernelVersion: '6.8.0-1014-azure',
+    seccompUnconfined: true,
+    availableDiskMB: 51200,
+    source: 'agent',
+    ...overrides
+  }
+})
+
+test('kernel version comparison accepts vendor suffixes and newer releases', () => {
+  assert.equal(kernelVersionAtLeast('5.13.0-android12', '5.13'), true)
+  assert.equal(kernelVersionAtLeast('6.8.0-1014-azure', '5.13'), true)
+  assert.equal(kernelVersionAtLeast('5.12.19', '5.13'), false)
+  assert.equal(kernelVersionAtLeast('', '5.13'), false)
+  assert.equal(kernelVersionAtLeast('unknown', '5.13'), false)
+})
+
+test('iDroid image selection checks kernel and probed free disk', () => {
+  assert.equal(isGuestImageSelectable(image, capabilities()), true)
+  assert.equal(isGuestImageSelectable(image, capabilities({ kernelVersion: '5.12.19' })), false)
+  assert.equal(isGuestImageSelectable(image, capabilities({ kernelVersion: '' })), false)
+  assert.equal(isGuestImageSelectable(image, capabilities({ availableDiskMB: 40959 })), false)
+  assert.equal(isGuestImageSelectable(image, capabilities({ availableDiskMB: 0 })), false)
+  assert.deepEqual(filterGuestImages([image], capabilities({ availableDiskMB: 40959 })), [])
+})
+
+test('legacy guest profiles remain selectable when optional host probes are absent', () => {
+  const legacyImage = { osType: 'android', instanceType: 'container', architecture: 'amd64' }
+  const legacyCapabilities = {
+    guestProfiles: [{
+      osType: 'android',
+      instanceType: 'container',
+      guestArchitectures: ['amd64', 'arm64'],
+      needBinder: true
+    }]
+  }
+  assert.equal(isGuestImageSelectable(legacyImage, legacyCapabilities), true)
+})
+
+test('VM image visibility does not depend on free space on the host root filesystem', () => {
+  const vmImage = { osType: 'macos', instanceType: 'vm', architecture: 'amd64' }
+  const vmCapabilities = {
+    guestProfiles: [{
+      osType: 'macos',
+      instanceType: 'vm',
+      guestArchitectures: ['amd64'],
+      minDiskMB: 51200
+    }],
+    hostCapabilities: { architecture: 'amd64', availableDiskMB: 1024 }
+  }
+  assert.equal(isGuestImageSelectable(vmImage, vmCapabilities), true)
+})

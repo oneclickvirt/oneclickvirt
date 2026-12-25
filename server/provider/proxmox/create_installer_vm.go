@@ -21,6 +21,11 @@ func isProxmoxInstallerImageURL(imageURL string) bool {
 	return strings.Contains(cleanURL, ".iso") && !strings.HasSuffix(cleanURL, ".qcow2")
 }
 
+func isProxmoxMacOSInstallerImageURL(imageURL string) bool {
+	cleanURL := strings.ToLower(strings.TrimSpace(strings.Split(imageURL, "?")[0]))
+	return strings.Contains(cleanURL, "macos") || strings.Contains(cleanURL, "mac-os") || strings.Contains(cleanURL, "osx")
+}
+
 func (p *ProxmoxProvider) shouldForceSSHForInstaller(ctx context.Context, config *provider.InstanceConfig) bool {
 	if config == nil || config.InstanceType != "vm" || config.CopyMode {
 		return false
@@ -44,24 +49,27 @@ func (p *ProxmoxProvider) shouldForceSSHForInstaller(ctx context.Context, config
 }
 
 func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, config provider.InstanceConfig, imageURL string, useCDN bool, updateProgress func(int, string)) error {
-	updateProgress(20, "准备安装镜像...")
-	isoPath, isoFileName, err := p.prepareInstallerISO(imageURL, config.Image, useCDN)
-	if err != nil {
-		return err
-	}
-
-	updateProgress(35, "获取系统架构和KVM支持...")
+	macOSInstaller := isProxmoxMacOSInstallerImageURL(imageURL)
+	updateProgress(20, "获取系统架构和KVM支持...")
 	systemArchOutput, err := p.sshClient.Execute("uname -m")
 	if err != nil {
 		return fmt.Errorf("获取系统架构失败: %v", err)
 	}
 	systemArch := strings.TrimSpace(systemArchOutput)
+	normalizedArch := utils.NormalizeArchitecture(systemArch)
 	kvmFlag := "--kvm 1"
 	cpuType := "host"
 	kvmOutput, _ := p.sshClient.Execute("[ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] && echo 'kvm_available' || echo 'kvm_unavailable'")
-	if strings.TrimSpace(kvmOutput) != "kvm_available" {
+	kvmAvailableNow := strings.TrimSpace(kvmOutput) == "kvm_available"
+	if macOSInstaller && normalizedArch != "amd64" {
+		return fmt.Errorf("Proxmox macOS 安装镜像仅支持 amd64/x86_64 宿主，当前架构为 %s", systemArch)
+	}
+	if macOSInstaller && !kvmAvailableNow {
+		return fmt.Errorf("Proxmox macOS 安装镜像需要可读写的 /dev/kvm，当前宿主不支持硬件虚拟化")
+	}
+	p.kvmUnavailable = !kvmAvailableNow
+	if !kvmAvailableNow {
 		kvmFlag = "--kvm 0"
-		p.kvmUnavailable = true
 		switch systemArch {
 		case "aarch64", "armv7l", "armv8", "armv8l":
 			cpuType = "max"
@@ -71,9 +79,20 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 			cpuType = "qemu64"
 		}
 	}
+	if macOSInstaller {
+		// macOS requires an Intel-compatible CPU model. The OpenCore EFI
+		// bundled in the installer is booted through the OVMF/q35 path below.
+		cpuType = "cputype=Penryn"
+	}
+
+	updateProgress(30, "准备安装镜像...")
+	isoPath, isoFileName, err := p.prepareInstallerISO(imageURL, config.Image, useCDN)
+	if err != nil {
+		return err
+	}
 
 	kvmAvailable := !p.kvmUnavailable
-	if err := global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", p.config.ID).Update("pve_kvm_available", &kvmAvailable).Error; err != nil {
+	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", p.config.ID).Update("pve_kvm_available", &kvmAvailable).Error; err != nil {
 		global.APP_LOG.Warn("更新KVM可用性状态失败", zap.Error(err))
 	}
 
@@ -92,7 +111,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	}
 
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", p.config.ID).First(&providerRecord).Error; err != nil {
 		global.APP_LOG.Warn("获取Provider记录失败，使用默认存储", zap.Error(err))
 	}
 	storage := providerRecord.StoragePool
@@ -110,6 +129,10 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		"qm create %d --onboot 1 --agent 0 --cores %s --sockets 1 --cpu %s --memory %s --net0 %s --ostype %s --name %s %s",
 		vmid, cpuFormatted, cpuType, memoryFormatted, shellSingleQuote(net0Config), shellSingleQuote(ostype), shellSingleQuote(config.Name), kvmFlag,
 	)
+	if macOSInstaller {
+		createCmd += fmt.Sprintf(" --machine q35 --bios ovmf --scsihw virtio-scsi-pci --vga virtio --efidisk0 %s",
+			shellSingleQuote(fmt.Sprintf("%s:1,efitype=4m,pre-enrolled-keys=0", storage)))
+	}
 	if _, err := p.sshClient.Execute(createCmd); err != nil {
 		return fmt.Errorf("创建安装型虚拟机失败: %v", err)
 	}

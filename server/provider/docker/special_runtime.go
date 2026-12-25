@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -67,6 +68,8 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 		err = d.createDockerWindowsRuntime(config, specialImage, networkFlags, updateProgress)
 	case "android":
 		err = d.createDockerAndroidRuntime(config, specialImage, networkFlags, updateProgress)
+	case "ios":
+		err = d.createDockerIOSRuntime(config, specialImage, networkFlags, updateProgress)
 	case "macos":
 		err = d.createDockerMacOSRuntime(config, specialImage, networkFlags, updateProgress)
 	default:
@@ -89,8 +92,8 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 
 	if privateIP, err := d.getContainerPrivateIP(config.Name); err == nil && privateIP != "" {
 		var instance providerModel.Instance
-		if err := global.APP_DB.Where("name = ? AND provider_id = ?", config.Name, d.config.ID).First(&instance).Error; err == nil {
-			if err := global.APP_DB.Model(&instance).Update("private_ip", privateIP).Error; err == nil {
+		if err := global.GetDB().Where("name = ? AND provider_id = ?", config.Name, d.config.ID).First(&instance).Error; err == nil {
+			if err := global.GetDB().Model(&instance).Update("private_ip", privateIP).Error; err == nil {
 				global.APP_LOG.Debug("已更新特殊 Docker 实例内网IP",
 					zap.String("instanceName", config.Name),
 					zap.String("privateIP", privateIP))
@@ -128,6 +131,8 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 			return &dockerSpecialRuntimeImage{Kind: "windows", Image: "dockurr/windows:latest", Version: tag}, true
 		case "redroid/redroid":
 			return &dockerSpecialRuntimeImage{Kind: "android", Image: "redroid/redroid:" + tag, Version: tag}, true
+		case "ghcr.io/tiann/idroid":
+			return &dockerSpecialRuntimeImage{Kind: "ios", Image: "ghcr.io/tiann/idroid:" + tag, Version: tag}, true
 		case "dockurr/macos":
 			return &dockerSpecialRuntimeImage{Kind: "macos", Image: "dockurr/macos:latest", Version: tag}, true
 		}
@@ -146,6 +151,12 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 			tag = "11.0.0-latest"
 		}
 		return &dockerSpecialRuntimeImage{Kind: "android", Image: "redroid/redroid:" + tag, Version: tag}, true
+	case strings.HasPrefix(candidateImage, "idroid-"):
+		tag := strings.TrimPrefix(candidateImage, "idroid-")
+		if tag == "" {
+			tag = "latest"
+		}
+		return &dockerSpecialRuntimeImage{Kind: "ios", Image: "ghcr.io/tiann/idroid:" + tag, Version: tag}, true
 	case strings.HasPrefix(candidateImage, "macos-"):
 		version := strings.TrimPrefix(candidateImage, "macos-")
 		if version == "" {
@@ -217,7 +228,233 @@ func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConf
 	if err != nil {
 		return fmt.Errorf("创建Android容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
 	}
+	if err := d.startAndroidWebConsole(config, image, adbPort); err != nil {
+		return fmt.Errorf("Android浏览器控制台启动失败: %w", err)
+	}
 	return nil
+}
+
+const defaultAndroidWebConsoleImage = "shmayro/scrcpy-web:latest"
+
+func androidWebContainerName(instanceName string) string {
+	name := strings.Trim(instanceName, "-") + "-web"
+	if len(name) > 63 {
+		name = strings.TrimRight(name[:63], "-")
+	}
+	return name
+}
+
+func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, adbPort int) error {
+	if strings.EqualFold(strings.TrimSpace(config.Metadata["disable_web_console"]), "true") {
+		return fmt.Errorf("已显式禁用 Android Web Console")
+	}
+	webImage := strings.TrimSpace(config.Metadata["web_console_image"])
+	if webImage == "" {
+		webImage = defaultAndroidWebConsoleImage
+	}
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(webImage)), 30*time.Minute); err != nil {
+		return fmt.Errorf("拉取 Web Console 镜像 %s 失败: %w; output: %s", webImage, err, utils.TruncateString(output, 1200))
+	}
+
+	containerName := androidWebContainerName(config.Name)
+	cleanup := fmt.Sprintf("%s rm -f %s >/dev/null 2>&1 || true", d.runtime.CLI, shellSingleQuote(containerName))
+	if _, err := d.sshClient.ExecuteWithTimeout(cleanup, 30*time.Second); err != nil {
+		return fmt.Errorf("清理旧 Android Web Console 容器失败: %w", err)
+	}
+	inspectNetwork := fmt.Sprintf("%s inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' %s", d.runtime.CLI, shellSingleQuote(config.Name))
+	networkOutput, err := d.sshClient.ExecuteWithTimeout(inspectNetwork, 30*time.Second)
+	if err != nil || strings.TrimSpace(networkOutput) == "" {
+		return fmt.Errorf("无法读取 Android 容器网络: %v; output: %s", err, utils.TruncateString(networkOutput, 800))
+	}
+	networkName := strings.Fields(networkOutput)[0]
+	inspectIP := fmt.Sprintf("%s inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' %s", d.runtime.CLI, shellSingleQuote(config.Name))
+	ipOutput, err := d.sshClient.ExecuteWithTimeout(inspectIP, 30*time.Second)
+	if err != nil || strings.TrimSpace(ipOutput) == "" {
+		return fmt.Errorf("无法读取 Android 容器内网地址: %v; output: %s", err, utils.TruncateString(ipOutput, 800))
+	}
+	androidIP := strings.Fields(ipOutput)[0]
+	basePort := 18000
+	if parsed, parseErr := strconv.Atoi(strings.TrimSpace(config.Metadata["web_console_port_base"])); parseErr == nil && parsed >= 1024 && parsed <= 64000 {
+		basePort = parsed
+	}
+	allocatePort := fmt.Sprintf("for p in $(seq %d %d); do if ! (ss -ltn 2>/dev/null || true) | awk '{print $4}' | grep -Eq \":.${p}$|:${p}$\"; then echo $p; break; fi; done", basePort, basePort+199)
+	portOutput, err := d.sshClient.ExecuteWithTimeout(allocatePort, 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("分配 Web Console 端口失败: %w", err)
+	}
+	webPort, err := strconv.Atoi(strings.TrimSpace(portOutput))
+	if err != nil || webPort < 1 || webPort > 65535 {
+		return fmt.Errorf("Web Console 端口分配结果无效: %q", portOutput)
+	}
+	parentLabel := shellSingleQuote("oneclickvirt.parent-instance=" + config.Name)
+	command := fmt.Sprintf(
+		"%s run -d --name %s --network %s --restart unless-stopped --label %s -p %s %s sh -lc %s",
+		d.runtime.CLI,
+		shellSingleQuote(containerName),
+		shellSingleQuote(networkName),
+		parentLabel,
+		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8000/tcp", webPort)),
+		shellSingleQuote(webImage),
+		shellSingleQuote(fmt.Sprintf("adb connect %s:5555 >/dev/null 2>&1 || true; exec npm start", androidIP)),
+	)
+	output, err := d.sshClient.ExecuteWithTimeout(command, 10*time.Minute)
+	if err != nil {
+		return fmt.Errorf("创建 Android Web Console 容器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
+	}
+	if _, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s inspect -f '{{.State.Running}}' %s | grep -qx true", d.runtime.CLI, shellSingleQuote(containerName)), 30*time.Second); err != nil {
+		return fmt.Errorf("Android Web Console 容器未运行: %w", err)
+	}
+	if err := persistAndroidWebConsoleMetadata(config, webPort); err != nil {
+		return fmt.Errorf("保存 Android Web Console 元数据失败: %w", err)
+	}
+	global.APP_LOG.Info("Android Web Console 已启动",
+		zap.String("instance", utils.TruncateString(config.Name, 64)),
+		zap.String("viewerImage", utils.TruncateString(webImage, 128)),
+		zap.Int("port", webPort),
+		zap.Int("adbPort", adbPort),
+		zap.String("androidImage", image.Image))
+	return nil
+}
+
+func persistAndroidWebConsoleMetadata(config provider.InstanceConfig, webPort int) error {
+	return persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort))
+}
+
+func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL string) error {
+	instanceID, err := strconv.ParseUint(strings.TrimSpace(config.Metadata["instance_id"]), 10, 32)
+	if err != nil || instanceID == 0 {
+		return fmt.Errorf("缺少有效 instance_id")
+	}
+	var instance providerModel.Instance
+	if err := global.GetDB().Select("id", "discovered_data").First(&instance, uint(instanceID)).Error; err != nil {
+		return err
+	}
+	root := make(map[string]interface{})
+	if strings.TrimSpace(instance.DiscoveredData) != "" {
+		_ = json.Unmarshal([]byte(instance.DiscoveredData), &root)
+	}
+	console := make(map[string]interface{})
+	if existing, ok := root["console"].(map[string]interface{}); ok {
+		for key, value := range existing {
+			console[key] = value
+		}
+	}
+	transport := strings.ToLower(strings.TrimSpace(dockerProviderConsoleTransport(config)))
+	console["web"] = map[string]interface{}{
+		"protocol":  consoleProtocolWebMetadata,
+		"url":       webURL,
+		"transport": transport,
+		"managed":   true,
+		"updatedAt": time.Now().UTC().Format(time.RFC3339),
+	}
+	root["console"] = console
+	data, err := json.Marshal(root)
+	if err != nil {
+		return err
+	}
+	return global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", uint(instanceID)).Update("discovered_data", string(data)).Error
+}
+
+func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+	updateProgress(30, "拉取 iDroid 容器镜像...")
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+		return fmt.Errorf("拉取 iDroid 镜像失败: %w; output: %s", err, utils.TruncateString(output, 1200))
+	}
+
+	volumeName := idroidDataVolumeName(config.Name)
+	volumeLabel := shellSingleQuote("oneclickvirt.parent-instance=" + config.Name)
+	createVolume := fmt.Sprintf("%s volume create --label %s %s", d.runtime.CLI, volumeLabel, shellSingleQuote(volumeName))
+	if output, err := d.sshClient.ExecuteWithTimeout(createVolume, 30*time.Second); err != nil {
+		return fmt.Errorf("创建 iDroid 持久数据卷失败: %w; output: %s", err, utils.TruncateString(output, 800))
+	}
+
+	freeSpaceCheck := fmt.Sprintf(
+		"docker_root=\"$(%s info --format '{{.DockerRootDir}}')\" && test -n \"$docker_root\" && df -Pk \"$docker_root\" | awk 'NR==2 { if ($4 < %d) exit 2 }'",
+		d.runtime.CLI,
+		40960*1024,
+	)
+	if output, err := d.sshClient.ExecuteWithTimeout(freeSpaceCheck, 30*time.Second); err != nil {
+		return fmt.Errorf("iDroid 需要至少 40GB 可用 Docker 存储空间: %w; output: %s", err, utils.TruncateString(output, 800))
+	}
+
+	basePort := 28000
+	if parsed, parseErr := strconv.Atoi(strings.TrimSpace(config.Metadata["web_console_port_base"])); parseErr == nil && parsed >= 1024 && parsed <= 64000 {
+		basePort = parsed
+	}
+	webPort, err := d.allocateDockerLoopbackPort(basePort)
+	if err != nil {
+		return err
+	}
+	containerName := shellSingleQuote(config.Name)
+	command := fmt.Sprintf(
+		"%s run -d --name %s%s --platform linux/arm64 --security-opt seccomp=unconfined --init --label %s%s -p %s -v %s:/data -e IDROID_PANEL_BIND=0.0.0.0 -e IDROID_WEB_PORT=8080 %s",
+		d.runtime.CLI,
+		containerName,
+		networkFlags,
+		shellSingleQuote("oneclickvirt.web-console=idroid"),
+		dockerSpecialResourceFlags(config),
+		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8080/tcp", webPort)),
+		shellSingleQuote(volumeName),
+		shellSingleQuote(image.Image),
+	)
+	updateProgress(75, "启动 iDroid 并准备浏览器控制台...")
+	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Minute)
+	if err != nil {
+		return fmt.Errorf("创建 iDroid 实例失败: %w; output: %s", err, utils.TruncateString(output, 1600))
+	}
+	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
+		return fmt.Errorf("保存 iDroid Web Console 元数据失败: %w", err)
+	}
+	global.APP_LOG.Info("iDroid 容器已启动",
+		zap.String("instance", utils.TruncateString(config.Name, 64)),
+		zap.String("image", utils.TruncateString(image.Image, 128)),
+		zap.Int("webPort", webPort),
+		zap.String("dataVolume", utils.TruncateString(volumeName, 96)))
+	return nil
+}
+
+func (d *DockerProvider) allocateDockerLoopbackPort(basePort int) (int, error) {
+	if basePort < 1024 || basePort > 65000 {
+		return 0, fmt.Errorf("Web Console 端口范围无效: %d", basePort)
+	}
+	command := fmt.Sprintf(
+		"for p in $(seq %d %d); do if ! (ss -ltn 2>/dev/null || true) | awk '{print $4}' | grep -Eq \":${p}$\"; then echo $p; break; fi; done",
+		basePort,
+		webConsolePortRangeEnd(basePort),
+	)
+	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Second)
+	if err != nil {
+		return 0, fmt.Errorf("分配 Web Console 端口失败: %w", err)
+	}
+	port, err := strconv.Atoi(strings.TrimSpace(output))
+	if err != nil || port < 1 || port > 65535 {
+		return 0, fmt.Errorf("没有可用的 Web Console 端口: %q", utils.TruncateString(output, 100))
+	}
+	return port, nil
+}
+
+func idroidDataVolumeName(instanceName string) string {
+	name := "oneclickvirt-idroid-" + strings.Trim(strings.ToLower(instanceName), "-") + "-data"
+	if len(name) > 120 {
+		name = strings.TrimRight(name[:120], "-")
+	}
+	return name
+}
+
+func webConsolePortRangeEnd(basePort int) int {
+	if basePort+199 < 65535 {
+		return basePort + 199
+	}
+	return 65535
+}
+
+const consoleProtocolWebMetadata = "web"
+
+func dockerProviderConsoleTransport(config provider.InstanceConfig) string {
+	if value := strings.TrimSpace(config.Metadata["connection_type"]); value != "" {
+		return value
+	}
+	return "ssh"
 }
 
 func (d *DockerProvider) createDockerMacOSRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {

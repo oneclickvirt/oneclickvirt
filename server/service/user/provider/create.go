@@ -49,7 +49,7 @@ func (s *Service) CreateUserInstance(userID uint, req userModel.CreateInstanceRe
 
 	// 快速验证基本参数
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, req.ProviderId).Error; err != nil {
+	if err := global.GetDB().First(&provider, req.ProviderId).Error; err != nil {
 		global.APP_LOG.Error("节点不存在", zap.Uint("providerId", req.ProviderId), zap.Error(err))
 		return nil, errors.New("节点不存在")
 	}
@@ -107,7 +107,7 @@ func (s *Service) CreateUserInstance(userID uint, req userModel.CreateInstanceRe
 	}
 
 	var currentUser userModel.User
-	if err := global.APP_DB.Select("id", "traffic_limited").First(&currentUser, userID).Error; err != nil {
+	if err := global.GetDB().Select("id", "traffic_limited").First(&currentUser, userID).Error; err != nil {
 		return nil, fmt.Errorf("获取用户信息失败: %w", err)
 	}
 	if currentUser.TrafficLimited {
@@ -117,7 +117,7 @@ func (s *Service) CreateUserInstance(userID uint, req userModel.CreateInstanceRe
 	}
 
 	var systemImage systemModel.SystemImage
-	if err := global.APP_DB.Where("id = ?", req.ImageId).First(&systemImage).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", req.ImageId).First(&systemImage).Error; err != nil {
 		global.APP_LOG.Error("无效的镜像ID", zap.Uint("imageId", req.ImageId), zap.Error(err))
 		return nil, errors.New("无效的镜像ID")
 	}
@@ -194,7 +194,7 @@ func (s *Service) CreateUserInstance(userID uint, req userModel.CreateInstanceRe
 	}
 
 	// 验证实例的最低硬件要求（统一验证虚拟机和容器）
-	if err := s.validateInstanceMinimumRequirements(&systemImage, memorySpec, diskSpec, &provider); err != nil {
+	if err := s.validateInstanceMinimumRequirements(&systemImage, cpuSpec, memorySpec, diskSpec, &provider); err != nil {
 		global.APP_LOG.Error("实例最低硬件要求验证失败",
 			zap.Uint("imageId", req.ImageId),
 			zap.String("imageName", systemImage.Name),

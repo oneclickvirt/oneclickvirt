@@ -17,7 +17,7 @@ func (s *Service) RemoveImportedInstancesMark(ctx context.Context, instanceIDs [
 		return nil
 	}
 
-	err := global.APP_DB.Model(&providerModel.Instance{}).
+	err := global.GetDB().Model(&providerModel.Instance{}).
 		Where("id IN ?", instanceIDs).
 		Updates(map[string]interface{}{
 			"is_imported":          false,

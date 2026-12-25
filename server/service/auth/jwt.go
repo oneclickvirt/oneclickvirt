@@ -44,7 +44,7 @@ const (
 // InitializeJWTKeys 初始化JWT密钥系统
 func (s *JWTKeyService) InitializeJWTKeys() error {
 	// 检查数据库是否可用
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Error("数据库未初始化，无法初始化JWT密钥系统")
 		return fmt.Errorf("数据库未初始化")
 	}
@@ -327,7 +327,7 @@ func (s *JWTKeyService) ShouldRotateKey() (bool, error) {
 // getActiveKeyVersion 获取活跃密钥版本
 func (s *JWTKeyService) getActiveKeyVersion() (int, error) {
 	var config adminModel.SystemConfig
-	err := global.APP_DB.Where("category = ? AND `key` = ?", JWT_KEY_CATEGORY, JWT_ACTIVE_KEY).First(&config).Error
+	err := global.GetDB().Where("category = ? AND `key` = ?", JWT_KEY_CATEGORY, JWT_ACTIVE_KEY).First(&config).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			global.APP_LOG.Debug("未找到活跃密钥配置")
@@ -355,7 +355,7 @@ func (s *JWTKeyService) setActiveKeyVersion(version int) error {
 
 	// 使用 Unscoped 查询（包含软删除记录），防止因软删除记录占用唯一索引而导致 INSERT 失败
 	var existing adminModel.SystemConfig
-	err := global.APP_DB.Unscoped().
+	err := global.GetDB().Unscoped().
 		Where("category = ? AND `key` = ?", JWT_KEY_CATEGORY, JWT_ACTIVE_KEY).
 		First(&existing).Error
 
@@ -367,7 +367,7 @@ func (s *JWTKeyService) setActiveKeyVersion(version int) error {
 			Value:       valueStr,
 			Description: "当前活跃的JWT密钥版本",
 		}
-		if createErr := global.APP_DB.Create(&config).Error; createErr != nil {
+		if createErr := global.GetDB().Create(&config).Error; createErr != nil {
 			global.APP_LOG.Error("设置活跃密钥版本失败",
 				zap.Int("version", version),
 				zap.String("error", utils.TruncateString(createErr.Error(), 200)))
@@ -380,7 +380,7 @@ func (s *JWTKeyService) setActiveKeyVersion(version int) error {
 		return err
 	} else {
 		// 记录已存在（可能是软删除状态），更新值并恢复删除状态
-		if updateErr := global.APP_DB.Unscoped().Model(&existing).Updates(map[string]interface{}{
+		if updateErr := global.GetDB().Unscoped().Model(&existing).Updates(map[string]interface{}{
 			"value":      valueStr,
 			"deleted_at": nil,
 		}).Error; updateErr != nil {
@@ -400,7 +400,7 @@ func (s *JWTKeyService) getNextKeyVersion() (int, error) {
 	var maxVersion int
 
 	// 查询最大版本号
-	row := global.APP_DB.Raw(`
+	row := global.GetDB().Raw(`
 		SELECT COALESCE(MAX(CAST(SUBSTR(`+"`key`"+`, LENGTH(?) + 1) AS SIGNED)), 0)
 		FROM system_configs 
 		WHERE category = ? AND `+"`key`"+` LIKE ?
@@ -425,7 +425,7 @@ func (s *JWTKeyService) getKeyByVersion(version int) (*JWTKey, error) {
 	var config adminModel.SystemConfig
 	keyName := fmt.Sprintf("%s%d", JWT_KEY_PREFIX, version)
 
-	err := global.APP_DB.Where("category = ? AND `key` = ?", JWT_KEY_CATEGORY, keyName).First(&config).Error
+	err := global.GetDB().Where("category = ? AND `key` = ?", JWT_KEY_CATEGORY, keyName).First(&config).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			global.APP_LOG.Warn("密钥版本不存在", zap.Int("version", version))
@@ -480,7 +480,7 @@ func (s *JWTKeyService) cleanupExpiredKeys() error {
 
 	// 获取所有密钥版本，按版本号降序排列
 	var configs []adminModel.SystemConfig
-	err := global.APP_DB.Where("category = ? AND `key` LIKE ?", JWT_KEY_CATEGORY, JWT_KEY_PREFIX+"%").
+	err := global.GetDB().Where("category = ? AND `key` LIKE ?", JWT_KEY_CATEGORY, JWT_KEY_PREFIX+"%").
 		Order("`key` DESC").
 		Limit(100). // 限制最多100条配置
 		Find(&configs).Error
@@ -542,7 +542,7 @@ func (s *JWTKeyService) GetAllKeys() ([]JWTKey, error) {
 	defer s.mu.RUnlock()
 
 	var configs []adminModel.SystemConfig
-	err := global.APP_DB.Where("category = ? AND key LIKE ?", JWT_KEY_CATEGORY, JWT_KEY_PREFIX+"%").
+	err := global.GetDB().Where("category = ? AND key LIKE ?", JWT_KEY_CATEGORY, JWT_KEY_PREFIX+"%").
 		Order("key ASC").
 		Limit(100). // 限制最多100条配置
 		Find(&configs).Error

@@ -150,7 +150,7 @@ func (s *Service) SaveHardwareReport(ctx context.Context, providerID, userID uin
 
 	// 验证Provider存在
 	var providerInfo providerModel.Provider
-	if err := global.APP_DB.First(&providerInfo, providerID).Error; err != nil {
+	if err := global.GetDB().First(&providerInfo, providerID).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在: %w", err)
 	}
 
@@ -163,7 +163,7 @@ func (s *Service) SaveHardwareReport(ctx context.Context, providerID, userID uin
 
 	// 查询或创建报告
 	var report providerModel.HardwareTestReport
-	result := global.APP_DB.Where("provider_id = ?", providerID).First(&report)
+	result := global.GetDB().Where("provider_id = ?", providerID).First(&report)
 	if result.Error != nil {
 		report = providerModel.HardwareTestReport{
 			ProviderID:    providerID,
@@ -172,11 +172,11 @@ func (s *Service) SaveHardwareReport(ctx context.Context, providerID, userID uin
 			VendorSummary: vendorSummary,
 			UpdatedBy:     userID,
 		}
-		if err := global.APP_DB.Create(&report).Error; err != nil {
+		if err := global.GetDB().Create(&report).Error; err != nil {
 			return nil, fmt.Errorf("创建报告失败: %w", err)
 		}
 	} else {
-		if err := global.APP_DB.Model(&report).Updates(map[string]interface{}{
+		if err := global.GetDB().Model(&report).Updates(map[string]interface{}{
 			"paste_url":      pasteURL,
 			"report_text":    content,
 			"vendor_summary": vendorSummary,
@@ -202,7 +202,7 @@ func (s *Service) SaveHardwareReport(ctx context.Context, providerID, userID uin
 // GetHardwareTestReport 获取硬件测试报告
 func (s *Service) GetHardwareTestReport(ctx context.Context, providerID uint) (*providerModel.HardwareTestReport, error) {
 	var report providerModel.HardwareTestReport
-	if err := global.APP_DB.Where("provider_id = ?", providerID).First(&report).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ?", providerID).First(&report).Error; err != nil {
 		return nil, err
 	}
 	return &report, nil
@@ -210,5 +210,5 @@ func (s *Service) GetHardwareTestReport(ctx context.Context, providerID uint) (*
 
 // DeleteHardwareReport 删除硬件报告
 func (s *Service) DeleteHardwareReport(ctx context.Context, providerID uint) error {
-	return global.APP_DB.Where("provider_id = ?", providerID).Delete(&providerModel.HardwareTestReport{}).Error
+	return global.GetDB().Where("provider_id = ?", providerID).Delete(&providerModel.HardwareTestReport{}).Error
 }

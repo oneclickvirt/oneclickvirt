@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"oneclickvirt/global"
 	providerModel "oneclickvirt/model/provider"
@@ -24,7 +25,7 @@ func (s *ProviderApiService) GetProviderByID(providerID uint) (provider.Provider
 func (s *ProviderApiService) GetProviderByIDForOperation(providerID uint, operationType string) (provider.Provider, *providerModel.Provider, error) {
 	// 从数据库获取Provider配置
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return nil, nil, fmt.Errorf("Provider不存在")
 	}
 
@@ -102,7 +103,7 @@ func (s *ProviderApiService) GetProviderStatusByID(providerIDStr string) (map[st
 
 	// 从数据库获取Provider配置
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在")
 	}
 
@@ -174,7 +175,7 @@ func (s *ProviderApiService) GetProviderCapabilitiesByID(providerIDStr string) (
 
 	// 从数据库获取Provider配置
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.First(&dbProvider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在")
 	}
 
@@ -221,6 +222,13 @@ func (s *ProviderApiService) GetProviderCapabilitiesByID(providerIDStr string) (
 		"maxTraffic":        dbProvider.MaxTraffic,
 		"trafficCountMode":  dbProvider.TrafficCountMode,
 		"trafficMultiplier": dbProvider.TrafficMultiplier,
+		"guestProfiles":     utils.GuestProfiles(),
+	}
+	if dbProvider.Capabilities != "" {
+		var hostCapabilities utils.HostCapabilities
+		if err := json.Unmarshal([]byte(dbProvider.Capabilities), &hostCapabilities); err == nil {
+			capabilities["hostCapabilities"] = hostCapabilities
+		}
 	}
 
 	return capabilities, nil

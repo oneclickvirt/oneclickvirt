@@ -47,7 +47,7 @@ func NormalizeMaintenanceConfig(cfg config.Maintenance) config.Maintenance {
 
 func (s *DataCleanupService) Run(ctx context.Context) (DataCleanupStats, error) {
 	var stats DataCleanupStats
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return stats, nil
 	}
 
@@ -74,7 +74,7 @@ func (s *DataCleanupService) Run(ctx context.Context) (DataCleanupStats, error) 
 		return stats, fmt.Errorf("清理用户流量历史失败: %w", err)
 	}
 
-	if cfg.OptimizeAfterCleanup && global.APP_DB.Dialector.Name() == "mysql" && stats.totalDeleted() > 0 {
+	if cfg.OptimizeAfterCleanup && global.GetDB().Dialector.Name() == "mysql" && stats.totalDeleted() > 0 {
 		s.optimizeTables(ctx)
 	}
 
@@ -105,7 +105,7 @@ func (s *DataCleanupService) deleteOldRows(ctx context.Context, tableName string
 		default:
 		}
 
-		result := global.APP_DB.WithContext(ctx).Exec(query, cutoff, batchSize)
+		result := global.GetDB().WithContext(ctx).Exec(query, cutoff, batchSize)
 		if result.Error != nil {
 			return total, result.Error
 		}
@@ -135,7 +135,7 @@ func (s *DataCleanupService) optimizeTables(ctx context.Context) {
 			return
 		default:
 		}
-		if err := global.APP_DB.WithContext(ctx).Exec("OPTIMIZE TABLE `" + tableName + "`").Error; err != nil {
+		if err := global.GetDB().WithContext(ctx).Exec("OPTIMIZE TABLE `" + tableName + "`").Error; err != nil {
 			global.APP_LOG.Warn("数据库表空间优化失败",
 				zap.String("table", tableName),
 				zap.Error(err))

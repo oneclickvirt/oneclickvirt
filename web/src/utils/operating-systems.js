@@ -22,6 +22,9 @@ export const operatingSystems = [
   // 商业/桌面系统
   { name: 'windows', displayName: 'Windows', category: 'Desktop/Server', color: '#0078D4', abbr: 'Win', icon: 'fl-windows' },
   { name: 'macos', displayName: 'macOS', category: 'Desktop/Server', color: '#6B7280', abbr: 'mac', icon: 'fl-apple' },
+  // 移动/浏览器运行系统
+  { name: 'android', displayName: 'Android', category: 'Mobile', color: '#3DDC84', abbr: 'A', icon: 'fl-android' },
+  { name: 'ios', displayName: 'iOS / iDroid', category: 'Mobile', color: '#111827', abbr: 'iOS', icon: 'fl-apple' },
   // 其他系统
   { name: 'unknown', displayName: 'Unknown', category: 'Other', color: '#909399', abbr: '?', icon: 'fl-tux' },
   { name: 'other', displayName: 'Other', category: 'Other', color: '#909399', abbr: '?', icon: 'fl-tux' }
@@ -49,7 +52,13 @@ export const osAliases = {
   mac: 'macos',
   macos: 'macos',
   osx: 'macos',
-  darwin: 'macos'
+  darwin: 'macos',
+  android: 'android',
+  redroid: 'android',
+  blissos: 'android',
+  ios: 'ios',
+  idroid: 'ios',
+  'iphone-os': 'ios'
 }
 
 export const normalizeOperatingSystemName = (name) => {

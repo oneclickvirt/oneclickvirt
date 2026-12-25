@@ -311,11 +311,11 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 	var instanceID uint
 	var instance providerModel.Instance
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", l.config.ID).First(&providerRecord).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", l.config.ID).First(&providerRecord).Error; err != nil {
 		global.APP_LOG.Warn("查找provider记录失败，跳过pmacct初始化",
 			zap.Uint("provider_id", l.config.ID),
 			zap.Error(err))
-	} else if err := global.APP_DB.Where("name = ? AND provider_id = ?", config.Name, l.config.ID).First(&instance).Error; err != nil {
+	} else if err := global.GetDB().Where("name = ? AND provider_id = ?", config.Name, l.config.ID).First(&instance).Error; err != nil {
 		global.APP_LOG.Warn("查找实例记录失败，跳过pmacct初始化",
 			zap.String("instance_name", config.Name),
 			zap.Uint("provider_id", l.config.ID),
@@ -324,7 +324,7 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 		instanceID = instance.ID
 
 		if instance.NetworkType == "ipv6_only" {
-			if err := global.APP_DB.Model(&instance).Updates(map[string]interface{}{
+			if err := global.GetDB().Model(&instance).Updates(map[string]interface{}{
 				"private_ip": "", "pmacct_interface_v4": "",
 			}).Error; err != nil {
 				global.APP_LOG.Warn("清理IPv6-only实例IPv4信息失败", zap.Error(err))
@@ -333,7 +333,7 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 			// 获取并更新实例的PrivateIP（确保pmacct配置使用正确的内网IP）
 			updateProgress(78, "获取实例内网IP...")
 			if privateIP, err := l.GetInstanceIPv4(ctx, config.Name); err == nil && privateIP != "" {
-				if err := global.APP_DB.Model(&instance).Update("private_ip", privateIP).Error; err == nil {
+				if err := global.GetDB().Model(&instance).Update("private_ip", privateIP).Error; err == nil {
 					global.APP_LOG.Debug("已更新LXD实例内网IP",
 						zap.String("instanceName", config.Name),
 						zap.String("privateIP", privateIP))
@@ -352,7 +352,7 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 			if instance.NetworkType != "ipv6_only" {
 				// 获取IPv4的veth接口
 				if vethV4, err := l.GetVethInterfaceName(config.Name); err == nil && vethV4 != "" {
-					if err := global.APP_DB.Model(&instance).Update("pmacct_interface_v4", vethV4).Error; err == nil {
+					if err := global.GetDB().Model(&instance).Update("pmacct_interface_v4", vethV4).Error; err == nil {
 						global.APP_LOG.Debug("已更新LXD实例IPv4网络接口",
 							zap.String("instanceName", config.Name),
 							zap.String("interfaceV4", vethV4))
@@ -367,7 +367,7 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 			// 仅当网络类型包含IPv6时才检测V6的veth接口
 			if instance.NetworkType == "nat_ipv4_ipv6" || instance.NetworkType == "dedicated_ipv4_ipv6" || instance.NetworkType == "ipv6_only" {
 				if vethV6, err := l.GetVethInterfaceNameV6(config.Name); err == nil && vethV6 != "" {
-					if err := global.APP_DB.Model(&instance).Update("pmacct_interface_v6", vethV6).Error; err == nil {
+					if err := global.GetDB().Model(&instance).Update("pmacct_interface_v6", vethV6).Error; err == nil {
 						global.APP_LOG.Debug("已更新LXD实例IPv6网络接口",
 							zap.String("instanceName", config.Name),
 							zap.String("interfaceV6", vethV6))

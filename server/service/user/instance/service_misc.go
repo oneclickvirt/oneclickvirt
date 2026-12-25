@@ -21,7 +21,7 @@ import (
 func (s *Service) GetUserTrafficUsageWithPmacct(userID uint) (map[string]interface{}, error) {
 	// 获取用户流量使用情况
 	var user userModel.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return nil, err
 	}
 
@@ -49,7 +49,7 @@ func (s *Service) GetUserTrafficUsageWithPmacct(userID uint) (map[string]interfa
 func (s *Service) HasInstanceAccess(userID, instanceID uint) bool {
 	// 通过查询实例是否属于该用户来验证权限
 	count := int64(0)
-	err := global.APP_DB.Model(&providerModel.Instance{}).Where("id = ? AND user_id = ?", instanceID, userID).Count(&count).Error
+	err := global.GetDB().Model(&providerModel.Instance{}).Where("id = ? AND user_id = ?", instanceID, userID).Count(&count).Error
 	return err == nil && count > 0
 }
 
@@ -69,7 +69,7 @@ func (s *Service) ResetInstancePassword(userID uint, instanceID uint) (uint, err
 
 	// 获取实例信息
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return 0, fmt.Errorf("实例不存在: %w", err)
 	}
 	if constant.IsBusyStatus(instance.Status) {
@@ -118,7 +118,7 @@ func (s *Service) GetInstanceNewPassword(userID uint, instanceID uint, taskID ui
 
 	// 获取任务信息
 	var taskModel adminModel.Task
-	if err := global.APP_DB.Where("id = ? AND user_id = ? AND instance_id = ?", taskID, userID, instanceID).First(&taskModel).Error; err != nil {
+	if err := global.GetDB().Where("id = ? AND user_id = ? AND instance_id = ?", taskID, userID, instanceID).First(&taskModel).Error; err != nil {
 		return "", 0, fmt.Errorf("任务不存在或无权限: %w", err)
 	}
 

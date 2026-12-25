@@ -75,7 +75,7 @@ func ExecWebSocket(c *gin.Context) {
 
 	// Get instance info
 	var instance providerModel.Instance
-	err := global.APP_DB.Select("id", "name", "provider_id", "provider_vm_id", "status", "instance_type", "is_frozen", "frozen_reason", "expires_at").
+	err := global.GetDB().Select("id", "name", "provider_id", "provider_vm_id", "status", "instance_type", "is_frozen", "frozen_reason", "expires_at").
 		Where("id = ? AND user_id = ?", instanceID, userID).
 		First(&instance).Error
 	if err != nil {
@@ -120,7 +120,7 @@ func ExecWebSocket(c *gin.Context) {
 
 	// Get provider SSH credentials
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("id", "type", "endpoint", "ssh_port", "username", "password", "ssh_key", "ssh_connect_timeout", "ssh_execute_timeout", "connection_type").
+	if err := global.GetDB().Select("id", "type", "endpoint", "ssh_port", "username", "password", "ssh_key", "ssh_connect_timeout", "ssh_execute_timeout", "connection_type").
 		First(&provider, instance.ProviderID).Error; err != nil {
 		global.APP_LOG.Error("查询节点失败", zap.Error(err))
 		common.ResponseWithError(c, common.NewError(common.CodeInternalError, "节点信息不可用"))

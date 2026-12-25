@@ -157,7 +157,7 @@ func (s *ThreeTierLimitService) batchCreateStartTasks(instances []provider.Insta
 		instanceIDs = append(instanceIDs, instance.ID)
 	}
 
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := taskgate.EnsureAcceptingInTx(tx); err != nil {
 			return err
 		}

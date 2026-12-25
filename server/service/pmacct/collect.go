@@ -62,7 +62,7 @@ func (s *Service) collectTrafficFromSQLite(instance *providerModel.Instance, mon
 			return fmt.Errorf("collection Provider does not match instance")
 		}
 		providerRecord = *s.collectionProvider
-	} else if err := global.APP_DB.WithContext(s.ctx).First(&providerRecord, instance.ProviderID).Error; err != nil {
+	} else if err := global.GetDB().WithContext(s.ctx).First(&providerRecord, instance.ProviderID).Error; err != nil {
 		return fmt.Errorf("failed to find provider: %w", err)
 	}
 
@@ -350,7 +350,7 @@ LIMIT 10000;
 
 	// 查询最近一次有数据的记录（rx_bytes > 0 OR tx_bytes > 0）
 	// 使用子查询确保兼容 MySQL 5.x/9.x 和 MariaDB 5.x/9.x
-	err = global.APP_DB.WithContext(s.ctx).Raw(`
+	err = global.GetDB().WithContext(s.ctx).Raw(`
 		SELECT 
 			COALESCE(MAX(rx_bytes), 0) as max_rx_bytes,
 			COALESCE(MAX(tx_bytes), 0) as max_tx_bytes,
@@ -386,7 +386,7 @@ LIMIT 10000;
 	}
 
 	// 更新最后同步时间
-	if err := global.APP_DB.WithContext(s.ctx).Exec(
+	if err := global.GetDB().WithContext(s.ctx).Exec(
 		"UPDATE pmacct_monitors SET last_sync = ? WHERE instance_id = ?",
 		providerCurrentTimeStr, instanceID).Error; err != nil {
 		global.APP_LOG.Error("更新同步时间失败",

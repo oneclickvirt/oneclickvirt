@@ -382,9 +382,7 @@ func UserResetPassword(c *gin.Context) {
 	}
 
 	var req user.ResetPasswordRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		// 由于不需要参数，忽略绑定错误
-	}
+	_ = c.ShouldBindJSON(&req) // request body is intentionally optional
 
 	userServiceInstance := userService.NewService()
 	newPassword, err := userServiceInstance.ResetPasswordAndNotify(userID)

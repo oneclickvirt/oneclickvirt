@@ -110,6 +110,14 @@
             </template>
           </el-table-column>
           <el-table-column
+            :label="t('user.apiTokens.scopes')"
+            min-width="180"
+          >
+            <template #default="{ row }">
+              {{ row.scopeRestriction || t('user.apiTokens.unrestricted') }}
+            </template>
+          </el-table-column>
+          <el-table-column
             :label="t('common.actions')"
             width="100"
             fixed="right"
@@ -169,6 +177,22 @@
           />
           <div class="form-hint">
             {{ t('user.apiTokens.expireDaysHint') }}
+          </div>
+        </el-form-item>
+        <el-form-item
+          :label="t('user.apiTokens.scopes')"
+          prop="scopes"
+        >
+          <el-input
+            v-model="createForm.scopes"
+            type="textarea"
+            :rows="3"
+            :placeholder="t('user.apiTokens.scopesPlaceholder')"
+            maxlength="512"
+            show-word-limit
+          />
+          <div class="form-hint">
+            {{ t('user.apiTokens.scopesHint') }}
           </div>
         </el-form-item>
       </el-form>
@@ -249,7 +273,8 @@ const createFormRef = ref(null)
 
 const createForm = ref({
   name: '',
-  expireDays: 0
+  expireDays: 0,
+  scopes: ''
 })
 
 const createRules = {
@@ -276,7 +301,7 @@ const loadTokens = async () => {
 }
 
 const resetCreateForm = () => {
-  createForm.value = { name: '', expireDays: 0 }
+  createForm.value = { name: '', expireDays: 0, scopes: '' }
   createFormRef.value?.clearValidate()
 }
 
@@ -289,7 +314,11 @@ const handleCreate = async () => {
   try {
     const res = await createApiToken({
       name: createForm.value.name,
-      expireDays: createForm.value.expireDays || 0
+      expireDays: createForm.value.expireDays || 0,
+      scopes: createForm.value.scopes
+        .split(/[\n,]+/)
+        .map(scope => scope.trim())
+        .filter(Boolean)
     })
     const token = res.data?.token || res.data?.Token || ''
     newToken.value = token

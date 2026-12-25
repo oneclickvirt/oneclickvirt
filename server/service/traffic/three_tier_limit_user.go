@@ -35,7 +35,7 @@ func (s *ThreeTierLimitService) CheckAllUsersTrafficLimit(ctx context.Context) e
 		}
 
 		var users []user.User
-		if err := global.APP_DB.
+		if err := global.GetDB().
 			Where("id > ? AND status = ?", lastID, 1).
 			Order("id ASC").
 			Limit(batchSize).
@@ -114,7 +114,7 @@ func (s *ThreeTierLimitService) CheckAllUsersTrafficLimit(ctx context.Context) e
 // 返回是否被限制
 func (s *ThreeTierLimitService) CheckUserTrafficLimit(userID uint) (bool, error) {
 	var u user.User
-	if err := global.APP_DB.First(&u, userID).Error; err != nil {
+	if err := global.GetDB().First(&u, userID).Error; err != nil {
 		return false, fmt.Errorf("获取用户信息失败: %w", err)
 	}
 
@@ -144,7 +144,7 @@ func (s *ThreeTierLimitService) CheckUsersTrafficLimit(ctx context.Context, user
 	}
 
 	var users []user.User
-	if err := global.APP_DB.Where("id IN ? AND status = ?", userIDs, 1).Find(&users).Error; err != nil {
+	if err := global.GetDB().Where("id IN ? AND status = ?", userIDs, 1).Find(&users).Error; err != nil {
 		return fmt.Errorf("获取批量用户信息失败: %w", err)
 	}
 	if len(users) == 0 {
@@ -209,7 +209,7 @@ func (s *ThreeTierLimitService) batchGetEnabledTrafficProviderCounts(userIDs []u
 		UserID uint
 		Count  int64
 	}
-	err := global.APP_DB.Table("instances").
+	err := global.GetDB().Table("instances").
 		Select("instances.user_id, COUNT(DISTINCT instances.provider_id) as count").
 		Joins("LEFT JOIN providers ON instances.provider_id = providers.id").
 		Where("instances.user_id IN ?", userIDs).
@@ -241,7 +241,7 @@ func (s *ThreeTierLimitService) checkUserTrafficLimitWithStats(u user.User, enab
 	if u.TotalTraffic == 0 {
 		if levelLimits, err := userquota.ResolveLevelLimit(u.Level); err == nil && levelLimits.MaxTraffic > 0 {
 			u.TotalTraffic = levelLimits.MaxTraffic
-			if err := global.APP_DB.Model(&u).Update("total_traffic", u.TotalTraffic).Error; err != nil {
+			if err := global.GetDB().Model(&u).Update("total_traffic", u.TotalTraffic).Error; err != nil {
 				global.APP_LOG.Warn("同步用户流量限额失败", zap.Error(err))
 			}
 		}
@@ -292,7 +292,7 @@ func (s *ThreeTierLimitService) limitUserInstances(userID uint, message string) 
 		TrafficOverLimitAction string
 	}
 	var instances []InstanceWithAction
-	if err := global.APP_DB.Table("instances").
+	if err := global.GetDB().Table("instances").
 		Select("instances.id, instances.provider_id, instances.status, COALESCE(providers.traffic_over_limit_action, 'stop') as traffic_over_limit_action").
 		Joins("LEFT JOIN providers ON instances.provider_id = providers.id").
 		Where("instances.user_id = ? AND instances.deleted_at IS NULL AND instances.status NOT IN ?", userID, []string{"deleted", "deleting"}).
@@ -337,7 +337,7 @@ func (s *ThreeTierLimitService) limitUserInstances(userID uint, message string) 
 	}
 
 	// 在事务中原子性更新：用户状态 + 实例状态
-	err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 标记用户为受限状态
 		if err := tx.Model(&user.User{}).Where("id = ?", userID).Update("traffic_limited", true).Error; err != nil {
 			return fmt.Errorf("标记用户为受限状态失败: %w", err)
@@ -441,7 +441,7 @@ func (s *ThreeTierLimitService) limitUserInstances(userID uint, message string) 
 
 // unlimitUserInstances 解除用户所有实例的限制
 func (s *ThreeTierLimitService) unlimitUserInstances(userID uint, reason string) (bool, error) {
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&user.User{}).Where("id = ?", userID).Update("traffic_limited", false).Error; err != nil {
 			return fmt.Errorf("解除用户限制失败: %w", err)
 		}

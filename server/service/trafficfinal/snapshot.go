@@ -16,7 +16,7 @@ import (
 func Collect(ctx context.Context, instanceID uint) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	db := global.APP_DB.WithContext(ctx)
+	db := global.GetDB().WithContext(ctx)
 	var instance providerModel.Instance
 	if err := db.First(&instance, instanceID).Error; err != nil {
 		return err

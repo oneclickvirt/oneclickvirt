@@ -41,7 +41,7 @@ func getAdminInstanceForSFTP(c *gin.Context) (*providerModel.Instance, error) {
 	}
 
 	var instance providerModel.Instance
-	err := global.APP_DB.Select("id", "name", "provider_id", "status", "private_ip", "public_ip", "ipv6_address", "public_ipv6", "ssh_host", "ssh_port", "username", "password", "ssh_key").
+	err := global.GetDB().Select("id", "name", "provider_id", "status", "private_ip", "public_ip", "ipv6_address", "public_ipv6", "ssh_host", "ssh_port", "username", "password", "ssh_key").
 		Where("id = ?", instanceID).
 		First(&instance).Error
 	if err != nil {
@@ -72,7 +72,7 @@ func getAdminProviderForSFTP(c *gin.Context) (*providerModel.Provider, error) {
 	}
 
 	var provider providerModel.Provider
-	err := global.APP_DB.Select("id", "name", "connection_type", "endpoint", "port_ip", "ssh_port", "username", "password", "ssh_key").
+	err := global.GetDB().Select("id", "name", "connection_type", "endpoint", "port_ip", "ssh_port", "username", "password", "ssh_key").
 		Where("id = ?", providerID).
 		First(&provider).Error
 	if err != nil {

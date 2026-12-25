@@ -33,6 +33,8 @@ export default {
   usageNote: '使用方法：在API请求的Authorization头中添加 Bearer <token>',
   scopes: '权限范围',
   scopesHint: '限制Token可访问的API范围，不填则继承用户全部权限',
+  scopesPlaceholder: '每行一个，例如 GET /api/v1/user/instances/*',
+  unrestricted: '不限制',
   totalTokens: '共 {count} 个Token',
   maxTokensWarning: '普通用户最多创建3个API Token',
 }

@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"oneclickvirt/global"
+	"strings"
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -82,8 +83,10 @@ func (ds *DatabaseService) FixAllDuplicateData() error {
 	if err := ds.FixDuplicateTrafficHistory(); err != nil {
 		return err
 	}
-	// 迁移 ports 表唯一索引：将 (provider_id, host_port) 升级为 (provider_id, host_port, deleted_at)
-	// 解决 GORM 软删除记录占用唯一索引槽位的问题
+	// Legacy ports migration is retained for installations upgrading from an
+	// older release. The provider-neutral soft-delete migration now runs before
+	// this hook and installs the correct active-row index. Keep the old hook
+	// harmless when its historical index is absent.
 	if err := ds.MigratePortsIndex(); err != nil {
 		return err
 	}
@@ -102,6 +105,9 @@ func (ds *DatabaseService) MigratePortsIndex() error {
 	db := ds.getDB()
 	if db == nil {
 		return fmt.Errorf("数据库连接不可用")
+	}
+	if dialect := strings.ToLower(db.Dialector.Name()); dialect != "mysql" && dialect != "mariadb" {
+		return nil
 	}
 
 	sqlDB, err := db.DB()

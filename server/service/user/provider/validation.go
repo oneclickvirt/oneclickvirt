@@ -37,9 +37,20 @@ func (s *Service) validateProviderImageCompatibility(provider *providerModel.Pro
 		return fmt.Errorf("所选镜像不支持Provider类型 %s，支持的类型: %s", provider.Type, image.ProviderType)
 	}
 
-	// 验证架构兼容性
-	if provider.Architecture != "" && image.Architecture != "" && provider.Architecture != image.Architecture {
-		return fmt.Errorf("架构不匹配：Provider架构为 %s，镜像架构为 %s", provider.Architecture, image.Architecture)
+	var caps utils.HostCapabilities
+	if provider.Capabilities != "" {
+		if err := json.Unmarshal([]byte(provider.Capabilities), &caps); err != nil {
+			return fmt.Errorf("宿主能力数据无效，请等待节点重新上报")
+		}
+	}
+	providerArchitecture := provider.Architecture
+	if caps.Architecture != "" {
+		providerArchitecture = caps.Architecture
+	}
+	providerArchitecture = utils.NormalizeArchitecture(providerArchitecture)
+	imageArchitecture := utils.NormalizeArchitecture(image.Architecture)
+	if providerArchitecture != "" && imageArchitecture != "" && providerArchitecture != imageArchitecture {
+		return fmt.Errorf("架构不匹配：Provider架构为 %s，镜像架构为 %s", providerArchitecture, imageArchitecture)
 	}
 
 	// 验证实例类型支持
@@ -49,6 +60,15 @@ func (s *Service) validateProviderImageCompatibility(provider *providerModel.Pro
 
 	if image.InstanceType == "container" && !provider.ContainerEnabled {
 		return errors.New("该Provider不支持容器实例")
+	}
+
+	// Guest-specific host gates are evaluated from the persisted agent probe.
+	// Empty capabilities preserve compatibility for old agents, except iOS,
+	// which must never be offered without a confirmed native arm64 host.
+	if profile, ok := utils.GuestProfileFor(image.OSType, image.InstanceType); ok {
+		if reason := utils.ValidateGuestProfile(profile, caps, 0, 0); reason != "" {
+			return fmt.Errorf("%s", reason)
+		}
 	}
 
 	return nil
@@ -87,7 +107,7 @@ func (s *Service) validateUserSpecPermissions(userID uint, providerID uint, cpuS
 	// 如果指定了Provider，获取并合并Provider的节点等级限制（取最小值）
 	if providerID > 0 {
 		var provider providerModel.Provider
-		if err := global.APP_DB.First(&provider, providerID).Error; err == nil && provider.LevelLimits != "" {
+		if err := global.GetDB().First(&provider, providerID).Error; err == nil && provider.LevelLimits != "" {
 			// 解析Provider的LevelLimits JSON
 			var allProviderLimits map[string]map[string]interface{}
 			if err := json.Unmarshal([]byte(provider.LevelLimits), &allProviderLimits); err == nil {
@@ -133,18 +153,53 @@ func (s *Service) validateUserSpecPermissions(userID uint, providerID uint, cpuS
 }
 
 // validateInstanceMinimumRequirements 验证实例的最低硬件要求（统一验证）
-func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemImage, memorySpec *constant.MemorySpec, diskSpec *constant.DiskSpec, provider *providerModel.Provider) error {
+func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemImage, cpuSpec *constant.CPUSpec, memorySpec *constant.MemorySpec, diskSpec *constant.DiskSpec, provider *providerModel.Provider) error {
 	if image == nil {
 		return fmt.Errorf("镜像信息不能为空")
 	}
+	if cpuSpec == nil || memorySpec == nil || diskSpec == nil {
+		return fmt.Errorf("实例规格信息不能为空")
+	}
 
-	// 使用镜像自身的最低硬件要求
+	// 镜像最低要求和统一 guest profile 要求同时生效，取两者较大值。
+	// 这样 iDroid、macOS 及 Android VM 的硬门槛不会依赖管理员是否为
+	// 每一条镜像记录重复填写相同的资源值。
 	minMemoryMB := image.MinMemoryMB
 	minDiskMB := image.MinDiskMB
+	minCPUCores := 0
+	if candidate, ok := utils.GuestProfileFor(image.OSType, image.InstanceType); ok {
+		var capabilities utils.HostCapabilities
+		if provider.Capabilities != "" {
+			if err := json.Unmarshal([]byte(provider.Capabilities), &capabilities); err != nil {
+				return fmt.Errorf("宿主能力数据无效，请等待节点重新上报")
+			}
+		}
+		if reason := utils.ValidateGuestProfile(candidate, capabilities, int64(memorySpec.SizeMB), int64(diskSpec.SizeMB)); reason != "" {
+			return fmt.Errorf("%s", reason)
+		}
+		if candidate.MinCPU > minCPUCores {
+			minCPUCores = candidate.MinCPU
+		}
+		if candidate.MinMemoryMB > int64(minMemoryMB) {
+			minMemoryMB = int(candidate.MinMemoryMB)
+		}
+		if candidate.MinDiskMB > int64(minDiskMB) {
+			minDiskMB = int(candidate.MinDiskMB)
+		}
+	}
 
 	// 验证镜像是否设置了最低要求
 	if minMemoryMB <= 0 || minDiskMB <= 0 {
 		return fmt.Errorf("镜像未设置最低硬件要求，请联系管理员")
+	}
+
+	if cpuSpec.Cores < minCPUCores {
+		instanceTypeDesc := "虚拟机"
+		if image.InstanceType == "container" {
+			instanceTypeDesc = "容器"
+		}
+		return fmt.Errorf("%s镜像 %s 最少需要%d核CPU，当前选择%d核不足",
+			instanceTypeDesc, image.Name, minCPUCores, cpuSpec.Cores)
 	}
 
 	// 验证内存要求
@@ -171,8 +226,10 @@ func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemI
 		zap.String("imageName", image.Name),
 		zap.String("instanceType", image.InstanceType),
 		zap.String("providerType", provider.Type),
+		zap.Int("requiredCPUCores", minCPUCores),
 		zap.Int("requiredMemoryMB", minMemoryMB),
 		zap.Int("requiredDiskMB", minDiskMB),
+		zap.Int("selectedCPUCores", cpuSpec.Cores),
 		zap.Int("selectedMemoryMB", memorySpec.SizeMB),
 		zap.Int("selectedDiskMB", diskSpec.SizeMB))
 
@@ -294,7 +351,7 @@ func (s *Service) validateCreateTaskPermissions(userID uint, providerID uint, in
 
 	// 3. Provider并发任务数验证
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return fmt.Errorf("查询Provider失败: %v", err)
 	}
 
@@ -362,14 +419,14 @@ func (s *Service) validateProviderConcurrencyLimit(providerID uint, maxConcurren
 	var runningTaskCount int64
 	var pendingTaskCount int64
 
-	err := global.APP_DB.Model(&adminModel.Task{}).
+	err := global.GetDB().Model(&adminModel.Task{}).
 		Where("provider_id = ? AND status IN ?", providerID, []string{"running", "processing", "cancelling"}).
 		Count(&runningTaskCount).Error
 	if err != nil {
 		return fmt.Errorf("查询Provider当前running任务数失败: %v", err)
 	}
 
-	err = global.APP_DB.Model(&adminModel.Task{}).
+	err = global.GetDB().Model(&adminModel.Task{}).
 		Where("provider_id = ? AND status = 'pending'", providerID).
 		Count(&pendingTaskCount).Error
 	if err != nil {

@@ -139,6 +139,34 @@
       </div>
 
       <div
+        v-else-if="selectedProtocol === 'web' && selectedCapability?.available"
+        class="web-console-shell"
+      >
+        <el-alert
+          v-if="webPreparing"
+          :title="t('user.instanceDetail.consoleWebPreparing')"
+          type="info"
+          :closable="false"
+          show-icon
+        />
+        <template v-else-if="webReady">
+          <div class="console-status-hint">
+            {{ t('user.instanceDetail.consoleWebHint') }}
+          </div>
+          <iframe
+            :key="selectedCapability.webURL"
+            class="web-console-frame"
+            :src="selectedCapability.webURL"
+            :title="t('user.instanceDetail.consoleWeb')"
+            referrerpolicy="no-referrer"
+            allow="clipboard-read; clipboard-write; fullscreen; gamepad"
+            @load="handleWebFrameLoad"
+            @error="handleWebFrameError"
+          />
+        </template>
+      </div>
+
+      <div
         v-else-if="selectedCapability?.available && selectedCapability.terminal"
         class="terminal-shell"
       >
@@ -217,6 +245,8 @@ const remoteClipboardText = ref(null)
 const clipboardMode = ref('unknown')
 const spicePreparing = ref(false)
 const spiceReady = ref(false)
+const webPreparing = ref(false)
+const webReady = ref(false)
 let clipboardCapabilityTimers = []
 let connectionAttempt = 0
 let lastReportedConsoleError = ''
@@ -272,6 +302,7 @@ const protocolLabel = protocol => {
   const labels = {
     vnc: t('user.instanceDetail.consoleVnc'),
     spice: t('user.instanceDetail.consoleSpice'),
+    web: t('user.instanceDetail.consoleWeb'),
     exec: t('user.instanceDetail.consoleExec'),
     attach: t('user.instanceDetail.consoleAttach'),
     namespace: t('user.instanceDetail.consoleNamespace'),
@@ -400,6 +431,8 @@ function reportConsoleError(message, attempt = connectionAttempt) {
 	connecting.value = false
 	spicePreparing.value = false
 	spiceReady.value = false
+	webPreparing.value = false
+	webReady.value = false
 	if (lastReportedConsoleError !== normalized) {
 		lastReportedConsoleError = normalized
 		ElMessage.error(normalized)
@@ -407,7 +440,7 @@ function reportConsoleError(message, attempt = connectionAttempt) {
 }
 
 async function readConsoleResponseError(response) {
-	let text = ''
+	let text
 	try {
 		text = (await response.text()).trim()
 	} catch {
@@ -450,6 +483,8 @@ function disconnect() {
 	clipboardMode.value = 'unknown'
 	spicePreparing.value = false
 	spiceReady.value = false
+	webPreparing.value = false
+	webReady.value = false
 	if (status.value !== 'error') {
     status.value = 'disconnected'
   }
@@ -561,6 +596,47 @@ async function prepareSPICE() {
 	}
 }
 
+async function prepareWebConsole() {
+	const attempt = ++connectionAttempt
+	webPreparing.value = true
+	webReady.value = false
+	status.value = 'connecting'
+	statusMessage.value = ''
+	lastReportedConsoleError = ''
+	try {
+		const rawURL = selectedCapability.value?.webURL
+		if (!rawURL) throw new Error(t('user.instanceDetail.consoleWebPreflightFailed'))
+		const webURL = new URL(rawURL, window.location.href)
+		if (webURL.origin !== window.location.origin || !webURL.pathname.includes('/console/web/')) {
+			throw new Error(t('user.instanceDetail.consoleWebPreflightFailed'))
+		}
+		const response = await fetch(webURL.href, {
+			cache: 'no-store',
+			credentials: 'same-origin'
+		})
+		if (!response.ok) {
+			throw new Error(await readConsoleResponseError(response))
+		}
+		if (attempt !== connectionAttempt) return
+		webReady.value = true
+	} catch (error) {
+		reportConsoleError(error?.message || t('user.instanceDetail.consoleWebPreflightFailed'), attempt)
+	} finally {
+		if (attempt === connectionAttempt) webPreparing.value = false
+	}
+}
+
+function handleWebFrameLoad() {
+	if (!webReady.value || selectedProtocol.value !== 'web') return
+	status.value = 'connected'
+	statusMessage.value = ''
+}
+
+function handleWebFrameError() {
+	if (selectedProtocol.value !== 'web') return
+	reportConsoleError(t('user.instanceDetail.consoleWebPreflightFailed'))
+}
+
 async function selectProtocol(protocol) {
   const capability = capabilities.value.find(item => item.protocol === protocol)
   if (!capability) return
@@ -572,6 +648,8 @@ async function selectProtocol(protocol) {
 		await connectVNC()
 	} else if (protocol === 'spice' && capability.available) {
 		await prepareSPICE()
+	} else if (protocol === 'web' && capability.available) {
+		await prepareWebConsole()
 	}
 }
 
@@ -667,6 +745,20 @@ onBeforeUnmount(disconnect)
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.web-console-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.web-console-frame {
+  width: 100%;
+  height: min(70vh, 720px);
+  min-height: 480px;
+  border: 1px solid var(--el-border-color);
+  background: #111827;
 }
 
 .terminal-shell {

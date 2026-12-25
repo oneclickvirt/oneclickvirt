@@ -567,7 +567,10 @@
         class="form-tip"
         style="margin-top: -10px; margin-bottom: 15px; margin-left: 120px;"
       >
-        <el-text size="small" type="warning">
+        <el-text
+          size="small"
+          type="warning"
+        >
           {{ $t('admin.providers.proxyTrustCloudflareHeadersTip') }}
         </el-text>
       </div>

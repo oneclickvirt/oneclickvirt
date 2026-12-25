@@ -107,10 +107,14 @@ func (h *AgentHub) GetRuntimeHealthBatch(providerIDs []uint) map[uint]AgentRunti
 // ── 状态持久化 ──────────────────────────────────────────────────────────────
 
 func (h *AgentHub) updateProviderAgentStatus(providerID uint, status string, lastSeen *time.Time, remoteAddr string, hostname string) {
-	h.updateProviderAgentStatusWithVersion(providerID, status, lastSeen, remoteAddr, hostname, "")
+	h.updateProviderAgentStatusWithCapabilities(providerID, status, lastSeen, remoteAddr, hostname, "", "")
 }
 
 func (h *AgentHub) updateProviderAgentStatusWithVersion(providerID uint, status string, lastSeen *time.Time, remoteAddr string, hostname string, version string) {
+	h.updateProviderAgentStatusWithCapabilities(providerID, status, lastSeen, remoteAddr, hostname, version, "")
+}
+
+func (h *AgentHub) updateProviderAgentStatusWithCapabilities(providerID uint, status string, lastSeen *time.Time, remoteAddr string, hostname string, version string, capabilities string) {
 	now := time.Now()
 	shouldPersist := true
 	remoteIP := remoteAddr
@@ -125,7 +129,8 @@ func (h *AgentHub) updateProviderAgentStatusWithVersion(providerID uint, status 
 		memo, ok := h.statusPersistMemo[providerID]
 		metadataChanged := (remoteIP != "" && memo.remoteIP != remoteIP) ||
 			(hostname != "" && memo.hostname != hostname) ||
-			(version != "" && memo.version != version)
+			(version != "" && memo.version != version) ||
+			(capabilities != "" && memo.capabilities != capabilities)
 		shouldPersist = !ok || memo.status != status || metadataChanged || now.Sub(memo.lastPersist) >= heartbeatPersistInterval
 		h.persistMu.Unlock()
 		if !shouldPersist {
@@ -148,7 +153,10 @@ func (h *AgentHub) updateProviderAgentStatusWithVersion(providerID uint, status 
 	if version != "" {
 		updates["agent_version"] = version
 	}
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if capabilities != "" {
+		updates["capabilities"] = capabilities
+	}
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", providerID).
 		Updates(updates).Error; err != nil {
 		global.APP_LOG.Warn("更新 Agent 状态失败", zap.Uint("providerID", providerID), zap.Error(err))
@@ -167,11 +175,14 @@ func (h *AgentHub) updateProviderAgentStatusWithVersion(providerID uint, status 
 	if version != "" {
 		memo.version = version
 	}
+	if capabilities != "" {
+		memo.capabilities = capabilities
+	}
 	h.statusPersistMemo[providerID] = memo
 	h.persistMu.Unlock()
 
 	if status == "online" && remoteIP != "" {
-		if err := global.APP_DB.Model(&providerModel.Provider{}).
+		if err := global.GetDB().Model(&providerModel.Provider{}).
 			Where("id = ? AND connection_type = ? AND (endpoint IS NULL OR endpoint = '')", providerID, "agent").
 			Update("endpoint", remoteIP).Error; err != nil {
 			global.APP_LOG.Warn("回填 Agent 节点 endpoint 失败", zap.Uint("providerID", providerID), zap.Error(err))
@@ -187,7 +198,7 @@ func (h *AgentHub) updateProviderAgentStatusWithVersion(providerID uint, status 
 //  2. 主控重启后 agent_status 与 status 不一致（agent_status=online 但 status=inactive）→ 确认 status
 func (h *AgentHub) recoverProviderOnReconnect(providerID uint, now time.Time) {
 	var p providerModel.Provider
-	if err := global.APP_DB.Select("id, is_frozen, frozen_reason, status, connection_type, allow_claim").
+	if err := global.GetDB().Select("id, is_frozen, frozen_reason, status, connection_type, allow_claim").
 		Where("id = ?", providerID).First(&p).Error; err != nil {
 		return
 	}
@@ -225,7 +236,7 @@ func (h *AgentHub) recoverProviderOnReconnect(providerID uint, now time.Time) {
 	}
 
 	if needsUpdate {
-		if err := global.APP_DB.Model(&providerModel.Provider{}).
+		if err := global.GetDB().Model(&providerModel.Provider{}).
 			Where("id = ?", providerID).
 			Updates(updates).Error; err != nil {
 			global.APP_LOG.Warn("Agent 重连后恢复 Provider 状态失败",
@@ -247,7 +258,7 @@ func (h *AgentHub) syncNodeResources(ac *AgentConn) {
 
 	// 检查 Provider 是否已有资源数据，已有则跳过（避免覆盖手动设置的值）
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("node_cpu_cores, node_memory_total, node_disk_total, resource_synced").
+	if err := global.GetDB().Select("node_cpu_cores, node_memory_total, node_disk_total, resource_synced").
 		Where("id = ?", providerID).First(&provider).Error; err != nil {
 		global.APP_LOG.Warn("syncNodeResources: 查询 Provider 失败", zap.Uint("providerID", providerID), zap.Error(err))
 		return
@@ -302,7 +313,7 @@ func (h *AgentHub) syncNodeResources(ac *AgentConn) {
 		updates["node_disk_total"] = diskMB
 	}
 
-	if err := global.APP_DB.Model(&providerModel.Provider{}).
+	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", providerID).
 		Updates(updates).Error; err != nil {
 		global.APP_LOG.Warn("syncNodeResources: 更新 Provider 资源失败",

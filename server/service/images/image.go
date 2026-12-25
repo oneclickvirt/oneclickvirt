@@ -25,7 +25,7 @@ type ImageService struct{}
 func (s *ImageService) DownloadImage(req image.DownloadImageRequest) error {
 	// 获取系统镜像信息
 	var systemImage system.SystemImage
-	if err := global.APP_DB.First(&systemImage, req.ImageID).Error; err != nil {
+	if err := global.GetDB().First(&systemImage, req.ImageID).Error; err != nil {
 		return fmt.Errorf("系统镜像不存在: %w", err)
 	}
 
@@ -228,7 +228,7 @@ func (s *ImageService) PrepareImageForInstance(req image.DownloadImageRequest) (
 
 	// 根据镜像ID查询镜像信息
 	var systemImage system.SystemImage
-	if err := global.APP_DB.First(&systemImage, req.ImageID).Error; err != nil {
+	if err := global.GetDB().First(&systemImage, req.ImageID).Error; err != nil {
 		global.APP_LOG.Error("查询系统镜像失败",
 			zap.Uint("imageId", req.ImageID),
 			zap.String("error", utils.TruncateString(err.Error(), 200)))
@@ -291,7 +291,7 @@ func (s *ImageService) GetAvailableImagesWithOS(providerType, instanceType, arch
 		zap.String("architecture", architecture),
 		zap.String("osType", osType))
 
-	query := global.APP_DB.Where("status = ?", "active")
+	query := global.GetDB().Where("status = ?", "active")
 
 	if providerType != "" {
 		providerTypes := utils.SystemImageProviderTypeCandidates(providerType)
@@ -334,7 +334,7 @@ func (s *ImageService) GetAvailableImagesWithOS(providerType, instanceType, arch
 func (s *ImageService) GetFilteredImages(providerID uint, instanceType string) ([]system.SystemImage, error) {
 	// 获取Provider信息
 	var provider providerModel.Provider
-	if err := global.APP_DB.First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		return nil, fmt.Errorf("Provider不存在: %v", err)
 	}
 

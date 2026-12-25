@@ -2627,6 +2627,109 @@ const docTemplate = `{
                 }
             }
         },
+        "/admin/instances/{id}/console": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回 native、terminal 与短期 web 控制台入口。webURL 仅为主控受控路径，ticket 默认十分钟后过期并可随实例删除撤销。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "管理员实例"
+                ],
+                "summary": "获取实例控制台能力",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "实例 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "获取成功",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/common.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "实例不存在",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/admin/instances/{id}/console/web/{ticket}/{path}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。",
+                "tags": [
+                    "管理员实例"
+                ],
+                "summary": "代理 Web 控制台",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "实例 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "短期控制台 ticket",
+                        "name": "ticket",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "viewer 资源路径",
+                        "name": "path",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "viewer 内容",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "410": {
+                        "description": "ticket 已过期或已撤销",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    }
+                }
+            }
+        },
         "/admin/instances/{id}/egress": {
             "get": {
                 "security": [
@@ -13737,7 +13840,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取指定Provider支持的功能和实例类型",
+                "description": "获取指定Provider支持的功能、实例类型、guest profile 与宿主能力。hostCapabilities 由 Agent 或主控远程探测提供，source 与 observedAt 标识来源和时间。",
                 "consumes": [
                     "application/json"
                 ],
@@ -15670,7 +15773,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "用户创建自己的API访问令牌",
+                "description": "用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 ` + "`" + `METHOD /api/...` + "`" + ` 或 ` + "`" + `/api/...` + "`" + ` 格式，留空表示继承用户全部 API 权限。",
                 "consumes": [
                     "application/json"
                 ],
@@ -17192,6 +17295,109 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "实例不存在或无权限",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/user/instances/{id}/console": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回 native、terminal 与短期 web 控制台入口。webURL 仅为主控受控路径，ticket 默认十分钟后过期并可随实例删除撤销。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "用户管理"
+                ],
+                "summary": "获取实例控制台能力",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "实例 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "获取成功",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/common.Response"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "object"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "404": {
+                        "description": "实例不存在",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/user/instances/{id}/console/web/{ticket}/{path}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。",
+                "tags": [
+                    "用户管理"
+                ],
+                "summary": "代理 Web 控制台",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "实例 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "短期控制台 ticket",
+                        "name": "ticket",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "viewer 资源路径",
+                        "name": "path",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "viewer 内容",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "410": {
+                        "description": "ticket 已过期或已撤销",
                         "schema": {
                             "$ref": "#/definitions/common.Response"
                         }
@@ -19051,7 +19257,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取指定Provider支持的实例类型和架构信息",
+                "description": "获取指定Provider支持的实例类型、guest profile 与宿主能力。hostCapabilities 由 Agent 或主控远程探测提供，source 与 observedAt 标识来源和时间。",
                 "consumes": [
                     "application/json"
                 ],
@@ -23015,6 +23221,10 @@ const docTemplate = `{
                 },
                 "caCertPath": {
                     "description": "CA证书文件路径",
+                    "type": "string"
+                },
+                "capabilities": {
+                    "description": "Agent/主控探测到的宿主能力 JSON",
                     "type": "string"
                 },
                 "certFingerprint": {

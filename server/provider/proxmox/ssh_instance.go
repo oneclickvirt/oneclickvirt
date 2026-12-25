@@ -385,7 +385,7 @@ func (p *ProxmoxProvider) configureInstanceSSHPasswordByVMID(ctx context.Context
 		zap.Int("vmid", vmid))
 
 	// 更新数据库中的密码记录，确保数据库与实际密码一致
-	err := global.APP_DB.Model(&providerModel.Instance{}).
+	err := global.GetDB().Model(&providerModel.Instance{}).
 		Where("name = ? AND provider_id = ?", config.Name, p.config.ID).
 		Update("password", password).Error
 	if err != nil {

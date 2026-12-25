@@ -66,5 +66,5 @@ func (ds *DatabaseService) ExecuteQuery(ctx context.Context, fn func() error) er
 // getDB 获取数据库连接（内部使用）
 func (ds *DatabaseService) getDB() *gorm.DB {
 	// 导入全局包以获取数据库连接
-	return global.APP_DB
+	return global.GetDB()
 }

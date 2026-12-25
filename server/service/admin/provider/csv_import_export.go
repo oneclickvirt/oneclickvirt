@@ -647,7 +647,7 @@ func (s *Service) applyCSVToUpdateReq(req *admin.UpdateProviderRequest, values m
 // ExportProvidersCSV 导出Provider CSV。即使没有数据，也返回只有表头的CSV模板。
 func (s *Service) ExportProvidersCSV(ownerAdminID uint, providerIDs []uint) ([]byte, error) {
 	var providers []providerModel.Provider
-	query := global.APP_DB.Model(&providerModel.Provider{})
+	query := global.GetDB().Model(&providerModel.Provider{})
 	if ownerAdminID > 0 {
 		query = query.Where("owner_admin_id = ?", ownerAdminID)
 	}
@@ -834,7 +834,7 @@ func (s *Service) ImportProvidersCSV(ownerAdminID uint, csvBytes []byte) (*Impor
 
 	if len(candidateIDs) > 0 {
 		byID := make([]providerModel.Provider, 0, len(candidateIDs))
-		q := global.APP_DB.Where("id IN ?", candidateIDs)
+		q := global.GetDB().Where("id IN ?", candidateIDs)
 		if ownerAdminID > 0 {
 			q = q.Where("owner_admin_id = ?", ownerAdminID)
 		}
@@ -849,7 +849,7 @@ func (s *Service) ImportProvidersCSV(ownerAdminID uint, csvBytes []byte) (*Impor
 
 	if len(candidateNames) > 0 {
 		byName := make([]providerModel.Provider, 0, len(candidateNames))
-		q := global.APP_DB.Where("name IN ?", candidateNames)
+		q := global.GetDB().Where("name IN ?", candidateNames)
 		if ownerAdminID > 0 {
 			q = q.Where("owner_admin_id = ?", ownerAdminID)
 		}

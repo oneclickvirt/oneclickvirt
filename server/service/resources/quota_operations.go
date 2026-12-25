@@ -122,7 +122,7 @@ func (s *QuotaService) ValidateAdminInstanceCreation(req ResourceRequest) (*Quot
 
 // RecalculateUserQuota 重新计算用户配额（两阶段配额系统）
 func (s *QuotaService) RecalculateUserQuota(userID uint) error {
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		return s.RecalculateUserQuotaInTx(tx, userID)
 	})
 }
@@ -161,11 +161,12 @@ func (s *QuotaService) RecalculateUserQuotaInTx(tx *gorm.DB, userID uint) error 
 		userID, user.UsedQuota, actualUsedQuota, user.PendingQuota, actualPendingQuota))
 	return nil
 }
+
 // GetUserQuotaInfo 获取用户配额信息
 func (s *QuotaService) GetUserQuotaInfo(userID uint) (*QuotaCheckResult, error) {
 	// 简单的读取操作不需要锁，数据库本身保证读取一致性
 	var user user.User
-	if err := global.APP_DB.First(&user, userID).Error; err != nil {
+	if err := global.GetDB().First(&user, userID).Error; err != nil {
 		return nil, fmt.Errorf("用户不存在: %v", err)
 	}
 
@@ -176,7 +177,7 @@ func (s *QuotaService) GetUserQuotaInfo(userID uint) (*QuotaCheckResult, error) 
 	}
 
 	// 获取当前资源使用情况
-	currentInstances, currentResources, err := s.getCurrentResourceUsage(global.APP_DB, userID)
+	currentInstances, currentResources, err := s.getCurrentResourceUsage(global.GetDB(), userID)
 	if err != nil {
 		return nil, fmt.Errorf("获取当前资源使用情况失败: %v", err)
 	}

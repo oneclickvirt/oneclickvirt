@@ -85,11 +85,11 @@ func normalizeDatabaseHost(host string) string {
 
 // CheckDatabaseConnection 检查数据库连接状态
 func (s *InitService) CheckDatabaseConnection() error {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return fmt.Errorf("数据库连接不存在")
 	}
 
-	sqlDB, err := global.APP_DB.DB()
+	sqlDB, err := global.GetDB().DB()
 	if err != nil {
 		return fmt.Errorf("获取数据库实例失败: %v", err)
 	}
@@ -160,7 +160,7 @@ func databaseRequestConfig(dbConfig config.DatabaseConfig) (config.MysqlConfig, 
 
 // AutoMigrateTables 自动迁移所有表结构
 func (s *InitService) AutoMigrateTables() error {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return fmt.Errorf("数据库连接不存在")
 	}
 
@@ -168,7 +168,7 @@ func (s *InitService) AutoMigrateTables() error {
 
 	// 与 initialize.RegisterTables 保持一致。初始化页会在空数据库上直接调用这里，
 	// 因此不能只迁移旧版核心表，否则监控、OAuth2、KYC、签到等后续路径会缺表。
-	if err := global.APP_DB.AutoMigrate(
+	if err := global.GetDB().AutoMigrate(
 		// 用户相关表
 		&userModel.User{},
 		&authModel.Role{},
@@ -257,7 +257,13 @@ func (s *InitService) AutoMigrateTables() error {
 		global.APP_LOG.Error("数据库表结构迁移失败", zap.String("error", utils.FormatError(err)))
 		return fmt.Errorf("表结构迁移失败: %v", err)
 	}
-	dbcompat.Init(global.APP_DB)
+	if err := checkinModel.EnsureDailyCheckinUniqueness(global.GetDB()); err != nil {
+		return fmt.Errorf("签到每日唯一约束迁移失败: %v", err)
+	}
+	if err := utils.EnsureSoftDeleteUniqueIndexes(global.GetDB()); err != nil {
+		return fmt.Errorf("软删除唯一索引迁移失败: %v", err)
+	}
+	dbcompat.Init(global.GetDB())
 
 	global.APP_LOG.Debug("数据库表结构自动迁移完成")
 	return nil
@@ -680,8 +686,8 @@ func (s *InitService) ReinitializeDatabase() error {
 	// the retired pool for the current endpoint. The manager closes its own old
 	// pool; if startup was running without a manager, close the previous global
 	// pool here instead.
-	previousDB := global.APP_DB
-	global.APP_DB = db
+	previousDB := global.GetDB()
+	global.SetDB(db)
 	var managedPrevious *gorm.DB
 	if adopter := global.APP_DB_CONNECTION_ADOPTER; adopter != nil {
 		managedPrevious = adopter.AdoptConnection(db)

@@ -5,8 +5,12 @@ package admin
 // which is made browser-compatible by a node-local websockify process.
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,6 +21,7 @@ import (
 	"oneclickvirt/global"
 	providerModel "oneclickvirt/model/provider"
 	agentService "oneclickvirt/service/agent"
+	consoleService "oneclickvirt/service/console"
 	"oneclickvirt/utils"
 
 	"github.com/gin-gonic/gin"
@@ -30,8 +35,10 @@ const (
 	consoleProtocolAttach      = "attach"
 	consoleProtocolNamespace   = "namespace"
 	consoleProtocolNative      = "native-console"
+	consoleProtocolWeb         = "web"
 	consoleProtocolUnsupported = "unsupported"
 	consoleRepairStateTTL      = 30 * time.Minute
+	webConsoleTicketTTL        = 10 * time.Minute
 )
 
 type consoleTarget struct {
@@ -45,6 +52,8 @@ type consoleTarget struct {
 	repairStatus string
 	reason       string
 	nativeURL    string
+	webURL       string
+	webTransport string
 	terminal     bool
 	proxmoxVNC   bool
 	kubeVirtVNC  bool
@@ -52,6 +61,15 @@ type consoleTarget struct {
 	runtimeNode  string
 	instanceID   uint
 	provider     providerModel.Provider
+}
+
+type webConsoleTicket struct {
+	instanceID uint
+	userID     uint
+	admin      bool
+	target     consoleTarget
+	expiresAt  time.Time
+	issuedAt   time.Time
 }
 
 type consoleRepairState struct {
@@ -65,6 +83,7 @@ var (
 	consoleRepairs        = make(map[uint]consoleRepairState)
 	consoleRepairProvider = make(map[uint]bool)
 	consoleRepairSlots    = make(chan struct{}, 4)
+	webConsoleTickets     = make(map[string]webConsoleTicket)
 )
 
 var spiceMarker = regexp.MustCompile(`(?m)^ONECLICKVIRT_SPICE\t([^\t\r\n]+)\t([^\t\r\n]+)\t([0-9]+)\t([^\t\r\n]+)$`)
@@ -72,7 +91,7 @@ var spicePathPattern = regexp.MustCompile(`spice_query_var\(\s*["']path["']\s*,\
 
 func loadConsoleRecords(instanceID, userID uint, admin bool) (providerModel.Instance, providerModel.Provider, error) {
 	var inst providerModel.Instance
-	query := global.APP_DB.Select(
+	query := global.GetDB().Select(
 		"id", "name", "provider_id", "status", "provider_vm_id", "discovered_data", "user_id", "is_frozen", "expires_at",
 		"private_ip", "public_ip", "ipv6_address", "public_ipv6", "ssh_host", "ssh_port",
 	)
@@ -85,7 +104,7 @@ func loadConsoleRecords(instanceID, userID uint, admin bool) (providerModel.Inst
 		return inst, providerModel.Provider{}, err
 	}
 	var p providerModel.Provider
-	if err := global.APP_DB.Select(
+	if err := global.GetDB().Select(
 		"id", "type", "endpoint", "port_ip", "ssh_port", "username", "password", "ssh_key",
 		"connection_type", "agent_status", "enable_vnc", "vnc_base_port", "vnc_host",
 		"host_name", "storage_pool", "storage_pool_path",
@@ -151,6 +170,8 @@ type discoveredConsole struct {
 	spiceManaged   bool
 	nativeURL      string
 	nativeTargets  []nativeConsoleTarget
+	webURL         string
+	webTransport   string
 }
 
 func parseDiscoveredConsole(raw string) discoveredConsole {
@@ -207,6 +228,22 @@ func parseDiscoveredConsole(raw string) discoveredConsole {
 		}
 	}
 	result.addNativeTarget(result.protocol, getString("url", "nativeURL", "native_url", "consoleURL", "console_url"))
+	result.webURL = getString("webURL", "web_url", "webConsoleURL", "web_console_url")
+	result.webTransport = strings.ToLower(getString("webTransport", "web_transport"))
+	if web, ok := console["web"].(map[string]interface{}); ok {
+		for _, key := range []string{"url", "webURL", "web_url", "consoleURL", "console_url"} {
+			if rawURL, ok := web[key].(string); ok && strings.TrimSpace(rawURL) != "" {
+				result.webURL = strings.TrimSpace(rawURL)
+				break
+			}
+		}
+		if transport, ok := web["transport"].(string); ok && strings.TrimSpace(transport) != "" {
+			result.webTransport = strings.ToLower(strings.TrimSpace(transport))
+		}
+	}
+	if result.webURL == "" {
+		result.webURL = getString("web", "viewerURL", "viewer_url")
+	}
 	if spice, ok := console["spice"].(map[string]interface{}); ok {
 		for _, key := range []string{"port", "consolePort", "websockifyPort", "spicePort"} {
 			if port := parseJSONNumber(spice[key]); port > 0 {
@@ -333,6 +370,103 @@ func consoleProviderTypeSupportsSPICE(providerType string) bool {
 	}
 }
 
+func validateWebConsoleURL(raw string, inst providerModel.Instance, p providerModel.Provider) (string, string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
+		return "", "", fmt.Errorf("Web 控制台地址无效")
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return "", "", fmt.Errorf("Web 控制台只允许 HTTP 或 HTTPS 地址")
+	}
+	if parsed.User != nil || parsed.Fragment != "" {
+		return "", "", fmt.Errorf("Web 控制台地址不能包含用户凭据或片段")
+	}
+	transport := normalizeConsoleTransport(p, "")
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	allowed := isConsoleLoopbackHost(host)
+	for _, candidate := range []string{inst.PrivateIP, inst.PublicIP, inst.SSHHost, p.PortIP, p.Endpoint, p.VNCHost} {
+		candidateHost := strings.ToLower(strings.TrimSpace(utils.ExtractHost(candidate)))
+		if candidateHost != "" && candidateHost == host {
+			allowed = true
+			break
+		}
+	}
+	if transport == "ssh" || transport == "agent" || transport == "local" {
+		// Node-local viewers are intentionally reached through the configured
+		// control channel. Their URL host never leaves the controller.
+		allowed = isConsoleLoopbackHost(host) || host == "localhost"
+	}
+	if !allowed {
+		return "", "", fmt.Errorf("Web 控制台地址必须指向节点自身或节点本地回环地址")
+	}
+	if parsed.Port() == "" {
+		if parsed.Scheme == "https" {
+			parsed.Host = net.JoinHostPort(parsed.Hostname(), "443")
+		} else {
+			parsed.Host = net.JoinHostPort(parsed.Hostname(), "80")
+		}
+	}
+	if parsed.Path == "" {
+		parsed.Path = "/"
+	}
+	return parsed.String(), transport, nil
+}
+
+func pruneWebConsoleTicketsLocked(now time.Time) {
+	for token, entry := range webConsoleTickets {
+		if now.After(entry.expiresAt) {
+			delete(webConsoleTickets, token)
+		}
+	}
+}
+
+func issueWebConsoleTicket(instanceID, userID uint, admin bool, target consoleTarget) string {
+	bytes := make([]byte, 24)
+	if _, err := rand.Read(bytes); err != nil {
+		return ""
+	}
+	token := hex.EncodeToString(bytes)
+	issuedAt := time.Now()
+	consoleService.ActivateWebConsoleTickets(instanceID)
+	// Tickets are process-local and can outlive the request that issued them.
+	// Do not retain provider credentials (password/SSH key) in the registry.
+	// proxyInstanceConsoleWeb reloads the provider after resolving a ticket.
+	target.provider = providerModel.Provider{}
+	consoleRepairMu.Lock()
+	pruneWebConsoleTicketsLocked(issuedAt)
+	webConsoleTickets[token] = webConsoleTicket{
+		instanceID: instanceID, userID: userID, admin: admin,
+		target: target, expiresAt: issuedAt.Add(webConsoleTicketTTL), issuedAt: issuedAt,
+	}
+	consoleRepairMu.Unlock()
+	return token
+}
+
+func resolveWebConsoleTicket(token string, instanceID, userID uint, admin bool) (consoleTarget, bool) {
+	consoleRepairMu.Lock()
+	defer consoleRepairMu.Unlock()
+	pruneWebConsoleTicketsLocked(time.Now())
+	entry, ok := webConsoleTickets[strings.TrimSpace(token)]
+	if !ok || entry.instanceID != instanceID || entry.admin != admin || (!admin && entry.userID != userID) || consoleService.WebConsoleTicketsRevoked(instanceID, entry.issuedAt) {
+		return consoleTarget{}, false
+	}
+	return entry.target, true
+}
+
+// RevokeWebConsoleTickets removes all short-lived viewer tickets for an
+// instance. Lifecycle code may call this when an instance is deleted or
+// recreated. Expiration remains the fallback for older lifecycle paths.
+func RevokeWebConsoleTickets(instanceID uint) {
+	consoleService.RevokeWebConsoleTickets(instanceID)
+	consoleRepairMu.Lock()
+	for token, entry := range webConsoleTickets {
+		if entry.instanceID == instanceID {
+			delete(webConsoleTickets, token)
+		}
+	}
+	consoleRepairMu.Unlock()
+}
+
 func resolveInstanceConsoleTargets(instanceID, userID uint, admin bool) ([]consoleTarget, error) {
 	inst, p, err := loadConsoleRecords(instanceID, userID, admin)
 	if err != nil {
@@ -428,6 +562,21 @@ func resolveInstanceConsoleTargets(instanceID, userID uint, admin bool) ([]conso
 	}
 	for _, native := range probe.nativeTargets {
 		addNative(native)
+	}
+	if strings.TrimSpace(metadata.webURL) != "" {
+		target := consoleTarget{protocol: consoleProtocolWeb, instanceID: instanceID, provider: p}
+		safeURL, transport, webErr := validateWebConsoleURL(metadata.webURL, inst, p)
+		if webErr != nil {
+			target.reason = webErr.Error()
+		} else {
+			target.webURL = safeURL
+			target.webTransport = normalizeConsoleTransport(p, metadata.webTransport)
+			if target.webTransport == "" {
+				target.webTransport = transport
+			}
+			target.available = true
+		}
+		add(target)
 	}
 
 	if isProxmoxConsoleProviderType(p.Type) && probe.proxmoxVNCChecked {
@@ -624,6 +773,10 @@ func resolveInstanceConsoleTarget(instanceID, userID uint, admin bool) (consoleT
 }
 
 func consoleTargetInfo(targets []consoleTarget) gin.H {
+	return consoleTargetInfoForScope(targets, 0, true)
+}
+
+func consoleTargetInfoForScope(targets []consoleTarget, userID uint, admin bool) gin.H {
 	protocols := make([]string, 0, len(targets))
 	capabilities := make([]gin.H, 0, len(targets))
 	selected := consoleProtocolUnsupported
@@ -645,10 +798,21 @@ func consoleTargetInfo(targets []consoleTarget) gin.H {
 		if reason == "" && target.reason != "" {
 			reason = target.reason
 		}
+		webURL := ""
+		if target.protocol == consoleProtocolWeb && target.available && strings.TrimSpace(target.webURL) != "" {
+			ticket := issueWebConsoleTicket(target.instanceID, userID, admin, target)
+			if ticket != "" {
+				if admin {
+					webURL = fmt.Sprintf("/api/v1/admin/instances/%d/console/web/%s/", target.instanceID, ticket)
+				} else {
+					webURL = fmt.Sprintf("/api/v1/user/instances/%d/console/web/%s/", target.instanceID, ticket)
+				}
+			}
+		}
 		capabilities = append(capabilities, gin.H{
 			"protocol": target.protocol, "available": target.available,
 			"repairable": target.repairable, "repairStatus": target.repairStatus,
-			"reason": target.reason, "nativeURL": target.nativeURL, "terminal": target.terminal,
+			"reason": target.reason, "nativeURL": target.nativeURL, "webURL": webURL, "terminal": target.terminal,
 		})
 	}
 	if !available {
@@ -688,7 +852,7 @@ func buildInstanceConsoleInfo(instanceID, userID uint, admin bool) (gin.H, error
 			"repairable":   false, "repairStatus": "not_started", "reason": err.Error(),
 		}, nil
 	}
-	return consoleTargetInfo(targets), nil
+	return consoleTargetInfoForScope(targets, userID, admin), nil
 }
 
 func newConsoleExecutor(p providerModel.Provider) (utils.ShellExecutor, func(), error) {
@@ -807,7 +971,7 @@ func persistSpiceMetadata(instanceID uint, socket, webRoot string, port int, tra
 	// addition cannot erase another controller update.
 	for attempt := 0; attempt < 3; attempt++ {
 		var inst providerModel.Instance
-		if err := global.APP_DB.Select("id", "discovered_data", "updated_at").First(&inst, instanceID).Error; err != nil {
+		if err := global.GetDB().Select("id", "discovered_data", "updated_at").First(&inst, instanceID).Error; err != nil {
 			return err
 		}
 		root := make(map[string]interface{})
@@ -839,7 +1003,7 @@ func persistSpiceMetadata(instanceID uint, socket, webRoot string, port int, tra
 			return err
 		}
 		now := time.Now()
-		result := global.APP_DB.Model(&providerModel.Instance{}).
+		result := global.GetDB().Model(&providerModel.Instance{}).
 			Where("id = ? AND status = ? AND updated_at = ?", instanceID, constant.InstanceStatusRunning, inst.UpdatedAt).
 			Updates(map[string]interface{}{"discovered_data": string(data), "updated_at": now})
 		if result.Error != nil {

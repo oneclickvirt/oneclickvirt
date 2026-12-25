@@ -74,7 +74,7 @@ func readConfigFromDB(db *gorm.DB) (enabled bool, message string, updatedAt *tim
 }
 
 func readConfig() (enabled bool, message string, updatedAt *time.Time, err error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		gateCache.RLock()
 		if gateCache.initialized {
 			cfg := gateCache.cachedGateConfig
@@ -86,7 +86,7 @@ func readConfig() (enabled bool, message string, updatedAt *time.Time, err error
 		return true, defaultMessage, nil, nil
 	}
 
-	enabled, message, updatedAt, err = readConfigFromDB(global.APP_DB)
+	enabled, message, updatedAt, err = readConfigFromDB(global.GetDB())
 	if err != nil {
 		return enabled, message, updatedAt, err
 	}
@@ -166,17 +166,17 @@ func GetStatus() (*adminModel.TaskPoolStatusResponse, error) {
 
 	var pendingTasks, runningTasks int64
 	var configPendingTasks, configRunningTasks int64
-	if global.APP_DB != nil {
-		if err := global.APP_DB.Model(&adminModel.Task{}).Where("status = ?", "pending").Count(&pendingTasks).Error; err != nil {
+	if global.GetDB() != nil {
+		if err := global.GetDB().Model(&adminModel.Task{}).Where("status = ?", "pending").Count(&pendingTasks).Error; err != nil {
 			return nil, err
 		}
-		if err := global.APP_DB.Model(&adminModel.Task{}).Where("status IN ?", []string{"running", "processing", "cancelling"}).Count(&runningTasks).Error; err != nil {
+		if err := global.GetDB().Model(&adminModel.Task{}).Where("status IN ?", []string{"running", "processing", "cancelling"}).Count(&runningTasks).Error; err != nil {
 			return nil, err
 		}
-		if err := global.APP_DB.Model(&adminModel.ConfigurationTask{}).Where("status = ?", adminModel.TaskStatusPending).Count(&configPendingTasks).Error; err != nil {
+		if err := global.GetDB().Model(&adminModel.ConfigurationTask{}).Where("status = ?", adminModel.TaskStatusPending).Count(&configPendingTasks).Error; err != nil {
 			return nil, err
 		}
-		if err := global.APP_DB.Model(&adminModel.ConfigurationTask{}).Where("status = ?", adminModel.TaskStatusRunning).Count(&configRunningTasks).Error; err != nil {
+		if err := global.GetDB().Model(&adminModel.ConfigurationTask{}).Where("status = ?", adminModel.TaskStatusRunning).Count(&configRunningTasks).Error; err != nil {
 			return nil, err
 		}
 	}
@@ -212,7 +212,7 @@ func GetStatus() (*adminModel.TaskPoolStatusResponse, error) {
 // SetEnabled changes only new-task admission. It does not cancel or pause
 // existing pending/running tasks so maintenance can be performed after drain.
 func SetEnabled(enabled bool, message string) (*adminModel.TaskPoolStatusResponse, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, fmt.Errorf("数据库未初始化")
 	}
 	message = strings.TrimSpace(message)

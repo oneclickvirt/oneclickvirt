@@ -94,13 +94,13 @@ func groupOwnerScope(db *gorm.DB, ownerAdminID uint) *gorm.DB {
 
 func loadAdminGroupsPayload(ownerAdminID uint) (*AdminGroupsPayload, error) {
 	var groups []providerModel.AdminGroupSetting
-	if err := groupOwnerScope(global.APP_DB.Model(&providerModel.AdminGroupSetting{}), ownerAdminID).
+	if err := groupOwnerScope(global.GetDB().Model(&providerModel.AdminGroupSetting{}), ownerAdminID).
 		Order("sort_order ASC, id ASC").Find(&groups).Error; err != nil {
 		return nil, err
 	}
 
 	var providers []providerModel.Provider
-	providerQuery := global.APP_DB.Select("id, name, description, type, status, owner_admin_id, provider_group_id, group_name").Order("id ASC")
+	providerQuery := global.GetDB().Select("id, name, description, type, status, owner_admin_id, provider_group_id, group_name").Order("id ASC")
 	if err := groupOwnerScope(providerQuery, ownerAdminID).Find(&providers).Error; err != nil {
 		return nil, err
 	}
@@ -271,7 +271,7 @@ func CreateAdminGroup(c *gin.Context) {
 	}
 	ownerAdminID := middleware.GetOwnerAdminID(c)
 	var group providerModel.AdminGroupSetting
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		group = providerModel.AdminGroupSetting{OwnerAdminID: ownerAdminID, GroupName: req.GroupName, GroupDescription: req.GroupDescription, SortOrder: req.SortOrder}
 		if err := tx.Create(&group).Error; err != nil {
 			return err
@@ -310,7 +310,7 @@ func UpdateAdminGroup(c *gin.Context) {
 		return
 	}
 	ownerAdminID := middleware.GetOwnerAdminID(c)
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		var group providerModel.AdminGroupSetting
 		q := tx.Where("id = ?", uint(id64))
 		if ownerAdminID > 0 {
@@ -349,7 +349,7 @@ func DeleteAdminGroup(c *gin.Context) {
 		return
 	}
 	ownerAdminID := middleware.GetOwnerAdminID(c)
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		var group providerModel.AdminGroupSetting
 		q := tx.Where("id = ?", uint(id64))
 		if ownerAdminID > 0 {
@@ -420,7 +420,7 @@ func UpdateAdminGroupInfo(c *gin.Context) {
 		return
 	}
 	ownerAdminID := middleware.GetOwnerAdminID(c)
-	if err := global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		var group providerModel.AdminGroupSetting
 		q := tx.Where("owner_admin_id = ?", ownerAdminID).Order("sort_order ASC, id ASC").First(&group)
 		if q.Error != nil {

@@ -96,7 +96,7 @@ func (s *AuthService) verifyCode(codeType, target, code string) error {
 	var verifyCode userModel.VerifyCode
 
 	// 查找匹配的验证码
-	err := global.APP_DB.Where("target = ? AND type = ? AND code = ? AND used = ? AND expires_at > ?",
+	err := global.GetDB().Where("target = ? AND type = ? AND code = ? AND used = ? AND expires_at > ?",
 		target, codeType, code, false, time.Now()).First(&verifyCode).Error
 
 	if err != nil {

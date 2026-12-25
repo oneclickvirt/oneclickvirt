@@ -18,13 +18,13 @@ import (
 // Worker-pool contexts and goroutines are process-local; after a restart there is no
 // executor left that can finish records left in processing/running/cancelling.
 func (s *TaskService) cleanupInterruptedTasks(reason string) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Warn("数据库连接不存在，无法清理未完成任务")
 		return
 	}
 
 	var interrupted []adminModel.Task
-	if err := global.APP_DB.
+	if err := global.GetDB().
 		Select("id", "task_type", "status", "user_id", "provider_id", "instance_id", "task_data", "preallocated_cpu", "preallocated_memory", "preallocated_disk", "preallocated_bandwidth").
 		Where("status IN ?", mainTaskInFlightStatuses).
 		Find(&interrupted).Error; err != nil {
@@ -40,7 +40,7 @@ func (s *TaskService) cleanupInterruptedTasks(reason string) {
 	}
 
 	now := time.Now()
-	runningResult := global.APP_DB.Model(&adminModel.Task{}).
+	runningResult := global.GetDB().Model(&adminModel.Task{}).
 		Where("id IN ? AND status IN ?", interruptedIDs, []string{mainTaskStatusProcessing, mainTaskStatusRunning}).
 		Updates(map[string]interface{}{
 			"status":        mainTaskStatusFailed,
@@ -51,7 +51,7 @@ func (s *TaskService) cleanupInterruptedTasks(reason string) {
 		global.APP_LOG.Error("清理执行中任务失败", zap.Error(runningResult.Error))
 	}
 
-	cancellingResult := global.APP_DB.Model(&adminModel.Task{}).
+	cancellingResult := global.GetDB().Model(&adminModel.Task{}).
 		Where("id IN ? AND status = ?", interruptedIDs, mainTaskStatusCancelling).
 		Updates(map[string]interface{}{
 			"status":        mainTaskStatusCancelled,
@@ -105,7 +105,7 @@ func (s *TaskService) handleInterruptedTaskCleanupOnStartup(task adminModel.Task
 
 func (s *TaskService) reconcileInterruptedCreateTask(task adminModel.Task) {
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, *task.InstanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, *task.InstanceID).Error; err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			global.APP_LOG.Warn("清理中断创建任务时读取实例失败",
 				zap.Uint("taskId", task.ID),
@@ -118,7 +118,7 @@ func (s *TaskService) reconcileInterruptedCreateTask(task adminModel.Task) {
 	// 创建任务在 processing 阶段可能已经写入实例记录和资源占用。进程已退出后无法继续
 	// 后处理，避免实例长期卡在 creating；保留 error 实例供管理员确认/删除。
 	if instance.Status == constant.InstanceStatusCreating {
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Where("id = ?", instance.ID).
 			Update("status", constant.InstanceStatusError).Error; err != nil {
 			global.APP_LOG.Warn("中断创建任务的实例状态修复失败",

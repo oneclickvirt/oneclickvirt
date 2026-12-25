@@ -34,7 +34,7 @@ func (s *Service) GetUserList(req admin.UserListRequest) ([]admin.UserManageResp
 	var users []userModel.User
 	var total int64
 
-	query := global.APP_DB.Model(&userModel.User{})
+	query := global.GetDB().Model(&userModel.User{})
 
 	if req.Username != "" {
 		query = query.Where("username LIKE ?", "%"+req.Username+"%")
@@ -72,7 +72,7 @@ func (s *Service) GetUserList(req admin.UserListRequest) ([]admin.UserManageResp
 	}
 	var countResults []InstanceCountResult
 	if len(userIDs) > 0 {
-		if err := global.APP_DB.Model(&providerModel.Instance{}).
+		if err := global.GetDB().Model(&providerModel.Instance{}).
 			Select("user_id, COUNT(*) as instance_count").
 			Where("user_id IN ?", userIDs).
 			Group("user_id").
@@ -118,7 +118,7 @@ func (s *Service) CreateUser(req admin.CreateUserRequest) error {
 	}
 
 	var existingUser userModel.User
-	if err := global.APP_DB.Where("username = ?", req.Username).First(&existingUser).Error; err == nil {
+	if err := global.GetDB().Where("username = ?", req.Username).First(&existingUser).Error; err == nil {
 		global.APP_LOG.Warn("用户创建失败：用户名已存在", zap.String("username", utils.TruncateString(req.Username, 32)))
 		return errors.New("用户名已存在")
 	}
@@ -186,7 +186,7 @@ func (s *Service) UpdateUser(req admin.UpdateUserRequest, currentUserID uint) er
 	global.APP_LOG.Debug("开始更新用户", zap.Uint("userID", req.ID), zap.Uint("currentUserID", currentUserID))
 
 	var user userModel.User
-	if err := global.APP_DB.First(&user, req.ID).Error; err != nil {
+	if err := global.GetDB().First(&user, req.ID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			global.APP_LOG.Warn("用户更新失败：用户不存在", zap.Uint("userID", req.ID))
 			return common.NewError(common.CodeUserNotFound)
@@ -210,7 +210,7 @@ func (s *Service) UpdateUser(req admin.UpdateUserRequest, currentUserID uint) er
 			return common.NewError(common.CodeValidationError, err.Error())
 		}
 		var count int64
-		global.APP_DB.Model(&userModel.User{}).Where("username = ? AND id != ?", req.Username, req.ID).Count(&count)
+		global.GetDB().Model(&userModel.User{}).Where("username = ? AND id != ?", req.Username, req.ID).Count(&count)
 		if count > 0 {
 			global.APP_LOG.Warn("用户更新失败：用户名已存在",
 				zap.Uint("userID", req.ID),
@@ -226,7 +226,7 @@ func (s *Service) UpdateUser(req admin.UpdateUserRequest, currentUserID uint) er
 			return common.NewError(common.CodeValidationError, err.Error())
 		}
 		var count int64
-		global.APP_DB.Model(&userModel.User{}).Where("email = ? AND id != ?", req.Email, req.ID).Count(&count)
+		global.GetDB().Model(&userModel.User{}).Where("email = ? AND id != ?", req.Email, req.ID).Count(&count)
 		if count > 0 {
 			global.APP_LOG.Warn("用户更新失败：邮箱已存在",
 				zap.Uint("userID", req.ID),
@@ -267,7 +267,7 @@ func (s *Service) UpdateUser(req admin.UpdateUserRequest, currentUserID uint) er
 	// 处理角色相关的用户类型更新
 	if req.RoleID > 0 {
 		var role auth.Role
-		if err := global.APP_DB.First(&role, req.RoleID).Error; err != nil {
+		if err := global.GetDB().First(&role, req.RoleID).Error; err != nil {
 			global.APP_LOG.Warn("用户更新失败：角色不存在",
 				zap.Uint("userID", req.ID),
 				zap.Uint("roleID", req.RoleID))
@@ -331,7 +331,7 @@ func (s *Service) DeleteUser(userID uint) error {
 	global.APP_LOG.Debug("开始删除用户", zap.Uint("userID", userID))
 
 	var instanceCount int64
-	global.APP_DB.Model(&providerModel.Instance{}).Where("user_id = ?", userID).Count(&instanceCount)
+	global.GetDB().Model(&providerModel.Instance{}).Where("user_id = ?", userID).Count(&instanceCount)
 	if instanceCount > 0 {
 		global.APP_LOG.Warn("用户删除失败：用户还有实例",
 			zap.Uint("userID", userID),

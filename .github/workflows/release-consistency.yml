@@ -1,0 +1,53 @@
+name: Verify published release consistency
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Deployed controller URL to verify
+        required: true
+        default: https://beta.spiritlhl.net
+        type: string
+      release_tag:
+        description: Expected release tag for the deployed controller
+        required: true
+        type: string
+
+jobs:
+  verify-release-assets:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - name: Download and verify the published frontend artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern web-dist.zip --dir "$RUNNER_TEMP/release"
+          python3 scripts/verify_release_consistency.py \
+            --archive "$RUNNER_TEMP/release/web-dist.zip" \
+            --source-home web/src/view/home/index.vue \
+            --commit "$(git rev-parse HEAD)" \
+            --version "$RELEASE_TAG"
+
+  verify-deployment:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify deployed controller, assets and sponsors
+        env:
+          BASE_URL: ${{ github.event.inputs.base_url }}
+          RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+        run: python3 scripts/verify_release_consistency.py --online-url "$BASE_URL" --version "$RELEASE_TAG"

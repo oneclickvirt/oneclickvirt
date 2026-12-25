@@ -27,7 +27,7 @@ func RestoreControllerPortForwards(ctx context.Context, instanceID, providerID u
 	if err := ctx.Err(); err != nil {
 		return failAll(err)
 	}
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return failAll(gorm.ErrInvalidDB)
 	}
 	ids := make([]uint, 0, len(ports))
@@ -35,7 +35,7 @@ func RestoreControllerPortForwards(ctx context.Context, instanceID, providerID u
 		ids = append(ids, port.ID)
 	}
 	var current []providerModel.Port
-	if err := global.APP_DB.WithContext(ctx).Where("id IN ? AND instance_id = ? AND provider_id = ?", ids, instanceID, providerID).Find(&current).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).Where("id IN ? AND instance_id = ? AND provider_id = ?", ids, instanceID, providerID).Find(&current).Error; err != nil {
 		return failAll(err)
 	}
 	byID := make(map[uint]providerModel.Port, len(current))
@@ -62,7 +62,7 @@ func RestoreControllerPortForwards(ctx context.Context, instanceID, providerID u
 		return failures
 	}
 	cases.WriteString(" ELSE internal_host END")
-	result := global.APP_DB.WithContext(ctx).Model(&providerModel.Port{}).
+	result := global.GetDB().WithContext(ctx).Model(&providerModel.Port{}).
 		Where("id IN ? AND instance_id = ? AND provider_id = ? AND status IN ?", ids, instanceID, providerID, []string{"restoring", "active"}).
 		Updates(map[string]interface{}{"internal_host": gorm.Expr(cases.String(), args...), "mapping_method": "controller", "status": "pending"})
 	if result.Error != nil {

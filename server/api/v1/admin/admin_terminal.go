@@ -123,7 +123,7 @@ func AdminProviderTerminal(c *gin.Context) {
 	}
 
 	var dbProvider providerModel.Provider
-	if err := global.APP_DB.Where("id = ?", providerID).First(&dbProvider).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", providerID).First(&dbProvider).Error; err != nil {
 		common.ResponseWithError(c, common.NewError(common.CodeNotFound, "Provider不存在"))
 		return
 	}

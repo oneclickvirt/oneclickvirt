@@ -29,7 +29,7 @@ func NewFreezeManagementService() *FreezeManagementService {
 // SetUserExpiry 设置用户过期时间，expiresAt 为 nil 时清除过期时间
 func (s *FreezeManagementService) SetUserExpiry(userID uint, expiresAt *time.Time) error {
 	var u user.User
-	if err := global.APP_DB.First(&u, userID).Error; err != nil {
+	if err := global.GetDB().First(&u, userID).Error; err != nil {
 		return fmt.Errorf("用户不存在")
 	}
 
@@ -51,7 +51,7 @@ func (s *FreezeManagementService) SetUserExpiry(userID uint, expiresAt *time.Tim
 		}
 	}
 
-	if err := global.APP_DB.Model(&u).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Model(&u).Updates(updates).Error; err != nil {
 		return err
 	}
 
@@ -72,7 +72,7 @@ func (s *FreezeManagementService) SetUserExpiry(userID uint, expiresAt *time.Tim
 
 // SetProviderExpiry 设置Provider过期时间，expiresAt 为 nil 时清除过期时间
 func (s *FreezeManagementService) SetProviderExpiry(providerID uint, expiresAt *time.Time) error {
-	tx := global.APP_DB.Begin()
+	tx := global.GetDB().Begin()
 	if tx.Error != nil {
 		return fmt.Errorf("开启事务失败: %w", tx.Error)
 	}
@@ -151,7 +151,7 @@ func (s *FreezeManagementService) SetProviderExpiry(providerID uint, expiresAt *
 // SetInstanceExpiry 设置实例过期时间，expiresAt 为 nil 时清除过期时间
 func (s *FreezeManagementService) SetInstanceExpiry(instanceID uint, expiresAt *time.Time) error {
 	var inst provider.Instance
-	if err := global.APP_DB.First(&inst, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&inst, instanceID).Error; err != nil {
 		return fmt.Errorf("实例不存在")
 	}
 
@@ -175,7 +175,7 @@ func (s *FreezeManagementService) SetInstanceExpiry(instanceID uint, expiresAt *
 		}
 	}
 
-	if err := global.APP_DB.Model(&inst).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Model(&inst).Updates(updates).Error; err != nil {
 		return err
 	}
 
@@ -193,7 +193,7 @@ func (s *FreezeManagementService) SetInstanceExpiry(instanceID uint, expiresAt *
 
 // FreezeProvider 手动冻结Provider
 func (s *FreezeManagementService) FreezeProvider(providerID uint, reason string) error {
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		now := time.Now()
 
 		if reason == "" {
@@ -238,7 +238,7 @@ func (s *FreezeManagementService) FreezeInstance(instanceID uint, reason string)
 		reason = "manual"
 	}
 
-	result := global.APP_DB.Model(&provider.Instance{}).
+	result := global.GetDB().Model(&provider.Instance{}).
 		Where("id = ?", instanceID).
 		Updates(map[string]interface{}{
 			"is_frozen":     true,
@@ -256,7 +256,7 @@ func (s *FreezeManagementService) FreezeInstance(instanceID uint, reason string)
 
 // UnfreezeUser 解冻用户
 func (s *FreezeManagementService) UnfreezeUser(userID uint) error {
-	err := global.APP_DB.Model(&user.User{}).
+	err := global.GetDB().Model(&user.User{}).
 		Where("id = ?", userID).
 		Updates(map[string]interface{}{
 			"status": 1, // 恢复为正常状态
@@ -270,7 +270,7 @@ func (s *FreezeManagementService) UnfreezeUser(userID uint) error {
 
 // UnfreezeProvider 解冻Provider及其实例
 func (s *FreezeManagementService) UnfreezeProvider(providerID uint) error {
-	return global.APP_DB.Transaction(func(tx *gorm.DB) error {
+	return global.GetDB().Transaction(func(tx *gorm.DB) error {
 		// 解冻Provider
 		result := tx.Model(&provider.Provider{}).
 			Where("id = ?", providerID).
@@ -303,7 +303,7 @@ func (s *FreezeManagementService) UnfreezeProvider(providerID uint) error {
 
 // UnfreezeInstance 解冻实例
 func (s *FreezeManagementService) UnfreezeInstance(instanceID uint) error {
-	result := global.APP_DB.Model(&provider.Instance{}).
+	result := global.GetDB().Model(&provider.Instance{}).
 		Where("id = ?", instanceID).
 		Updates(map[string]interface{}{
 			"is_frozen":     false,

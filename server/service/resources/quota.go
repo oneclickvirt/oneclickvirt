@@ -72,7 +72,7 @@ func (s *QuotaService) ValidateInstanceCreation(req ResourceRequest) (*QuotaChec
 
 	const maxRetries = 3
 	for attempt := 0; attempt < maxRetries; attempt++ {
-		err = global.APP_DB.Transaction(func(tx *gorm.DB) error {
+		err = global.GetDB().Transaction(func(tx *gorm.DB) error {
 			var txErr error
 			result, txErr = s.validateInTransaction(tx, req)
 			if txErr != nil {

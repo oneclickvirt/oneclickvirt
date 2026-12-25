@@ -200,12 +200,12 @@ func (s *ProviderHealthSchedulerService) startHealthCheckTask(ctx context.Contex
 			return
 		case <-ticker.C:
 			// 动态调整检查间隔
-			if global.APP_DB == nil {
+			if global.GetDB() == nil {
 				continue
 			}
 
 			var providerCount int64
-			global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).
+			global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).
 				Where("is_frozen = ? AND (expires_at IS NULL OR expires_at > ?)", false, time.Now()).
 				Count(&providerCount)
 
@@ -232,7 +232,7 @@ func (s *ProviderHealthSchedulerService) checkAllProvidersHealth(ctx context.Con
 	// 获取所有需要检查的Provider（非冻结、未过期）
 	var providers []providerModel.Provider
 	now := time.Now()
-	err := global.APP_DB.WithContext(ctx).Where("is_frozen = ? AND (expires_at IS NULL OR expires_at > ?)", false, now).
+	err := global.GetDB().WithContext(ctx).Where("is_frozen = ? AND (expires_at IS NULL OR expires_at > ?)", false, now).
 		Where("recovery_lease_expires_at IS NULL OR recovery_lease_expires_at <= ?", now).
 		Find(&providers).Error
 
@@ -343,7 +343,7 @@ func (s *ProviderHealthSchedulerService) checkSingleProviderHealth(parentCtx con
 
 	// 重新获取Provider以获得最新状态
 	var updatedProvider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&updatedProvider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&updatedProvider, providerID).Error; err != nil {
 		global.APP_LOG.Error("获取更新后的Provider失败", zap.Uint("provider_id", providerID), zap.Error(err))
 		return
 	}
@@ -379,7 +379,7 @@ func (s *ProviderHealthSchedulerService) checkSingleProviderHealth(parentCtx con
 		} else {
 			reason = fmt.Sprintf("健康检查连续失败 %d 次（约 %d 分钟），自动冻结", currentFailures, currentFailures*3)
 		}
-		if dbErr := global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).
+		if dbErr := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).
 			Where("id = ?", providerID).
 			Updates(map[string]interface{}{
 				"is_frozen":     true,
@@ -487,7 +487,7 @@ func (s *ProviderHealthSchedulerService) trackProviderRecoveryWindow(provider pr
 // 此方法仅控制是否允许在该Provider上申领新实例
 // 不影响现有实例的状态，保持实例的实际运行状态和用户操作意图
 func (s *ProviderHealthSchedulerService) updateProviderAllowClaim(providerID uint, allowClaim bool) {
-	err := global.APP_DB.Model(&providerModel.Provider{}).
+	err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", providerID).
 		Update("allow_claim", allowClaim).Error
 
@@ -514,7 +514,7 @@ func (s *ProviderHealthSchedulerService) updateProviderAllowClaim(providerID uin
 func (s *ProviderHealthSchedulerService) detectHostnameConflicts(currentProviderID uint, currentProviderName, currentProviderType, currentHostName, currentEndpoint string) {
 	// 查询同类型且hostname相同的其他Provider
 	var conflictingProviders []providerModel.Provider
-	err := global.APP_DB.Where("type = ? AND host_name = ? AND id != ? AND host_name != ''",
+	err := global.GetDB().Where("type = ? AND host_name = ? AND id != ? AND host_name != ''",
 		currentProviderType, currentHostName, currentProviderID).
 		Find(&conflictingProviders).Error
 

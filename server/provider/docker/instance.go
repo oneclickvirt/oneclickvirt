@@ -646,8 +646,8 @@ func (d *DockerProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 		}
 		// 更新数据库中的PrivateIP
 		var instance providerModel.Instance
-		if err := global.APP_DB.Where("name = ? AND provider_id = ?", config.Name, d.config.ID).First(&instance).Error; err == nil {
-			if err := global.APP_DB.Model(&instance).Update("private_ip", privateIP).Error; err == nil {
+		if err := global.GetDB().Where("name = ? AND provider_id = ?", config.Name, d.config.ID).First(&instance).Error; err == nil {
+			if err := global.GetDB().Model(&instance).Update("private_ip", privateIP).Error; err == nil {
 				global.APP_LOG.Debug("已更新Docker实例内网IP",
 					zap.String("instanceName", config.Name),
 					zap.String("privateIP", privateIP))

@@ -25,7 +25,7 @@ func (s *ThreeTierLimitService) RecoverTrafficStoppedInstances(ctx context.Conte
 		}
 
 		var instances []provider.Instance
-		err := global.APP_DB.Table("instances").
+		err := global.GetDB().Table("instances").
 			Select("instances.id, instances.user_id, instances.provider_id").
 			Joins("LEFT JOIN users ON users.id = instances.user_id").
 			Joins("LEFT JOIN providers ON providers.id = instances.provider_id").

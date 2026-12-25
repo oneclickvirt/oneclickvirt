@@ -85,6 +85,16 @@ func (d *DockerProvider) sshDeleteInstance(ctx context.Context, id string) (dele
 	}
 	defer func() {
 		if deleteErr == nil && d.runtime.ProviderType == "docker" {
+			// iDroid uses a named, controller-owned data volume for its
+			// firmware and rootfs. Remove only volumes carrying the exact
+			// parent-instance label after the guest container is gone. This
+			// avoids touching user-managed volumes while preventing an 11 GB
+			// orphan on every deleted iDroid instance.
+			volumeCleanup := fmt.Sprintf("%s volume ls -q --filter %s | xargs -r %s volume rm", d.runtime.CLI, shellSingleQuote("label=oneclickvirt.parent-instance="+cleanupName), d.runtime.CLI)
+			if output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, volumeCleanup); err != nil {
+				deleteErr = fmt.Errorf("容器已删除，但受控数据卷回收失败: output=%s: %w", utils.TruncateString(output, 1000), err)
+				return
+			}
 			command := "if test -x " + shellSingleQuote(dockerManualIPv6Helper) + "; then " + shellSingleQuote(dockerManualIPv6Helper) + " --remove " + shellSingleQuote(cleanupName) + "; fi"
 			if output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, command); err != nil {
 				deleteErr = fmt.Errorf("容器已删除，但路由IPv6回收失败: output=%s: %w", utils.TruncateString(output, 1000), err)
@@ -96,6 +106,12 @@ func (d *DockerProvider) sshDeleteInstance(ctx context.Context, id string) (dele
 	}
 	global.APP_LOG.Debug("开始删除Docker实例",
 		zap.String("id", utils.TruncateString(id, 32)))
+	// ReDroid's browser viewer runs as a managed sidecar in the same provider
+	// namespace. Remove only sidecars carrying the controller-owned parent label.
+	webCleanup := fmt.Sprintf("%s ps -aq --filter %s | xargs -r %s rm -f", d.runtime.CLI, shellSingleQuote("label=oneclickvirt.parent-instance="+cleanupName), d.runtime.CLI)
+	if output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, webCleanup); err != nil {
+		global.APP_LOG.Warn("清理 Android Web Console sidecar 失败", zap.String("id", utils.TruncateString(id, 32)), zap.String("output", utils.TruncateString(output, 600)), zap.Error(err))
+	}
 
 	// 预清理：先尝试删除所有同名的已停止容器（Exited状态）
 	cleanupCmd := fmt.Sprintf("%s ps -a --filter %s --filter status=exited -q | xargs -r %s rm -f", d.runtime.CLI, containerNameFilter(id), d.runtime.CLI)

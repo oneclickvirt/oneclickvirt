@@ -197,7 +197,7 @@ func (s *Service) ValidateStateToken(state string) (uint, bool) {
 // GetProviderByID 根据ID获取OAuth2提供商配置
 func (s *Service) GetProviderByID(id uint) (*oauth2Model.OAuth2Provider, error) {
 	var provider oauth2Model.OAuth2Provider
-	if err := global.APP_DB.First(&provider, id).Error; err != nil {
+	if err := global.GetDB().First(&provider, id).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, common.NewError(common.CodeOAuth2Failed, "OAuth2提供商不存在")
 		}
@@ -214,7 +214,7 @@ func (s *Service) GetProviderByID(id uint) (*oauth2Model.OAuth2Provider, error) 
 // GetProviderByName 根据名称获取OAuth2提供商配置
 func (s *Service) GetProviderByName(name string) (*oauth2Model.OAuth2Provider, error) {
 	var provider oauth2Model.OAuth2Provider
-	if err := global.APP_DB.Where("name = ? AND enabled = ?", name, true).First(&provider).Error; err != nil {
+	if err := global.GetDB().Where("name = ? AND enabled = ?", name, true).First(&provider).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, common.NewError(common.CodeOAuth2Failed, "OAuth2提供商不存在或未启用")
 		}
@@ -227,7 +227,7 @@ func (s *Service) GetProviderByName(name string) (*oauth2Model.OAuth2Provider, e
 // GetAllEnabledProviders 获取所有启用的OAuth2提供商
 func (s *Service) GetAllEnabledProviders() ([]oauth2Model.OAuth2Provider, error) {
 	var providers []oauth2Model.OAuth2Provider
-	if err := global.APP_DB.Where("enabled = ?", true).Order("sort ASC, id ASC").Find(&providers).Error; err != nil {
+	if err := global.GetDB().Where("enabled = ?", true).Order("sort ASC, id ASC").Find(&providers).Error; err != nil {
 		return nil, err
 	}
 	return providers, nil
@@ -420,7 +420,7 @@ func (s *Service) HandleCallback(providerID uint, code string) (*user.User, stri
 
 	// 检查用户是否已存在
 	var existingUser user.User
-	err = global.APP_DB.Where(&user.User{OAuth2ProviderID: providerID, OAuth2UID: userInfo.ID}).First(&existingUser).Error
+	err = global.GetDB().Where(&user.User{OAuth2ProviderID: providerID, OAuth2UID: userInfo.ID}).First(&existingUser).Error
 	isUserExists := err == nil
 
 	// 如果用户不存在且已达到注册限制，拒绝注册
@@ -448,7 +448,7 @@ func (s *Service) HandleCallback(providerID uint, code string) (*user.User, stri
 
 	// 如果是新用户，更新提供商的注册计数
 	if isNewUser {
-		global.APP_DB.Model(&oauth2Model.OAuth2Provider{}).
+		global.GetDB().Model(&oauth2Model.OAuth2Provider{}).
 			Where("id = ?", providerID).
 			Updates(map[string]interface{}{
 				"current_registrations": gorm.Expr("current_registrations + 1"),
@@ -463,7 +463,7 @@ func (s *Service) HandleCallback(providerID uint, code string) (*user.User, stri
 func (s *Service) FindOrCreateUser(provider *oauth2Model.OAuth2Provider, userInfo *UserInfo) (*user.User, bool, error) {
 	// 首先通过OAuth2 UID查找用户
 	var usr user.User
-	err := global.APP_DB.Where(&user.User{OAuth2ProviderID: provider.ID, OAuth2UID: userInfo.ID}).First(&usr).Error
+	err := global.GetDB().Where(&user.User{OAuth2ProviderID: provider.ID, OAuth2UID: userInfo.ID}).First(&usr).Error
 
 	if err == nil {
 		// 用户已存在，同步用户信息和等级
@@ -516,12 +516,12 @@ func (s *Service) SyncUserInfo(usr *user.User, provider *oauth2Model.OAuth2Provi
 		}
 	}
 
-	err := global.APP_DB.Model(usr).Updates(updates).Error
+	err := global.GetDB().Model(usr).Updates(updates).Error
 	if err != nil && isOptionalOAuth2UpdateError(err) {
 		global.APP_LOG.Warn("OAuth2附加资料写入失败，改为只同步核心字段",
 			zap.String("username", usr.Username),
 			zap.Error(err))
-		err = global.APP_DB.Model(usr).Updates(coreUpdates).Error
+		err = global.GetDB().Model(usr).Updates(coreUpdates).Error
 	}
 	if err != nil {
 		global.APP_LOG.Error("同步OAuth2用户信息失败",
@@ -606,7 +606,7 @@ func (s *Service) CreateUser(provider *oauth2Model.OAuth2Provider, userInfo *Use
 
 	// 使用带重试的数据库操作创建用户
 	err = utils.RetryableDBOperation(context.Background(), func() error {
-		return global.APP_DB.Create(usr).Error
+		return global.GetDB().Create(usr).Error
 	}, 3)
 
 	if err != nil {
@@ -646,7 +646,7 @@ func (s *Service) GenerateUniqueUsername(baseUsername string) string {
 
 	for i := 0; i < maxAttempts; i++ {
 		var count int64
-		global.APP_DB.Model(&user.User{}).Where("username = ?", username).Count(&count)
+		global.GetDB().Model(&user.User{}).Where("username = ?", username).Count(&count)
 		if count == 0 {
 			return username
 		}

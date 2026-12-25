@@ -82,7 +82,7 @@ func (m *ProviderPoolManager) GetOrCreate(providerID uint, concurrency int, task
 		// later identity/local-work recheck makes this conservative if the pool
 		// changes while the query is in flight.
 		durableBusy := localBusy
-		if !localBusy && pool.TaskService != nil && global.APP_DB != nil {
+		if !localBusy && pool.TaskService != nil && global.GetDB() != nil {
 			durableBusy = pool.hasWork()
 		}
 
@@ -240,11 +240,11 @@ func (m *ProviderPoolManager) CleanupIdle(idleTimeout time.Duration, busyProvide
 		busyProviders = busyProviderSets[0]
 	} else {
 		busyProviders = make(map[uint]struct{})
-		if global.APP_DB != nil {
+		if global.GetDB() != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var ids []uint
-			if err := global.APP_DB.WithContext(ctx).Model(&adminModel.Task{}).
+			if err := global.GetDB().WithContext(ctx).Model(&adminModel.Task{}).
 				Where("status IN ?", mainTaskInFlightStatuses).Distinct().Pluck("provider_id", &ids).Error; err != nil {
 				return 0
 			}
@@ -483,11 +483,11 @@ func (pool *ProviderWorkerPool) hasWork(busyProviderSets ...map[uint]struct{}) b
 		// for this pool, otherwise cleanup regresses to one query per Provider.
 		return false
 	}
-	if pool.TaskService != nil && global.APP_DB != nil {
+	if pool.TaskService != nil && global.GetDB() != nil {
 		var count int64
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		err := global.APP_DB.WithContext(ctx).Model(&adminModel.Task{}).Where("provider_id = ? AND status IN ?", pool.ProviderID, []string{mainTaskStatusProcessing, mainTaskStatusRunning, mainTaskStatusCancelling}).Count(&count).Error
+		err := global.GetDB().WithContext(ctx).Model(&adminModel.Task{}).Where("provider_id = ? AND status IN ?", pool.ProviderID, []string{mainTaskStatusProcessing, mainTaskStatusRunning, mainTaskStatusCancelling}).Count(&count).Error
 		return err != nil || count > 0
 	}
 	return false

@@ -1,6 +1,6 @@
 use crate::{
     app_state::AppState,
-    db::{cleanup_stale_monitors, now_ts},
+    db::{cleanup_stale_monitors, now_ts, sqlite_i64, sqlite_u64},
     error::{ApiError, ErrorResponse},
     ipt,
     models::{
@@ -352,7 +352,7 @@ pub async fn add_monitor(
         for snapshot in &snapshots {
             tx.execute(
                 "INSERT INTO interface_states (monitor_id, interface, last_counter_in, last_counter_out) VALUES (?1, ?2, ?3, ?4)",
-                params![id, snapshot.interface.as_str(), snapshot.base_in, snapshot.base_out],
+                params![id, snapshot.interface.as_str(), sqlite_i64(snapshot.base_in), sqlite_i64(snapshot.base_out)],
             )
             .map_err(|e| ApiError::internal(format!("insert interface state error: {e}")))?;
         }
@@ -439,8 +439,8 @@ pub async fn update_monitor(
             .query_map(params![id], |row| {
                 Ok(StoredCounterState {
                     interface: row.get(0)?,
-                    last_counter_in: row.get(1)?,
-                    last_counter_out: row.get(2)?,
+                    last_counter_in: sqlite_u64(row.get::<_, i64>(1)?),
+                    last_counter_out: sqlite_u64(row.get::<_, i64>(2)?),
                 })
             })
             .map_err(|e| ApiError::internal(format!("old state query error: {e}")))?;
@@ -489,9 +489,9 @@ pub async fn update_monitor(
                 payload.provider_kind.as_deref(),
                 payload.instance_name.as_deref(),
                 inner_ip.as_deref(),
-                pending_in.saturating_add(pending_out),
-                pending_in,
-                pending_out,
+                sqlite_i64(pending_in.saturating_add(pending_out)),
+                sqlite_i64(pending_in),
+                sqlite_i64(pending_out),
             ],
         )
         .map_err(|e| ApiError::internal(format!("update monitor error: {e}")))?;
@@ -503,7 +503,7 @@ pub async fn update_monitor(
         for snapshot in &snapshots {
             tx.execute(
                 "INSERT INTO interface_states (monitor_id, interface, last_counter_in, last_counter_out) VALUES (?1, ?2, ?3, ?4)",
-                params![id, snapshot.interface.as_str(), snapshot.base_in, snapshot.base_out],
+                params![id, snapshot.interface.as_str(), sqlite_i64(snapshot.base_in), sqlite_i64(snapshot.base_out)],
             )
             .map_err(|e| ApiError::internal(format!("insert new interface state error: {e}")))?;
         }
@@ -773,9 +773,9 @@ pub async fn info_monitor(
                 let interfaces_json: String = row.get(1)?;
                 let interfaces: Vec<String> =
                     serde_json::from_str(&interfaces_json).unwrap_or_default();
-                let used_traffic: u64 = row.get(2)?;
-                let used_traffic_in: u64 = row.get(3)?;
-                let used_traffic_out: u64 = row.get(4)?;
+                let used_traffic = sqlite_u64(row.get::<_, i64>(2)?);
+                let used_traffic_in = sqlite_u64(row.get::<_, i64>(3)?);
+                let used_traffic_out = sqlite_u64(row.get::<_, i64>(4)?);
                 let used_traffic_human = if query.human == Some(1) {
                     Some(human_bytes(used_traffic))
                 } else {
@@ -862,9 +862,9 @@ pub async fn batch_info_monitor(
             Ok(InfoResponse {
                 id: row.get(0)?,
                 interface: interfaces,
-                used_traffic: row.get(2)?,
-                used_traffic_in: row.get(3)?,
-                used_traffic_out: row.get(4)?,
+                used_traffic: sqlite_u64(row.get::<_, i64>(2)?),
+                used_traffic_in: sqlite_u64(row.get::<_, i64>(3)?),
+                used_traffic_out: sqlite_u64(row.get::<_, i64>(4)?),
                 used_traffic_human: None,
                 last_update_time: row.get(5)?,
             })
@@ -982,10 +982,10 @@ pub async fn query_resources(
             Ok(ResourceDataPoint {
                 timestamp: row.get(0)?,
                 cpu_percent: row.get(1)?,
-                memory_used: row.get(2)?,
-                memory_total: row.get(3)?,
-                disk_used: row.get(4)?,
-                disk_total: row.get(5)?,
+                memory_used: sqlite_u64(row.get::<_, i64>(2)?),
+                memory_total: sqlite_u64(row.get::<_, i64>(3)?),
+                disk_used: sqlite_u64(row.get::<_, i64>(4)?),
+                disk_total: sqlite_u64(row.get::<_, i64>(5)?),
             })
         })
         .map_err(|e| ApiError::internal(format!("resource query error: {e}")))?;
@@ -1060,10 +1060,10 @@ pub async fn batch_query_resources(
                 data: ResourceDataPoint {
                     timestamp: row.get(1)?,
                     cpu_percent: row.get(2)?,
-                    memory_used: row.get(3)?,
-                    memory_total: row.get(4)?,
-                    disk_used: row.get(5)?,
-                    disk_total: row.get(6)?,
+                    memory_used: sqlite_u64(row.get::<_, i64>(3)?),
+                    memory_total: sqlite_u64(row.get::<_, i64>(4)?),
+                    disk_used: sqlite_u64(row.get::<_, i64>(5)?),
+                    disk_total: sqlite_u64(row.get::<_, i64>(6)?),
                 },
             })
         })
@@ -1110,9 +1110,9 @@ pub async fn list_monitors(
                     row.get::<_, Option<String>>(3)?,
                     row.get::<_, Option<String>>(4)?,
                     row.get::<_, Option<String>>(5)?,
-                    row.get::<_, u64>(6)?,
-                    row.get::<_, u64>(7)?,
-                    row.get::<_, u64>(8)?,
+                    sqlite_u64(row.get::<_, i64>(6)?),
+                    sqlite_u64(row.get::<_, i64>(7)?),
+                    sqlite_u64(row.get::<_, i64>(8)?),
                     row.get::<_, i64>(9)?,
                     row.get::<_, Option<String>>(10)?,
                 ))

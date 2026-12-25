@@ -226,7 +226,7 @@ func applyExtendedCSVToUpdateReq(req *admin.UpdateProviderRequest, values map[st
 
 func restoreCSVProviderPrivateFields(providerID uint, values map[string]string) error {
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("connection_type, agent_secret").Where("id = ?", providerID).First(&provider).Error; err != nil {
+	if err := global.GetDB().Select("connection_type, agent_secret").Where("id = ?", providerID).First(&provider).Error; err != nil {
 		return err
 	}
 	updates := make(map[string]interface{})
@@ -241,5 +241,5 @@ func restoreCSVProviderPrivateFields(providerID uint, values map[string]string) 
 	if len(updates) == 0 {
 		return nil
 	}
-	return global.APP_DB.Model(&providerModel.Provider{}).Where("id = ?", providerID).Updates(updates).Error
+	return global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", providerID).Updates(updates).Error
 }

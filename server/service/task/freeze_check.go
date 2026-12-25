@@ -12,7 +12,7 @@ import (
 // 如果实例被冻结，根据操作类型决定是否允许操作
 func CheckInstanceFrozenStatus(instanceID uint, operationType string) error {
 	var instance providerModel.Instance
-	if err := global.APP_DB.Select("id, is_frozen, frozen_reason").First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().Select("id, is_frozen, frozen_reason").First(&instance, instanceID).Error; err != nil {
 		return fmt.Errorf("获取实例状态失败: %v", err)
 	}
 
@@ -41,7 +41,7 @@ func CheckInstanceFrozenStatus(instanceID uint, operationType string) error {
 // 如果Provider被冻结，根据操作类型决定是否允许操作
 func CheckProviderFrozenStatus(providerID uint, operationType string) error {
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("id, is_frozen, frozen_reason").First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().Select("id, is_frozen, frozen_reason").First(&provider, providerID).Error; err != nil {
 		return fmt.Errorf("获取Provider状态失败: %v", err)
 	}
 

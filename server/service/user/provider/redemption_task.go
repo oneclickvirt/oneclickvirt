@@ -252,7 +252,7 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 	if apiError == nil {
 		var node providerModel.Provider
 		instanceUpdates, node = s.gatherInstanceNetworkInfo(ctx, instance)
-		apiError = applyAllocatedPublicIPv4(global.APP_DB.WithContext(ctx), *instance, node, instanceUpdates)
+		apiError = applyAllocatedPublicIPv4(global.GetDB().WithContext(ctx), *instance, node, instanceUpdates)
 	}
 	dbService := database.GetDatabaseService()
 	dbCtx, dbCancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -344,7 +344,7 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 
 		// 检查任务状态
 		var currentTask adminModel.Task
-		if err := global.APP_DB.Where("id = ?", taskID).First(&currentTask).Error; err != nil {
+		if err := global.GetDB().Where("id = ?", taskID).First(&currentTask).Error; err != nil {
 			return
 		}
 		if currentTask.Status != "running" {
@@ -357,8 +357,8 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 		redeemSSHWait := 30 * time.Second
 		var redeemProvider providerModel.Provider
 		var redeemInstance providerModel.Instance
-		_ = global.APP_DB.Select("instance_type").Where("id = ?", instanceID).First(&redeemInstance).Error
-		if err := global.APP_DB.Select("type, pve_kvm_available").Where("id = ?", providerID).First(&redeemProvider).Error; err == nil {
+		_ = global.GetDB().Select("instance_type").Where("id = ?", instanceID).First(&redeemInstance).Error
+		if err := global.GetDB().Select("type, pve_kvm_available").Where("id = ?", providerID).First(&redeemProvider).Error; err == nil {
 			redeemSSHWait = providerCreateSSHWaitTimeout(redeemProvider, redeemInstance)
 		}
 		if err := s.waitForInstanceSSHReadyInRange(taskCtx, instanceID, providerID, taskID, redeemSSHWait, 70, 82); err != nil {
@@ -371,9 +371,9 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 		if err := s.ensureInstanceRunnableAfterCreate(taskCtx, instanceID, providerID, taskID, 83); err != nil {
 			finalErr := fmt.Errorf("兑换码实例创建后状态检查失败: %w", err)
 			utils.AppendTaskError(taskID, 83, "step.createPostProcessFailed", finalErr)
-			_ = global.APP_DB.Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
+			_ = global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
 			if taskReq.RedemptionCodeID != 0 {
-				_ = global.APP_DB.Unscoped().Delete(&systemModel.RedemptionCode{}, taskReq.RedemptionCodeID).Error
+				_ = global.GetDB().Unscoped().Delete(&systemModel.RedemptionCode{}, taskReq.RedemptionCodeID).Error
 			}
 			go s.delayedDeleteFailedInstance(instanceID)
 			stateManager := s.taskService.GetStateManager()
@@ -393,9 +393,9 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 		if err := portMappingService.ActivatePendingControllerPortMappings(taskCtx, instanceID, providerID); err != nil {
 			finalErr := fmt.Errorf("激活兑换码实例控制端端口映射失败: %w", err)
 			utils.AppendTaskError(taskID, 84, "step.createPostProcessFailed", finalErr)
-			_ = global.APP_DB.Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
+			_ = global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
 			if taskReq.RedemptionCodeID != 0 {
-				_ = global.APP_DB.Unscoped().Delete(&systemModel.RedemptionCode{}, taskReq.RedemptionCodeID).Error
+				_ = global.GetDB().Unscoped().Delete(&systemModel.RedemptionCode{}, taskReq.RedemptionCodeID).Error
 			}
 			go s.delayedDeleteFailedInstance(instanceID)
 			stateManager := s.taskService.GetStateManager()
@@ -466,7 +466,7 @@ func (s *Service) hardDeleteRedemptionCodeByTask(task *adminModel.Task) {
 	if taskReq.RedemptionCodeID == 0 {
 		return
 	}
-	if err := global.APP_DB.Unscoped().Delete(&systemModel.RedemptionCode{}, taskReq.RedemptionCodeID).Error; err != nil {
+	if err := global.GetDB().Unscoped().Delete(&systemModel.RedemptionCode{}, taskReq.RedemptionCodeID).Error; err != nil {
 		global.APP_LOG.Error("删除兑换码记录失败",
 			zap.Uint("codeId", taskReq.RedemptionCodeID),
 			zap.Error(err))

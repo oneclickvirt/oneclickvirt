@@ -306,7 +306,7 @@ func GetSharedInstancePorts(c *gin.Context) {
 
 	var providerInfo providerModel.Provider
 	agentNoPortMapping := false
-	if err := global.APP_DB.Select("connection_type, network_type").Where("id = ?", instance.ProviderID).First(&providerInfo).Error; err == nil {
+	if err := global.GetDB().Select("connection_type, network_type").Where("id = ?", instance.ProviderID).First(&providerInfo).Error; err == nil {
 		agentNoPortMapping = providerInfo.ConnectionType == "agent" && providerInfo.NetworkType == "no_port_mapping"
 	}
 	requestHost := getPublicControllerAccessHost(c)
@@ -397,7 +397,7 @@ func GetSharedInstanceResourceMonitoring(c *gin.Context) {
 	if hours <= 0 || hours > 24 {
 		hours = 24
 	}
-	resSvc := agentService.NewResourceSyncService(c.Request.Context(), global.APP_DB)
+	resSvc := agentService.NewResourceSyncService(c.Request.Context(), global.GetDB())
 	metrics, err := resSvc.GetInstanceResources(instance.ID, hours)
 	if err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -405,7 +405,7 @@ func GetSharedInstanceResourceMonitoring(c *gin.Context) {
 	}
 	diskMonitoringEnabled := true
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("container_limit_disk, vm_limit_disk").Where("id = ?", instance.ProviderID).First(&provider).Error; err == nil {
+	if err := global.GetDB().Select("container_limit_disk, vm_limit_disk").Where("id = ?", instance.ProviderID).First(&provider).Error; err == nil {
 		if instance.InstanceType == "vm" {
 			diskMonitoringEnabled = provider.VMLimitDisk
 		} else {
@@ -433,7 +433,7 @@ func GetSharedInstanceTrafficDetail(c *gin.Context) {
 		return
 	}
 	var provider providerModel.Provider
-	if err := global.APP_DB.Select("traffic_quota_visible").Where("id = ?", instance.ProviderID).First(&provider).Error; err == nil && !provider.TrafficQuotaVisible {
+	if err := global.GetDB().Select("traffic_quota_visible").Where("id = ?", instance.ProviderID).First(&provider).Error; err == nil && !provider.TrafficQuotaVisible {
 		common.ResponseWithError(c, common.NewError(common.CodeForbidden, "该实例流量额度不可见"))
 		return
 	}

@@ -117,10 +117,10 @@ func (i *IncusProvider) configureNetworkLimits(instanceName string, networkConfi
 func (i *IncusProvider) getBandwidthFromProvider(userLevel int) (inSpeed, outSpeed int, err error) {
 	// 获取Provider信息
 	var providerInfo providerModel.Provider
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return 300, 300, nil
 	}
-	if err := global.APP_DB.Where("id = ?", i.config.ID).First(&providerInfo).Error; err != nil {
+	if err := global.GetDB().Where("id = ?", i.config.ID).First(&providerInfo).Error; err != nil {
 		// 如果获取Provider失败，使用默认值
 		global.APP_LOG.Warn("无法获取Provider配置，使用默认带宽",
 			zap.Uint("provider_id", i.config.ID),

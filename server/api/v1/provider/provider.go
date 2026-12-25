@@ -96,13 +96,13 @@ func (p *ProviderApi) GetProviderStatus(c *gin.Context) {
 
 // GetProviderCapabilities 获取Provider能力
 // @Summary 获取Provider能力
-// @Description 获取指定Provider支持的功能和实例类型
+// @Description 获取指定Provider支持的功能、实例类型、guest profile 与宿主能力。hostCapabilities 由 Agent 或主控远程探测提供，source 与 observedAt 标识来源和时间。
 // @Tags 虚拟化管理
 // @Accept json
 // @Produce json
 // @Security BearerAuth
 // @Param id path int true "Provider ID"
-// @Success 200 {object} common.Response{data=object} "获取成功"
+// @Success 200 {object} common.Response{data=common.ProviderCapabilitiesResponse} "获取成功"
 // @Failure 404 {object} common.Response "Provider不存在"
 // @Router /provider/{id}/capabilities [get]
 func (p *ProviderApi) GetProviderCapabilities(c *gin.Context) {

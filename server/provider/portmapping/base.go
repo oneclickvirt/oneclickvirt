@@ -68,12 +68,12 @@ func (bp *BaseProvider) AllocatePort(ctx context.Context, providerID uint, prefe
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return 0, fmt.Errorf("database is unavailable")
 	}
 	var allocatedPort int
 
-	err := global.APP_DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := global.GetDB().WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 锁定 Provider 行，序列化同一节点的端口分配
 		var providerInfo provider.Provider
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -263,7 +263,7 @@ func (bp *BaseProvider) FromDBModel(port *provider.Port) *PortMappingResult {
 // instance and provider. The legacy provider adapters are also callable from
 // reset/compatibility paths, so an ID-only lookup is not sufficient here.
 func (bp *BaseProvider) LoadOwnedPort(id uint, instanceID string, providerID uint) (*provider.Port, error) {
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		return nil, fmt.Errorf("database is unavailable")
 	}
 	instanceNumeric, err := strconv.ParseUint(instanceID, 10, 32)
@@ -271,7 +271,7 @@ func (bp *BaseProvider) LoadOwnedPort(id uint, instanceID string, providerID uin
 		return nil, fmt.Errorf("invalid instance ID: %s", instanceID)
 	}
 	var port provider.Port
-	query := global.APP_DB.Where("id = ? AND instance_id = ?", id, uint(instanceNumeric))
+	query := global.GetDB().Where("id = ? AND instance_id = ?", id, uint(instanceNumeric))
 	if providerID > 0 {
 		query = query.Where("provider_id = ?", providerID)
 	}

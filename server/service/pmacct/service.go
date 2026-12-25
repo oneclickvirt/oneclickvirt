@@ -49,7 +49,7 @@ func NewServiceWithContext(ctx context.Context) *Service {
 func (s *Service) NewProviderCollector(ctx context.Context, providerID uint) (func(*providerModel.Instance, *monitoringModel.PmacctMonitor) error, error) {
 	worker := NewServiceWithContext(ctx)
 	var record providerModel.Provider
-	if err := global.APP_DB.WithContext(worker.ctx).First(&record, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(worker.ctx).First(&record, providerID).Error; err != nil {
 		return nil, err
 	}
 	worker.collectionProvider = &record
@@ -67,13 +67,13 @@ func (s *Service) SetProviderID(providerID uint) {
 // 优先使用PortIP（端口映射IP），如果没有则使用Endpoint（SSH连接IP）
 func (s *Service) InitializePmacctForInstance(instanceID uint) error {
 	var instance providerModel.Instance
-	if err := global.APP_DB.First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
 		return fmt.Errorf("failed to find instance: %w", err)
 	}
 
 	// 获取provider配置
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.First(&providerRecord, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().First(&providerRecord, instance.ProviderID).Error; err != nil {
 		return fmt.Errorf("failed to find provider: %w", err)
 	}
 
@@ -110,7 +110,7 @@ func (s *Service) InitializePmacctForInstance(instanceID uint) error {
 
 	// 检查是否已存在监控记录（包括启用和停用的）
 	var existingMonitor monitoringModel.PmacctMonitor
-	if err := global.APP_DB.Where("instance_id = ?", instanceID).First(&existingMonitor).Error; err == nil {
+	if err := global.GetDB().Where("instance_id = ?", instanceID).First(&existingMonitor).Error; err == nil {
 		// 如果已存在且启用，说明是正常状态，跳过初始化
 		if existingMonitor.IsEnabled {
 			global.APP_LOG.Debug("实例已存在启用的监控记录，跳过初始化",
@@ -126,7 +126,7 @@ func (s *Service) InitializePmacctForInstance(instanceID uint) error {
 			zap.Uint("oldMonitorID", existingMonitor.ID),
 			zap.Bool("oldIsEnabled", existingMonitor.IsEnabled))
 
-		if err := global.APP_DB.Unscoped().Delete(&existingMonitor).Error; err != nil {
+		if err := global.GetDB().Unscoped().Delete(&existingMonitor).Error; err != nil {
 			return fmt.Errorf("删除旧监控记录失败: %w", err)
 		}
 	}
@@ -207,7 +207,7 @@ func (s *Service) InitializePmacctForInstance(instanceID uint) error {
 		}
 		if err == nil && privateIP != "" {
 			// 更新数据库中的 PrivateIP
-			global.APP_DB.Model(&instance).Update("private_ip", privateIP)
+			global.GetDB().Model(&instance).Update("private_ip", privateIP)
 			instance.PrivateIP = privateIP // 更新内存中的值
 			global.APP_LOG.Debug("成功通过Provider获取并更新实例PrivateIP",
 				zap.String("instanceName", instance.Name),
@@ -264,7 +264,7 @@ func (s *Service) InitializePmacctForInstance(instanceID uint) error {
 		LastSync:     time.Now(),
 	}
 
-	if err := global.APP_DB.Create(pmacctMonitor).Error; err != nil {
+	if err := global.GetDB().Create(pmacctMonitor).Error; err != nil {
 		return fmt.Errorf("failed to create pmacct monitor record: %w", err)
 	}
 
@@ -282,18 +282,18 @@ func (s *Service) InitializePmacctForInstance(instanceID uint) error {
 // GetPmacctSummary 获取实例的pmacct流量汇总
 func (s *Service) GetPmacctSummary(instanceID uint) (*monitoringModel.PmacctSummary, error) {
 	var monitor monitoringModel.PmacctMonitor
-	if err := global.APP_DB.Where("instance_id = ? AND is_enabled = ?", instanceID, true).First(&monitor).Error; err != nil {
+	if err := global.GetDB().Where("instance_id = ? AND is_enabled = ?", instanceID, true).First(&monitor).Error; err != nil {
 		return nil, fmt.Errorf("pmacct monitor not found: %w", err)
 	}
 
 	// 检查Provider是否启用了流量统计
 	var instance providerModel.Instance
-	if err := global.APP_DB.Select("provider_id").First(&instance, instanceID).Error; err != nil {
+	if err := global.GetDB().Select("provider_id").First(&instance, instanceID).Error; err != nil {
 		return nil, fmt.Errorf("instance not found: %w", err)
 	}
 
 	var providerRecord providerModel.Provider
-	if err := global.APP_DB.Select("enable_traffic_control").First(&providerRecord, instance.ProviderID).Error; err != nil {
+	if err := global.GetDB().Select("enable_traffic_control").First(&providerRecord, instance.ProviderID).Error; err != nil {
 		return nil, fmt.Errorf("provider not found: %w", err)
 	}
 
@@ -365,7 +365,7 @@ func (s *Service) updateInstanceNetworkInterfaces(instanceName, ipv4Interface, i
 	}
 
 	if len(updateData) > 0 {
-		if err := global.APP_DB.Model(&providerModel.Instance{}).Where("name = ?", instanceName).Updates(updateData).Error; err != nil {
+		if err := global.GetDB().Model(&providerModel.Instance{}).Where("name = ?", instanceName).Updates(updateData).Error; err != nil {
 			global.APP_LOG.Warn("更新实例网络接口信息失败",
 				zap.String("instance", instanceName),
 				zap.Error(err))

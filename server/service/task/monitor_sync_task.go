@@ -36,7 +36,7 @@ func (s *TaskService) executeMonitorSyncTask(ctx context.Context, task *adminMod
 
 	utils.UpdateTaskProgress(task.ID, 5, "monitorSync.taskStarted")
 	now := time.Now()
-	_ = global.APP_DB.Model(&monitoringModel.MonitorSyncTask{}).
+	_ = global.GetDB().Model(&monitoringModel.MonitorSyncTask{}).
 		Where("id = ?", data.MonitorSyncTaskID).
 		Updates(map[string]interface{}{
 			"status":        monitoringModel.MonitorSyncTaskStatusRunning,
@@ -69,7 +69,7 @@ func (s *TaskService) executeMonitorSyncTask(ctx context.Context, task *adminMod
 			"errors_json":   string(errorsJSON),
 			"finished_at":   &finished,
 		}
-		if err := global.APP_DB.Model(&monitoringModel.MonitorSyncTask{}).
+		if err := global.GetDB().Model(&monitoringModel.MonitorSyncTask{}).
 			Where("id = ?", data.MonitorSyncTaskID).
 			Updates(updates).Error; err != nil && global.APP_LOG != nil {
 			global.APP_LOG.Warn("update monitor sync task failed", zap.Uint("monitor_sync_task_id", data.MonitorSyncTaskID), zap.Error(err))
@@ -83,7 +83,7 @@ func (s *TaskService) executeMonitorSyncTask(ctx context.Context, task *adminMod
 	}
 
 	var config monitoringModel.MonitoringConfig
-	if err := global.APP_DB.Where("provider_id = ?", data.ProviderID).First(&config).Error; err != nil {
+	if err := global.GetDB().Where("provider_id = ?", data.ProviderID).First(&config).Error; err != nil {
 		return finish(monitoringModel.MonitorSyncTaskStatusFailed, &agentService.MonitorSyncSummary{Failed: 1}, fmt.Errorf("读取监控配置失败: %w", err))
 	}
 	providerInstance, err := providerService.GetProviderInstanceByID(data.ProviderID)
@@ -92,7 +92,7 @@ func (s *TaskService) executeMonitorSyncTask(ctx context.Context, task *adminMod
 	}
 
 	utils.UpdateTaskProgress(task.ID, 20, "monitorSync.ensureMonitors")
-	monitorSvc := agentService.NewMonitorService(ctx, global.APP_DB)
+	monitorSvc := agentService.NewMonitorService(ctx, global.GetDB())
 	summary, err := monitorSvc.EnsureMonitorsForProvider(providerInstance, data.ProviderID, &config)
 	if err != nil {
 		return finish(monitoringModel.MonitorSyncTaskStatusFailed, summary, err)
@@ -137,7 +137,7 @@ func CreateMonitorSyncAdminTask(providerID uint, monitorSyncTaskID uint, userID 
 		IsForceStoppable:  true,
 		StatusMessage:     "monitorSync.pending",
 	}
-	if err := global.APP_DB.Create(task).Error; err != nil {
+	if err := global.GetDB().Create(task).Error; err != nil {
 		return nil, err
 	}
 	if global.APP_SCHEDULER != nil {

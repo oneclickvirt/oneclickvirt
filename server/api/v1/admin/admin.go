@@ -470,9 +470,7 @@ func ResetInstancePassword(c *gin.Context) {
 	}
 
 	var req admin.ResetInstancePasswordRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		// 由于不需要参数，忽略绑定错误
-	}
+	_ = c.ShouldBindJSON(&req) // request body is intentionally optional
 
 	global.APP_LOG.Info("管理员创建重置实例密码任务",
 		zap.Uint64("instanceID", instanceID),

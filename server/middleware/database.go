@@ -39,7 +39,7 @@ func logDatabaseUnavailable(message, path string) {
 // 使用后台心跳统计信息判断连接状态，避免每次请求同步 Ping。
 func DatabaseHealthCheck() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if global.APP_DB == nil {
+		if global.GetDB() == nil {
 			logDatabaseUnavailable("数据库实例未初始化", c.Request.URL.Path)
 			common.ResponseWithError(c, common.NewError(common.CodeDatabaseError, "数据库服务暂时不可用，请稍后重试"))
 			c.Abort()

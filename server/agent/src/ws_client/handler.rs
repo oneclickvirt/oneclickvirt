@@ -6,9 +6,10 @@ use axum::{
 };
 use futures_util::{SinkExt, StreamExt};
 use std::collections::HashMap;
+use std::fs::OpenOptions;
 use std::os::unix::io::AsRawFd;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{Mutex, Semaphore, mpsc, oneshot, watch};
 use tokio_tungstenite::tungstenite::Message;
 use tower::ServiceExt;
@@ -24,6 +25,81 @@ use crate::tunnel::{
 struct ConnectionLimits {
     exec: Arc<Semaphore>,
     shell: Arc<Semaphore>,
+}
+
+fn detect_host_capabilities() -> serde_json::Value {
+    let architecture = match std::env::consts::ARCH {
+        "x86_64" => "amd64",
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let kernel_version = std::process::Command::new("uname")
+        .arg("-r")
+        .output()
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_default();
+    let kvm_readable_writable = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/kvm")
+        .is_ok();
+    let binder_linux = std::path::Path::new("/sys/module/binder_linux").exists()
+        || std::path::Path::new("/sys/module/binder").exists();
+    let ashmem_linux = std::path::Path::new("/sys/module/ashmem_linux").exists()
+        || std::path::Path::new("/sys/module/ashmem").exists();
+    let privileged_containers = unsafe { libc::geteuid() } == 0;
+    let seccomp_mode = std::fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|status| {
+            status.lines().find_map(|line| {
+                line.strip_prefix("Seccomp:")
+                    .and_then(|value| value.trim().parse::<u32>().ok())
+            })
+        })
+        .unwrap_or(u32::MAX);
+    // When the Agent itself runs inside a regular container, /proc/self/status
+    // describes the Agent sandbox rather than the host Docker daemon. A root
+    // Agent with a reachable Docker/Podman socket can still request
+    // `seccomp=unconfined` for the guest, so use that runtime capability as a
+    // fallback instead of permanently hiding iDroid on every containerized
+    // Agent deployment.
+    let runtime_socket_available = [
+        "/var/run/docker.sock",
+        "/run/docker.sock",
+        "/run/podman/podman.sock",
+    ]
+    .iter()
+    .any(|path| std::path::Path::new(path).exists());
+    let seccomp_unconfined = seccomp_mode == 0
+        || (seccomp_mode != u32::MAX && privileged_containers && runtime_socket_available);
+    let available_disk_mb = std::ffi::CString::new("/")
+        .ok()
+        .and_then(|root| unsafe {
+            let mut stats: libc::statvfs = std::mem::zeroed();
+            if libc::statvfs(root.as_ptr(), &mut stats) == 0 {
+                Some((stats.f_bavail as u128 * stats.f_frsize as u128 / 1_048_576) as i64)
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default();
+    let observed_at = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs().to_string())
+        .unwrap_or_default();
+    serde_json::json!({
+        "architecture": architecture,
+        "kernelVersion": kernel_version,
+        "kvmReadableWritable": kvm_readable_writable,
+        "binderLinux": binder_linux,
+        "ashmemLinux": ashmem_linux,
+        "privilegedContainers": privileged_containers,
+        "seccompUnconfined": seccomp_unconfined,
+        "availableDiskMB": available_disk_mb,
+        "source": "agent",
+        "observedAt": observed_at,
+    })
 }
 
 fn new_connection_limits() -> ConnectionLimits {
@@ -197,6 +273,7 @@ where
             serde_json::to_value(InfoPayload {
                 hostname,
                 version: env!("CARGO_PKG_VERSION").to_string(),
+                capabilities: detect_host_capabilities(),
                 secret: Some(secret.to_string()),
             })
             .unwrap(),

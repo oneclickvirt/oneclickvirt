@@ -171,11 +171,11 @@ func (s *ProviderApiService) CreateInstanceByProviderID(ctx context.Context, pro
 		var containerCount, vmCount int64
 		var reservationCount int64
 		if config.InstanceType == "container" && dbProvider.MaxContainerInstances > 0 {
-			if err := global.APP_DB.Model(&providerModel.Instance{}).
+			if err := global.GetDB().Model(&providerModel.Instance{}).
 				Where("provider_id = ? AND instance_type = ? AND status NOT IN ?",
 					dbProvider.ID, "container", []string{"deleted", "deleting", "failed"}).
 				Count(&containerCount).Error; err == nil {
-				_ = global.APP_DB.Model(&resourceModel.ResourceReservation{}).
+				_ = global.GetDB().Model(&resourceModel.ResourceReservation{}).
 					Where("provider_id = ? AND instance_type = ? AND expires_at > ?",
 						dbProvider.ID, "container", time.Now()).
 					Count(&reservationCount).Error
@@ -187,11 +187,11 @@ func (s *ProviderApiService) CreateInstanceByProviderID(ctx context.Context, pro
 		}
 		if config.InstanceType == "vm" && dbProvider.MaxVMInstances > 0 {
 			reservationCount = 0
-			if err := global.APP_DB.Model(&providerModel.Instance{}).
+			if err := global.GetDB().Model(&providerModel.Instance{}).
 				Where("provider_id = ? AND instance_type = ? AND status NOT IN ?",
 					dbProvider.ID, "vm", []string{"deleted", "deleting", "failed"}).
 				Count(&vmCount).Error; err == nil {
-				_ = global.APP_DB.Model(&resourceModel.ResourceReservation{}).
+				_ = global.GetDB().Model(&resourceModel.ResourceReservation{}).
 					Where("provider_id = ? AND instance_type = ? AND expires_at > ?",
 						dbProvider.ID, "vm", time.Now()).
 					Count(&reservationCount).Error
@@ -372,7 +372,7 @@ func (s *ProviderApiService) DeleteInstanceRecord(ctx context.Context, instance 
 		// There is no safe way to infer ownership of those OCI resources.
 		if utils.IsDockerFamilyProvider(prov.GetType()) {
 			var conflicts int64
-			if err := global.APP_DB.WithContext(ctx).Model(&providerModel.Instance{}).
+			if err := global.GetDB().WithContext(ctx).Model(&providerModel.Instance{}).
 				Where("provider_id = ? AND name = ? AND id <> ?", instance.ProviderID, instance.Name, instance.ID).
 				Count(&conflicts).Error; err != nil {
 				return err

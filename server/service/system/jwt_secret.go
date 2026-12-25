@@ -50,7 +50,7 @@ func InitializePersistentJWTSecret(db *gorm.DB) (string, error) {
 	if key == "" {
 		return "", fmt.Errorf("JWT密钥初始化后为空")
 	}
-	global.APP_JWT_SECRET = key
+	global.SetJWTSecret(key)
 	return key, nil
 }
 

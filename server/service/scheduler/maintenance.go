@@ -87,7 +87,7 @@ func (s *SchedulerService) repairUserQuotas() {
 // cleanupExpiredProviders 清理过期的Provider配置
 func (s *SchedulerService) cleanupExpiredProviders() {
 	// 检查数据库是否已初始化
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Debug("数据库未初始化，跳过Provider清理")
 		return
 	}
@@ -109,7 +109,7 @@ func (s *SchedulerService) cleanupExpiredProviders() {
 		var providers []provider.Provider
 
 		// 首先查找需要更新的Provider（使用较短的锁超时）
-		if err := global.APP_DB.WithContext(ctx).
+		if err := global.GetDB().WithContext(ctx).
 			Where("allow_claim = ? AND updated_at < ?", true, inactiveThreshold).
 			Order("updated_at ASC, id ASC").
 			Limit(100).
@@ -128,7 +128,7 @@ func (s *SchedulerService) cleanupExpiredProviders() {
 		}
 
 		// 批量更新，使用IN查询减少锁定时间
-		result := global.APP_DB.WithContext(ctx).
+		result := global.GetDB().WithContext(ctx).
 			Model(&provider.Provider{}).
 			Where("id IN ? AND allow_claim = ? AND updated_at < ?", providerIDs, true, inactiveThreshold).
 			Update("allow_claim", false)
@@ -154,7 +154,7 @@ func (s *SchedulerService) cleanupExpiredProviders() {
 // cleanupOldTasks 清理旧的任务记录
 func (s *SchedulerService) cleanupOldTasks() {
 	// 检查数据库是否已初始化
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Debug("数据库未初始化，跳过旧任务清理")
 		return
 	}
@@ -168,7 +168,7 @@ func (s *SchedulerService) cleanupOldTasks() {
 	var deleted int64
 	for batch := 0; batch < taskCleanupMaxBatches; batch++ {
 		var ids []uint
-		if err := global.APP_DB.WithContext(ctx).Unscoped().Model(&adminModel.Task{}).
+		if err := global.GetDB().WithContext(ctx).Unscoped().Model(&adminModel.Task{}).
 			Where("status IN ? AND updated_at < ?", terminalStatuses, oldThreshold).
 			Order("updated_at ASC, id ASC").
 			Limit(taskCleanupBatchSize).
@@ -179,7 +179,7 @@ func (s *SchedulerService) cleanupOldTasks() {
 		if len(ids) == 0 {
 			break
 		}
-		result := global.APP_DB.WithContext(ctx).Unscoped().
+		result := global.GetDB().WithContext(ctx).Unscoped().
 			Where("id IN ? AND status IN ? AND updated_at < ?", ids, terminalStatuses, oldThreshold).
 			Delete(&adminModel.Task{})
 		if result.Error != nil {

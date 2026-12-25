@@ -602,17 +602,16 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 
 const {
-  loading, refreshing, providers, selectedProvider, providerCapabilities,
-  instanceTypePermissions, redeemCodeOnlyProviders,
+  loading, refreshing, providers, selectedProvider, redeemCodeOnlyProviders,
   getProviderStatusType, getProviderStatusText, formatProviderLocation,
   canCreateInstanceType,
   submitting, redeemCodeInput, redeemSubmitting,
-  availableImages, instanceConfig, userLimits, configForm, formRef,
+  availableImages, userLimits, configForm, formRef,
   configRules, availableNetworkTypes, availableCpuSpecs, selectedImageInfo,
   availableMemorySpecs, availableDiskSpecs, availableBandwidthSpecs,
-  canSelectSpec, formatCpuSpecName, formatImageRequirements,
+  canSelectSpec, formatImageRequirements,
   onInstanceTypeChange, submitApplication, submitRedemption, resetForm,
-  gpuLoading, detectedGpus, selectedGpuIndices, gpuInfoMsg,
+  detectedGpus, selectedGpuIndices, gpuInfoMsg,
   selectAllGpus, deselectAllGpus,
   expandedProviderGroups, canConfigureGpuPassthrough,
   onGpuEnabledChange, providerGroups,

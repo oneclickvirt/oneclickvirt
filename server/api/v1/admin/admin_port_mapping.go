@@ -98,7 +98,7 @@ func GetPortMappingList(c *gin.Context) {
 	// 批量查询实例（只选择需要的字段）
 	if len(instanceIDs) > 0 {
 		var instances []provider.Instance
-		if err := global.APP_DB.Select("id", "name").
+		if err := global.GetDB().Select("id", "name").
 			Where("id IN ?", instanceIDs).
 			Find(&instances).Error; err == nil {
 			for _, inst := range instances {
@@ -110,7 +110,7 @@ func GetPortMappingList(c *gin.Context) {
 	// 批量查询Provider（只选择需要的字段）
 	if len(providerIDs) > 0 {
 		var providers []provider.Provider
-		if err := global.APP_DB.Select("id", "name", "port_ip", "endpoint", "connection_type", "network_type").
+		if err := global.GetDB().Select("id", "name", "port_ip", "endpoint", "connection_type", "network_type").
 			Where("id IN ?", providerIDs).
 			Find(&providers).Error; err == nil {
 			for _, prov := range providers {
@@ -254,7 +254,7 @@ func CreatePortMapping(c *gin.Context) {
 	}
 
 	// 防御：检查数据库连接是否可用
-	if global.APP_DB == nil {
+	if global.GetDB() == nil {
 		global.APP_LOG.Error("创建端口映射失败：数据库连接不可用")
 		common.ResponseWithError(c, common.NewError(common.CodeInternalError, "数据库连接不可用，请稍后重试"))
 		return
@@ -287,7 +287,7 @@ func CreatePortMapping(c *gin.Context) {
 	taskDataJSON, err := json.Marshal(taskData)
 	if err != nil {
 		global.APP_LOG.Error("序列化任务数据失败", zap.Error(err))
-		_ = global.APP_DB.Unscoped().Delete(&provider.Port{}, portID).Error
+		_ = global.GetDB().Unscoped().Delete(&provider.Port{}, portID).Error
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
@@ -296,7 +296,7 @@ func CreatePortMapping(c *gin.Context) {
 	taskService := task.GetTaskService()
 	if taskService == nil {
 		global.APP_LOG.Error("任务服务未初始化")
-		_ = global.APP_DB.Unscoped().Delete(&provider.Port{}, portID).Error
+		_ = global.GetDB().Unscoped().Delete(&provider.Port{}, portID).Error
 		common.ResponseWithError(c, common.NewError(common.CodeInternalError, "任务服务未初始化，请稍后重试"))
 		return
 	}
@@ -310,7 +310,7 @@ func CreatePortMapping(c *gin.Context) {
 	)
 	if err != nil {
 		global.APP_LOG.Error("创建端口映射任务失败", zap.Error(err))
-		_ = global.APP_DB.Unscoped().Delete(&provider.Port{}, portID).Error
+		_ = global.GetDB().Unscoped().Delete(&provider.Port{}, portID).Error
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
@@ -318,8 +318,8 @@ func CreatePortMapping(c *gin.Context) {
 	// 启动任务
 	if err := taskService.StartTask(newTask.ID); err != nil {
 		global.APP_LOG.Error("启动端口映射任务失败", zap.Uint("task_id", newTask.ID), zap.Error(err))
-		_ = global.APP_DB.Unscoped().Delete(&provider.Port{}, portID).Error
-		_ = global.APP_DB.Model(&admin.Task{}).Where("id = ?", newTask.ID).Updates(map[string]interface{}{
+		_ = global.GetDB().Unscoped().Delete(&provider.Port{}, portID).Error
+		_ = global.GetDB().Model(&admin.Task{}).Where("id = ?", newTask.ID).Updates(map[string]interface{}{
 			"status":        "failed",
 			"error_message": err.Error(),
 		}).Error
@@ -392,7 +392,7 @@ func DeletePortMapping(c *gin.Context) {
 	)
 	if err != nil {
 		global.APP_LOG.Error("创建端口删除任务失败", zap.Error(err))
-		_ = global.APP_DB.Model(&provider.Port{}).Where("id = ?", taskData.PortID).Update("status", "active").Error
+		_ = global.GetDB().Model(&provider.Port{}).Where("id = ?", taskData.PortID).Update("status", "active").Error
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
@@ -400,8 +400,8 @@ func DeletePortMapping(c *gin.Context) {
 	// 启动任务
 	if err := taskService.StartTask(newTask.ID); err != nil {
 		global.APP_LOG.Error("启动端口删除任务失败", zap.Uint("task_id", newTask.ID), zap.Error(err))
-		_ = global.APP_DB.Model(&provider.Port{}).Where("id = ?", taskData.PortID).Update("status", "active").Error
-		_ = global.APP_DB.Model(&admin.Task{}).Where("id = ?", newTask.ID).Updates(map[string]interface{}{
+		_ = global.GetDB().Model(&provider.Port{}).Where("id = ?", taskData.PortID).Update("status", "active").Error
+		_ = global.GetDB().Model(&admin.Task{}).Where("id = ?", newTask.ID).Updates(map[string]interface{}{
 			"status":        "failed",
 			"error_message": err.Error(),
 		}).Error
@@ -482,7 +482,7 @@ func BatchDeletePortMapping(c *gin.Context) {
 			global.APP_LOG.Error("创建端口删除任务失败",
 				zap.Uint("portId", taskData.PortID),
 				zap.Error(err))
-			_ = global.APP_DB.Model(&provider.Port{}).Where("id = ?", taskData.PortID).Update("status", "active").Error
+			_ = global.GetDB().Model(&provider.Port{}).Where("id = ?", taskData.PortID).Update("status", "active").Error
 			failedPorts = append(failedPorts, taskData.PortID)
 			continue
 		}
@@ -493,8 +493,8 @@ func BatchDeletePortMapping(c *gin.Context) {
 				zap.Uint("taskId", newTask.ID),
 				zap.Uint("portId", taskData.PortID),
 				zap.Error(err))
-			_ = global.APP_DB.Model(&provider.Port{}).Where("id = ?", taskData.PortID).Update("status", "active").Error
-			_ = global.APP_DB.Model(&admin.Task{}).Where("id = ?", newTask.ID).Updates(map[string]interface{}{
+			_ = global.GetDB().Model(&provider.Port{}).Where("id = ?", taskData.PortID).Update("status", "active").Error
+			_ = global.GetDB().Model(&admin.Task{}).Where("id = ?", newTask.ID).Updates(map[string]interface{}{
 				"status":        "failed",
 				"error_message": err.Error(),
 			}).Error

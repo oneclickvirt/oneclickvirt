@@ -41,7 +41,7 @@ func (s *Service) CheckProviderHealthWithOptionsContext(ctx context.Context, pro
 		ctx = context.Background()
 	}
 	var provider providerModel.Provider
-	if err := global.APP_DB.WithContext(ctx).First(&provider, providerID).Error; err != nil {
+	if err := global.GetDB().WithContext(ctx).First(&provider, providerID).Error; err != nil {
 		return fmt.Errorf("Provider不存在")
 	}
 	if provider.Status == "deleting" {
@@ -143,7 +143,7 @@ func (s *Service) CheckProviderHealthWithOptionsContext(ctx context.Context, pro
 		if agentVersion != "" {
 			updates["version"] = agentVersion
 		}
-		if dbErr := global.APP_DB.WithContext(ctx).Model(&providerModel.Provider{}).Where("id = ? AND status <> ?", localProviderID, "deleting").Updates(updates).Error; dbErr != nil {
+		if dbErr := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).Where("id = ? AND status <> ?", localProviderID, "deleting").Updates(updates).Error; dbErr != nil {
 			return fmt.Errorf("保存Agent Provider状态失败: %w", dbErr)
 		}
 		return nil
@@ -449,7 +449,7 @@ func refreshRuntimeProviderAfterHealthCheck(ctx context.Context, providerID uint
 
 // CheckProviderNameExists 检查Provider名称是否已存在
 func (s *Service) CheckProviderNameExists(name string, excludeId *uint) (bool, error) {
-	query := global.APP_DB.Model(&providerModel.Provider{}).Where("name = ?", name)
+	query := global.GetDB().Model(&providerModel.Provider{}).Where("name = ?", name)
 
 	// 如果提供了excludeId，排除该ID（用于编辑时的检查）
 	if excludeId != nil {
@@ -471,7 +471,7 @@ func (s *Service) CheckProviderEndpointExists(endpoint string, sshPort int, excl
 		return false, nil
 	}
 
-	query := global.APP_DB.Model(&providerModel.Provider{}).
+	query := global.GetDB().Model(&providerModel.Provider{}).
 		Where("endpoint = ? AND ssh_port = ?", endpoint, sshPort)
 
 	// 如果提供了excludeId，排除该ID（用于编辑时的检查）

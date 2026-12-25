@@ -786,7 +786,7 @@ func (p *ProxmoxProvider) GetIPv6NetworkInterface(ctx context.Context, instanceN
 		PublicIPv6 string
 	}
 	query := `SELECT public_ipv6 FROM instances WHERE name = ? AND provider_id = ?`
-	err := global.APP_DB.Raw(query, instanceName, p.providerID).Scan(&instance).Error
+	err := global.GetDB().Raw(query, instanceName, p.providerID).Scan(&instance).Error
 	if err != nil || instance.PublicIPv6 == "" {
 		global.APP_LOG.Debug("实例没有公网IPv6地址，跳过IPv6网络接口检测",
 			zap.String("instanceName", instanceName),
@@ -840,7 +840,7 @@ func (p *ProxmoxProvider) parseInstanceInfo(ctx context.Context, instanceName st
 	}
 
 	query := `SELECT provider_vm_id, instance_type FROM instances WHERE name = ? AND provider_id = ?`
-	err := global.APP_DB.Raw(query, instanceName, p.providerID).Scan(&instance).Error
+	err := global.GetDB().Raw(query, instanceName, p.providerID).Scan(&instance).Error
 	if err == nil && instance.ProviderVMID != "" {
 		return instance.ProviderVMID, instance.InstanceType, nil
 	}

@@ -17,7 +17,7 @@ import (
 
 // CreateApiToken 用户创建自己的API Token
 // @Summary 创建API Token
-// @Description 用户创建自己的API访问令牌
+// @Description 用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 `METHOD /api/...` 或 `/api/...` 格式，留空表示继承用户全部 API 权限。
 // @Tags API Token管理
 // @Accept json
 // @Produce json

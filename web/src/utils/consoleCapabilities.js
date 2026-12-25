@@ -1,4 +1,4 @@
-const graphicalProtocols = new Set(['vnc', 'spice', 'native-console'])
+const graphicalProtocols = new Set(['vnc', 'spice', 'web', 'native-console'])
 
 function normalizeProtocol(value) {
   return String(value || '').trim().toLowerCase()

@@ -75,7 +75,7 @@ func (s *Service) SyncTunnelPool(providerID, tunnelID uint, routedCIDR string, e
 	}
 	db := s.db
 	if db == nil {
-		db = global.APP_DB
+		db = global.GetDB()
 	}
 	if db == nil {
 		return fmt.Errorf("数据库连接不可用")
