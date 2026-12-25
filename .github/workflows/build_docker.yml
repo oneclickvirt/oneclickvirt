@@ -6,6 +6,7 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
   DOCKER_IMAGE: oneclickvirt/oneclickvirt
   GHCR_IMAGE: ghcr.io/${{ github.repository }}
+  SOURCE_REF: ${{ github.event.workflow_run.head_sha || github.event.inputs.source_ref || github.sha }}
 jobs:
   check-workflow-success:
     runs-on: ubuntu-latest
@@ -14,6 +15,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ env.SOURCE_REF }}
     - name: Check trigger type and status
       run: |
         echo "Event name: ${{ github.event_name }}"
@@ -67,6 +70,8 @@ jobs:
         curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --retry 3 --retry-max-time 180 --retry-connrefused "https://raw.githubusercontent.com/oneclickvirt/oneclickvirt/main/.github/scripts/ci_network.sh" -o "$RUNNER_TEMP/ci-network.sh"
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ env.SOURCE_REF }}
     - name: Validate Docker context prerequisites
       run: |
         if [ ! -d server/docs ]; then
@@ -152,7 +157,7 @@ jobs:
         build-args: |
           GO_VERSION=${{ steps.go-version.outputs.value }}
           SERVER_VERSION=${{ steps.latest-tag.outputs.tag }}
-          BUILD_COMMIT=${{ github.sha }}
+          BUILD_COMMIT=${{ env.SOURCE_REF }}
         outputs: type=image,name=${{ env.DOCKER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
         cache-from: |
           type=gha,scope=dockerhub-${{ matrix.variant }}-${{ matrix.arch }}
@@ -210,6 +215,8 @@ jobs:
         curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --retry 3 --retry-max-time 180 --retry-connrefused "https://raw.githubusercontent.com/oneclickvirt/oneclickvirt/main/.github/scripts/ci_network.sh" -o "$RUNNER_TEMP/ci-network.sh"
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ env.SOURCE_REF }}
     - name: Validate Docker context prerequisites
       run: |
         if [ ! -d server/docs ]; then
@@ -296,7 +303,7 @@ jobs:
         build-args: |
           GO_VERSION=${{ steps.go-version.outputs.value }}
           SERVER_VERSION=${{ steps.latest-tag.outputs.tag }}
-          BUILD_COMMIT=${{ github.sha }}
+          BUILD_COMMIT=${{ env.SOURCE_REF }}
         outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
         cache-from: |
           type=gha,scope=ghcr-${{ matrix.variant }}-${{ matrix.arch }}
@@ -326,6 +333,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ env.SOURCE_REF }}
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - name: Login to Docker Hub
@@ -383,6 +392,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ env.SOURCE_REF }}
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - name: Login to GitHub Container Registry
@@ -432,6 +443,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ env.SOURCE_REF }}
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - name: Login to Docker Hub
@@ -480,6 +493,8 @@ jobs:
     steps:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        ref: ${{ env.SOURCE_REF }}
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - name: Login to GitHub Container Registry
@@ -531,6 +546,7 @@ jobs:
     - name: Checkout oneclickvirt repo
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
+        ref: ${{ env.SOURCE_REF }}
         token: ${{ secrets.PAT_TOKEN }}
     - name: Get current date
       id: date
@@ -627,4 +643,10 @@ jobs:
     branches:
     - main
     - 'release-trigger-*'
-  workflow_dispatch: null
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Commit or tag to build for a manual run
+        required: false
+        default: main
+        type: string

@@ -40,6 +40,13 @@ if awk '
     fail "Docker workflow allows GHCR login failures to produce a green publish"
 fi
 
+# The Docker image must use the exact controller release commit, including
+# when its build is dispatched manually after a tag-triggered release.
+grep -Fq 'workflow_run.head_sha' "$DOCKER_WORKFLOW" || fail "Docker build does not follow the release commit SHA"
+[[ "$(grep -Fc 'ref: ${{ env.SOURCE_REF }}' "$DOCKER_WORKFLOW")" -eq 8 ]] || fail "Docker source checkouts are not pinned to SOURCE_REF"
+grep -Fq 'BUILD_COMMIT=${{ env.SOURCE_REF }}' "$DOCKER_WORKFLOW" || fail "Docker image build metadata does not use SOURCE_REF"
+grep -Fq 'source_ref:' "$DOCKER_WORKFLOW" || fail "manual Docker builds cannot select the release source SHA"
+
 # A skipped/aborted run has no authoritative TEST_EXIT and must fail the
 # workflow.  Likewise, an infrastructure abort that produced no JSONL must be
 # visible as incomplete rather than silently green.
