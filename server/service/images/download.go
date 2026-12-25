@@ -491,7 +491,6 @@ func (s *ImageDownloadService) getCDNURL(originalURL string) string {
 	endpoints := make([]string, len(s.cdnEndpoints))
 	copy(endpoints, s.cdnEndpoints)
 
-	rand.Seed(time.Now().UnixNano())
 	rand.Shuffle(len(endpoints), func(i, j int) {
 		endpoints[i], endpoints[j] = endpoints[j], endpoints[i]
 	})

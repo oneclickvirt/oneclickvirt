@@ -86,7 +86,8 @@ func TestBatchGetInfoNilContextUsesBackground(t *testing.T) {
 	defer server.Close()
 
 	client := &Client{baseURL: server.URL, httpClient: server.Client()}
-	samples, err := client.BatchGetInfoContext(nil, []int64{1}, false)
+	var nilContext context.Context
+	samples, err := client.BatchGetInfoContext(nilContext, []int64{1}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

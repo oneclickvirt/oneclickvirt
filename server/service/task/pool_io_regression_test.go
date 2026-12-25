@@ -10,6 +10,8 @@ import (
 	adminModel "oneclickvirt/model/admin"
 )
 
+type poolIOTestContextKey struct{}
+
 func TestSlowClaimDoesNotBlockPoolCancellationOrOtherProviders(t *testing.T) {
 	db := setupCancellationTestDB(t)
 	sqlDB, _ := db.DB()
@@ -26,7 +28,7 @@ func TestSlowClaimDoesNotBlockPoolCancellationOrOtherProviders(t *testing.T) {
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
 	if err := db.Callback().Update().Before("gorm:update").Register("test:slow_claim", func(tx *gorm.DB) {
-		if tx.Statement.Table == "tasks" && tx.Statement.Context.Value("slow") == true {
+		if tx.Statement.Table == "tasks" && tx.Statement.Context.Value(poolIOTestContextKey{}) == true {
 			close(entered)
 			<-release
 		}
@@ -34,7 +36,7 @@ func TestSlowClaimDoesNotBlockPoolCancellationOrOtherProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Callback().Update().Remove("test:slow_claim")
-	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), "slow", true))
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), poolIOTestContextKey{}, true))
 	defer cancel()
 	pool := &ProviderWorkerPool{ProviderID: 1, WorkerCount: 1, Ctx: ctx, TaskService: svc, TaskQueue: make(chan TaskRequest, 2)}
 	pool.Cancel = func() { pool.submitMu.Lock(); pool.closed = true; cancel(); pool.submitMu.Unlock() }

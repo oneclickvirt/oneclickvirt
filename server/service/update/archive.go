@@ -59,7 +59,7 @@ func extractServerArchive(archivePath, destination string) error {
 		if header.Typeflag == tar.TypeDir {
 			continue
 		}
-		if header.Typeflag != tar.TypeReg && header.Typeflag != tar.TypeRegA {
+		if header.Typeflag != tar.TypeReg {
 			return fmt.Errorf("主控发布包包含不支持的文件类型")
 		}
 		if header.Size <= 0 || header.Size > maxServerArchiveSize {

@@ -67,7 +67,9 @@ func TestRoutedIPv6VMGuestMACUsesVMwareRange(t *testing.T) {
 	if !strings.HasPrefix(mac, "00:50:56:") {
 		t.Fatalf("VMware MAC = %q", mac)
 	}
-	if RoutedIPv6VMSeedFileName("vmware", "vm-a") != RoutedIPv6VMSeedFileName("vmware", "vm-a") {
+	first := RoutedIPv6VMSeedFileName("vmware", "vm-a")
+	second := RoutedIPv6VMSeedFileName("vmware", "vm-a")
+	if first != second {
 		t.Fatal("seed filename must be deterministic")
 	}
 }

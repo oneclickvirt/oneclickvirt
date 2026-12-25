@@ -740,13 +740,12 @@ func (i *IncusProvider) ensureSpiritlhlRemote() error {
 		return nil
 	}
 	cmd := "incus remote add spiritlhl https://incusimages.spiritlhl.net --protocol simplestreams --public"
-	output, err := i.sshClient.Execute(cmd)
-	if err == nil {
+	if _, err := i.sshClient.Execute(cmd); err == nil {
 		return nil
 	}
 	// 如果名称存在但配置损坏或 URL 不对，重建一次 remote。
 	rebuildCmd := "incus remote remove spiritlhl >/dev/null 2>&1 || true; incus remote add spiritlhl https://incusimages.spiritlhl.net --protocol simplestreams --public"
-	output, err = i.sshClient.Execute(rebuildCmd)
+	output, err := i.sshClient.Execute(rebuildCmd)
 	if err != nil {
 		return fmt.Errorf("添加spiritlhl Incus远程镜像源失败: %w (output: %s)", err, utils.TruncateString(output, 300))
 	}

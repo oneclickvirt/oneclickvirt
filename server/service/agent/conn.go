@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -548,7 +549,9 @@ func (a *AgentConn) StartNoiseLoop() {
 			var payload json.RawMessage
 			if noiseLen > 0 {
 				noise := make([]byte, noiseLen)
-				rand.Read(noise)
+				if _, err := cryptorand.Read(noise); err != nil {
+					continue
+				}
 				// Encode as hex string inside a JSON object.
 				// Pick a random key each cycle to avoid structural fingerprinting.
 				key := noiseKeys[rand.Intn(len(noiseKeys))]

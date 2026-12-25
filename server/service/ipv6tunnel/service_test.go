@@ -243,7 +243,7 @@ func TestRoutedTunnelPreservesHostRouterAdvertisements(t *testing.T) {
 		t.Fatal("host route discovery function is incomplete")
 	}
 	function := script[start : start+end+3]
-	if strings.Index(script, "accept_ra=2") < 0 || strings.Index(script, "accept_ra=2") > strings.Index(script, "all.forwarding=1") {
+	if !strings.Contains(script, "accept_ra=2") || strings.Index(script, "accept_ra=2") > strings.Index(script, "all.forwarding=1") {
 		t.Fatal("host RA setting must precede global IPv6 forwarding")
 	}
 	for _, test := range []struct {
@@ -583,7 +583,7 @@ func TestNetworkdConfigAndTunnelCommandsProtectPersistentNetworkState(t *testing
 	if !strings.Contains(script, "metric 100 onlink") || !strings.Contains(script, "ip -6 route show default dev \"$IFACE\"") || !strings.Contains(script, "ping -6 -n -c 1 -W 5") || !strings.Contains(script, "networkctl reconfigure") {
 		t.Fatalf("tunnel script does not verify on-link default route and gateway: %s", script)
 	}
-	if strings.Index(script, "reconfigure_networkd\n    ensure_routed_network") == -1 {
+	if !strings.Contains(script, "reconfigure_networkd\n    ensure_routed_network") {
 		t.Fatalf("tunnel script does not apply networkd before routed forwarding: %s", script)
 	}
 	for _, fragment := range []string{"IPv6 tunnel check failed:", "check_default_route()", "check_routed_network()", "check_routed_forwarding()"} {

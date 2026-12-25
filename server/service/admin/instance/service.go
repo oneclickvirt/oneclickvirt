@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"oneclickvirt/global"
-	"oneclickvirt/model/admin"
 	adminModel "oneclickvirt/model/admin"
 	providerModel "oneclickvirt/model/provider"
 	resourceModel "oneclickvirt/model/resource"
@@ -33,14 +32,14 @@ type Service struct {
 	taskService interfaces.TaskServiceInterface
 }
 
-func updateInstanceRequestHasField(req admin.UpdateInstanceRequest, name string) bool {
+func updateInstanceRequestHasField(req adminModel.UpdateInstanceRequest, name string) bool {
 	if req.ProvidedFields == nil {
 		return true
 	}
 	return req.ProvidedFields[name]
 }
 
-func applyUpdateInstanceRequest(instance *providerModel.Instance, req admin.UpdateInstanceRequest) {
+func applyUpdateInstanceRequest(instance *providerModel.Instance, req adminModel.UpdateInstanceRequest) {
 	if updateInstanceRequestHasField(req, "name") {
 		instance.Name = utils.SanitizeShellArg(req.Name)
 	}
@@ -73,7 +72,7 @@ func applyUpdateInstanceRequest(instance *providerModel.Instance, req admin.Upda
 	}
 }
 
-func validateUpdateInstanceAccessFields(req admin.UpdateInstanceRequest) error {
+func validateUpdateInstanceAccessFields(req adminModel.UpdateInstanceRequest) error {
 	if updateInstanceRequestHasField(req, "sshPort") && (req.SSHPort < 1 || req.SSHPort > 65535) {
 		return fmt.Errorf("SSH端口必须在 1-65535 之间")
 	}
@@ -97,7 +96,7 @@ func validateUpdateInstanceAccessFields(req admin.UpdateInstanceRequest) error {
 	return nil
 }
 
-func preserveProviderIdentifierBeforeRename(instance *providerModel.Instance, req admin.UpdateInstanceRequest) {
+func preserveProviderIdentifierBeforeRename(instance *providerModel.Instance, req adminModel.UpdateInstanceRequest) {
 	if !updateInstanceRequestHasField(req, "name") {
 		return
 	}
@@ -143,7 +142,7 @@ func (s *Service) GetInstanceByID(instanceID uint, ownerAdminID ...uint) (*provi
 }
 
 // GetInstanceList 获取实例列表
-func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID uint) ([]admin.InstanceManageResponse, int64, error) {
+func (s *Service) GetInstanceList(req adminModel.InstanceListRequest, ownerAdminID uint) ([]adminModel.InstanceManageResponse, int64, error) {
 	var instances []providerModel.Instance
 	var total int64
 
@@ -158,7 +157,7 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 			return nil, 0, err
 		}
 		if len(providerIDs) == 0 {
-			return []admin.InstanceManageResponse{}, 0, nil
+			return []adminModel.InstanceManageResponse{}, 0, nil
 		}
 		query = query.Where("provider_id IN ?", providerIDs)
 	}
@@ -192,7 +191,7 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 
 	// 如果没有数据，直接返回
 	if total == 0 {
-		return []admin.InstanceManageResponse{}, 0, nil
+		return []adminModel.InstanceManageResponse{}, 0, nil
 	}
 
 	offset := (req.Page - 1) * req.PageSize
@@ -291,7 +290,7 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 		trafficStatsMap = make(map[uint]*traffic.TrafficStats) // 使用空map
 	}
 
-	var instanceResponses []admin.InstanceManageResponse
+	var instanceResponses []adminModel.InstanceManageResponse
 	for _, instance := range instances {
 		var userName, providerName string
 
@@ -327,7 +326,7 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 			modifiedInstance.SSHPort = sshPort
 		}
 
-		instanceResponse := admin.InstanceManageResponse{
+		instanceResponse := adminModel.InstanceManageResponse{
 			Instance:       modifiedInstance,
 			UserName:       userName,
 			ProviderName:   providerName,
@@ -370,7 +369,7 @@ func (s *Service) GetInstanceList(req admin.InstanceListRequest, ownerAdminID ui
 }
 
 // CreateInstance 创建实例，返回异步创建任务。
-func (s *Service) CreateInstance(req admin.CreateInstanceRequest, ownerAdminID ...uint) (*adminModel.Task, error) {
+func (s *Service) CreateInstance(req adminModel.CreateInstanceRequest, ownerAdminID ...uint) (*adminModel.Task, error) {
 	ownerID := firstOwnerAdminID(ownerAdminID)
 
 	// 检查提供商是否存在和冻结状态（这些是非并发敏感的快速读，无需放入创建事务）
@@ -511,7 +510,7 @@ func (s *Service) CreateInstance(req admin.CreateInstanceRequest, ownerAdminID .
 	return task, nil
 }
 
-func (s *Service) resolveCreateProvider(req admin.CreateInstanceRequest, ownerAdminID uint) (*providerModel.Provider, error) {
+func (s *Service) resolveCreateProvider(req adminModel.CreateInstanceRequest, ownerAdminID uint) (*providerModel.Provider, error) {
 	var provider providerModel.Provider
 	providerID := req.ProviderID
 	if providerID == 0 && req.ProviderIDCamel > 0 {
@@ -549,7 +548,7 @@ func (s *Service) resolveCreateProvider(req admin.CreateInstanceRequest, ownerAd
 }
 
 // UpdateInstance 更新实例
-func (s *Service) UpdateInstance(req admin.UpdateInstanceRequest, ownerAdminID ...uint) error {
+func (s *Service) UpdateInstance(req adminModel.UpdateInstanceRequest, ownerAdminID ...uint) error {
 	var instance providerModel.Instance
 	if err := global.GetDB().First(&instance, req.ID).Error; err != nil {
 		return err
@@ -639,14 +638,14 @@ func (s *Service) DeleteInstance(instanceID uint, ownerAdminID ...uint) error {
 }
 
 // InstanceAction 管理员执行实例操作
-func (s *Service) InstanceAction(instanceID uint, req admin.InstanceActionRequest, ownerAdminID uint) error {
+func (s *Service) InstanceAction(instanceID uint, req adminModel.InstanceActionRequest, ownerAdminID uint) error {
 	_, err := s.InstanceActionWithTask(instanceID, req, ownerAdminID)
 	return err
 }
 
 // InstanceActionWithTask returns the submitted task ID, which stays stable when
 // a reset replaces the instance and transfers the task to the replacement.
-func (s *Service) InstanceActionWithTask(instanceID uint, req admin.InstanceActionRequest, ownerAdminID uint) (uint, error) {
+func (s *Service) InstanceActionWithTask(instanceID uint, req adminModel.InstanceActionRequest, ownerAdminID uint) (uint, error) {
 	lk := getAdminInstanceActionLock(instanceID)
 	lk.mu.Lock()
 	defer func() {

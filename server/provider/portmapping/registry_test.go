@@ -1,6 +1,7 @@
 package portmapping
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
@@ -43,13 +44,13 @@ func TestManagerConcurrentRegistryAccess(t *testing.T) {
 
 func TestManagerRejectsNilRequests(t *testing.T) {
 	m := NewManager(nil)
-	if _, err := m.CreatePortMapping(nil, "missing", nil); err == nil {
+	if _, err := m.CreatePortMapping(context.Background(), "missing", nil); err == nil {
 		t.Fatal("expected nil create request to be rejected")
 	}
-	if err := m.DeletePortMapping(nil, "missing", nil); err == nil {
+	if err := m.DeletePortMapping(context.Background(), "missing", nil); err == nil {
 		t.Fatal("expected nil delete request to be rejected")
 	}
-	if _, err := m.UpdatePortMapping(nil, "missing", nil); err == nil {
+	if _, err := m.UpdatePortMapping(context.Background(), "missing", nil); err == nil {
 		t.Fatal("expected nil update request to be rejected")
 	}
 }

@@ -70,8 +70,7 @@ func (ds *DatabaseService) FixOAuth2ColumnNames() error {
 		}
 
 		// 旧列存在、新列不存在 → 执行重命名
-		renameSQL := fmt.Sprintf("ALTER TABLE users CHANGE COLUMN `%s` `%s` VARCHAR(512) DEFAULT NULL",
-			oldName, newName)
+		var renameSQL string
 		// 根据具体字段调整类型
 		switch oldName {
 		case "o_auth2_provider_id":

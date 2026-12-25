@@ -208,7 +208,7 @@ func isRetryableProxmoxVNCError(err error) bool {
 		return false
 	}
 	var networkErr net.Error
-	if errors.As(err, &networkErr) && (networkErr.Timeout() || networkErr.Temporary()) {
+	if errors.As(err, &networkErr) && networkErr.Timeout() {
 		return true
 	}
 	message := strings.ToLower(err.Error())
