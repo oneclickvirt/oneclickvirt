@@ -457,6 +457,10 @@
   width: 382px;
   max-width: none;
   max-height: 52px;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background-color: #fff;
 }
 
 .supporter-card-dartnode {
