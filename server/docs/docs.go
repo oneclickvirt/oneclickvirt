@@ -13872,7 +13872,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "type": "object"
+                                            "$ref": "#/definitions/common.ProviderCapabilitiesResponse"
                                         }
                                     }
                                 }
@@ -19289,7 +19289,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "type": "object"
+                                            "$ref": "#/definitions/common.ProviderCapabilitiesResponse"
                                         }
                                     }
                                 }
@@ -22151,6 +22151,126 @@ const docTemplate = `{
                     "description": "第三方captcha token (turnstile/recaptcha/hcaptcha)",
                     "type": "string",
                     "maxLength": 512
+                }
+            }
+        },
+        "common.GuestProfile": {
+            "type": "object",
+            "properties": {
+                "guestArchitectures": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "instanceType": {
+                    "type": "string"
+                },
+                "minCpu": {
+                    "type": "integer"
+                },
+                "minDiskMB": {
+                    "type": "integer"
+                },
+                "minKernelVersion": {
+                    "type": "string"
+                },
+                "minMemoryMB": {
+                    "type": "integer"
+                },
+                "needBinder": {
+                    "type": "boolean"
+                },
+                "needKvm": {
+                    "type": "boolean"
+                },
+                "needPrivileged": {
+                    "type": "boolean"
+                },
+                "needSeccompUnconfined": {
+                    "type": "boolean"
+                },
+                "osType": {
+                    "type": "string"
+                },
+                "requiresKnownHost": {
+                    "type": "boolean"
+                },
+                "webConsole": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "common.HostCapabilities": {
+            "type": "object",
+            "properties": {
+                "architecture": {
+                    "type": "string"
+                },
+                "ashmemLinux": {
+                    "type": "boolean"
+                },
+                "availableDiskMB": {
+                    "type": "integer"
+                },
+                "binderLinux": {
+                    "type": "boolean"
+                },
+                "kernelVersion": {
+                    "type": "string"
+                },
+                "kvmReadableWritable": {
+                    "type": "boolean"
+                },
+                "observedAt": {
+                    "type": "string"
+                },
+                "privilegedContainers": {
+                    "type": "boolean"
+                },
+                "seccompUnconfined": {
+                    "type": "boolean"
+                },
+                "source": {
+                    "type": "string"
+                }
+            }
+        },
+        "common.ProviderCapabilitiesResponse": {
+            "type": "object",
+            "properties": {
+                "architecture": {
+                    "type": "string"
+                },
+                "containerEnabled": {
+                    "type": "boolean"
+                },
+                "guestProfiles": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/common.GuestProfile"
+                    }
+                },
+                "hostCapabilities": {
+                    "$ref": "#/definitions/common.HostCapabilities"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "supportedTypes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "type": {
+                    "type": "string"
+                },
+                "vmEnabled": {
+                    "type": "boolean"
                 }
             }
         },

@@ -103,21 +103,16 @@ jobs:
         node-version: '24'
         cache: npm
         cache-dependency-path: web/package-lock.json
-    - name: Regenerate Swagger docs and auto-commit if changed
+    - name: Verify generated Swagger docs are committed
       working-directory: ./server
       run: |
         go run github.com/swaggo/swag/cmd/swag@v1.16.6 init --parseDependency --parseInternal
         if ! git diff --exit-code -- docs; then
-          echo "::warning::Swagger docs are out of date. Auto-committing updates..."
-          git config user.name "GitHub Actions"
-          git config user.email "actions@github.com"
-          git add docs/
-          git commit -m "docs: auto-update swagger docs [skip ci]"
-          git push
-          echo "Swagger docs updated and pushed to repository."
-        else
-          echo "Swagger docs are up to date."
+          echo "::error::Swagger docs are out of date. Regenerate server/docs and commit the result before creating a release tag."
+          git --no-pager diff --stat -- docs
+          exit 1
         fi
+        echo "Swagger docs match the source."
     - name: Get current date
       id: date
       run: echo "date=$(date -u +'%Y%m%d-%H%M%S')" >> "$GITHUB_OUTPUT"
