@@ -546,7 +546,9 @@ jobs:
     - name: Checkout oneclickvirt repo
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ env.SOURCE_REF }}
+        # Documentation updates must start from the writable default branch.
+        # SOURCE_REF may be a release tag or detached commit used only for images.
+        ref: main
         token: ${{ secrets.PAT_TOKEN }}
     - name: Get current date
       id: date
@@ -585,8 +587,16 @@ jobs:
         else
           git add README.md README_ZH.md
           git commit -m "chore: update Docker image tags to ${{ steps.date.outputs.date }}"
-          git push
-          echo "Successfully pushed local documentation updates"
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "Successfully pushed local documentation updates"
+              exit 0
+            fi
+            git fetch origin main
+            git rebase origin/main
+          done
+          echo "Failed to push local documentation updates after rebasing on main"
+          exit 1
         fi
     - name: Checkout documentation repo
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

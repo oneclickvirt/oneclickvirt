@@ -43,9 +43,16 @@ fi
 # The Docker image must use the exact controller release commit, including
 # when its build is dispatched manually after a tag-triggered release.
 grep -Fq 'workflow_run.head_sha' "$DOCKER_WORKFLOW" || fail "Docker build does not follow the release commit SHA"
-[[ "$(grep -Fc 'ref: ${{ env.SOURCE_REF }}' "$DOCKER_WORKFLOW")" -eq 8 ]] || fail "Docker source checkouts are not pinned to SOURCE_REF"
+[[ "$(grep -Fc 'ref: ${{ env.SOURCE_REF }}' "$DOCKER_WORKFLOW")" -eq 7 ]] || fail "Docker source checkouts are not pinned to SOURCE_REF"
 grep -Fq 'BUILD_COMMIT=${{ env.SOURCE_REF }}' "$DOCKER_WORKFLOW" || fail "Docker image build metadata does not use SOURCE_REF"
 grep -Fq 'source_ref:' "$DOCKER_WORKFLOW" || fail "manual Docker builds cannot select the release source SHA"
+awk '
+    /name: Checkout oneclickvirt repo/ { in_checkout=1; next }
+    in_checkout && /^[[:space:]]+- name:/ { in_checkout=0 }
+    in_checkout && /ref: main/ { found=1 }
+    END { exit found ? 0 : 1 }
+' "$DOCKER_WORKFLOW" || fail "Docker documentation updates do not check out the writable main branch"
+grep -Fq 'git rebase origin/main' "$DOCKER_WORKFLOW" || fail "Docker documentation updates do not recover from concurrent main changes"
 
 # A skipped/aborted run has no authoritative TEST_EXIT and must fail the
 # workflow.  Likewise, an infrastructure abort that produced no JSONL must be
