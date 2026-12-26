@@ -196,6 +196,11 @@ func TestPublishedImageCatalogContract(t *testing.T) {
 	// Filename parsing alone does not detect removed release addresses. Keep
 	// every built-in organization image and explicit migration target usable.
 	for _, imageURL := range getDefaultImageURLs() {
+		if strings.HasPrefix(imageURL, "docker://") || strings.Contains(imageURL, "/projects/android-x86/") || strings.Contains(imageURL, "/projects/blissos-x86/") {
+			if !available[imageURL] {
+				t.Errorf("required installer or runtime missing from public catalogue: %s", imageURL)
+			}
+		}
 		for repo := range repos {
 			if strings.HasPrefix(imageURL, "https://github.com/oneclickvirt/"+repo+"/releases/download/") && !available[imageURL] {
 				t.Errorf("built-in image is no longer published in the catalogue: %s", imageURL)
@@ -327,5 +332,79 @@ func TestPublishedArchiveFormatsKeepIndependentVariantSelection(t *testing.T) {
 		if image.URL != raw && image.URL != current {
 			t.Fatalf("old native PVE template selected: %#v", image)
 		}
+	}
+}
+
+func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
+	previousDB, previousConfig := global.GetDB(), global.GetAppConfig()
+	t.Cleanup(func() { global.SetDB(previousDB); global.SetAppConfig(previousConfig) })
+	for _, scenario := range []string{"unavailable", "empty", "partial"} {
+		t.Run(scenario, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "mobile.db")), &gorm.Config{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+				t.Fatal(err)
+			}
+			global.SetDB(db)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch scenario {
+				case "unavailable":
+					w.WriteHeader(http.StatusServiceUnavailable)
+				case "partial":
+					_, _ = w.Write([]byte("docker://redroid/redroid:12.0.0-latest\n" + oldOpenCoreImageURL + "\n"))
+				}
+			}))
+			defer server.Close()
+			cfg := global.GetAppConfig()
+			cfg.CDN.BaseEndpoint = server.URL + "/"
+			global.SetAppConfig(cfg)
+			initial := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:latest", "docker://budtmo/docker-android:emulator_14.0"})
+			for i := range initial {
+				initial[i].Status = "inactive"
+				if initial[i].OSType == "android" {
+					initial[i].MinMemoryMB = 2048
+					initial[i].MinDiskMB = 15360
+				}
+			}
+			if err := db.Create(&initial).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(&system.SystemImage{}).Where("provider_type = ?", "orbstack").UpdateColumn("updated_at", gorm.Expr("datetime(created_at, '+1 minute')")).Error; err != nil {
+				t.Fatal(err)
+			}
+			for pass := 0; pass < 2; pass++ {
+				result, err := SyncSystemImages()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if pass == 1 && result.Processed != 0 {
+					t.Fatalf("second sync inserted %d duplicates", result.Processed)
+				}
+			}
+			var rows []system.SystemImage
+			if err := db.Where("os_type IN ?", []string{"ios", "android", "macos"}).Find(&rows).Error; err != nil {
+				t.Fatal(err)
+			}
+			found := map[string]int{}
+			for _, img := range rows {
+				if img.URL == oldOpenCoreImageURL || strings.Contains(img.URL, "/osdn/android-x86/") {
+					t.Errorf("obsolete seed %s", img.URL)
+				}
+				found[img.URL]++
+				if img.OSType == "ios" && (img.Architecture != "arm64" || (img.Status == "active") != (img.ProviderType == "docker")) {
+					t.Errorf("unexpected iDroid settings: %#v", img)
+				}
+				if img.URL == "docker://budtmo/docker-android:emulator_14.0" && ((img.ProviderType == "docker" && (img.MinMemoryMB != 4096 || img.MinDiskMB != 16384)) || (img.ProviderType == "orbstack" && img.MinMemoryMB != 2048)) {
+					t.Errorf("unexpected emulator settings: %#v", img)
+				}
+			}
+			for url, count := range map[string]int{"docker://ghcr.io/tiann/idroid:latest": 2, "docker://budtmo/docker-android:emulator_14.0": 2, "docker://redroid/redroid:12.0.0-latest": 4, "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download": 1, "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2-k49.iso/download": 1} {
+				if found[url] != count {
+					t.Errorf("%s found %d, want %d", url, found[url], count)
+				}
+			}
+		})
 	}
 }

@@ -823,3 +823,48 @@ func consoleProbeListenerAddress(t *testing.T, listener net.Listener) (string, i
 	}
 	return host, port
 }
+
+type noDeadlineConsoleConn struct{ net.Conn }
+
+func (noDeadlineConsoleConn) SetDeadline(time.Time) error { return errors.New("not supported") }
+
+func TestSilentTunnelProbeHasDeadline(t *testing.T) {
+	c, peer := net.Pipe()
+	defer peer.Close()
+	defer c.Close()
+	var closed atomic.Int32
+	finish := boundConsoleProbe(noDeadlineConsoleConn{c}, func() { closed.Add(1); _ = c.Close() }, 30*time.Millisecond)
+	done := make(chan error, 1)
+	go func() { _, e := c.Read(make([]byte, 1)); done <- e }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("silent tunnel did not close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("probe blocked despite timeout")
+	}
+	finish()
+	if closed.Load() != 1 {
+		t.Fatal("duplicate cleanup")
+	}
+}
+
+func TestManagedMobileViewerSkipsDesktopDetectionOnlyForOwnedViewers(t *testing.T) {
+	parsed := parseDiscoveredConsole(`{"console":{"web":{"url":"http://127.0.0.1:18000/","managed":true}}}`)
+	for _, tt := range []struct {
+		provider, os string
+		want         bool
+	}{{"docker", "android", true}, {"orbstack", "ios", true}, {"docker", "debian", false}, {"proxmox", "android", false}} {
+		inst := providerModel.Instance{OSType: tt.os}
+		p := providerModel.Provider{Type: tt.provider}
+		if got := parsed.managedMobileViewer(inst, p); got != tt.want {
+			t.Errorf("%+v: %t", tt, got)
+		}
+		legacy := parsed
+		legacy.webManaged = false
+		if legacy.managedMobileViewer(inst, p) {
+			t.Fatal("should still probe imported guests")
+		}
+	}
+}

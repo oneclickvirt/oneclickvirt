@@ -288,7 +288,7 @@ func (p *ProxmoxProvider) getBandwidthFromProvider(ctx context.Context, userLeve
 
 // getUserLevelBandwidth 根据用户等级获取带宽限制
 // getUserLevelBandwidth 根据用户等级获取带宽限制
-func (i *ProxmoxProvider) getUserLevelBandwidth(userLevel int) int {
+func (p *ProxmoxProvider) getUserLevelBandwidth(userLevel int) int {
 	levelLimit, err := userquota.ResolveLevelLimit(userLevel)
 	if err != nil {
 		global.APP_LOG.Warn("获取用户等级带宽限制失败，使用等级1默认值",

@@ -269,14 +269,15 @@ func (p *ProxmoxProvider) prepareInstallerISO(imageURL, imageName string, useCDN
 	archivePath := isoDir + "/" + archiveFileName
 	finalISOPath := isoDir + "/" + finalISOFileName
 
-	if p.isRemoteFileValid(finalISOPath) {
+	digest := utils.MacOSInstallerSHA256(imageURL)
+	if p.validInstallerCache(finalISOPath, digest, false) {
 		return finalISOPath, finalISOFileName, nil
 	}
-
-	if !p.isRemoteFileValid(archivePath) {
+	if archivePath == finalISOPath || !p.validInstallerCache(archivePath, digest, true) {
 		downloadURL := p.getDownloadURL(imageURL, useCDN)
 		tmpPath := archivePath + ".tmp"
-		output, err := p.downloadRemoteFileWithFallback(downloadURL, imageURL, tmpPath, archivePath, 4*time.Hour)
+		script := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(imageURL, downloadURL), tmpPath, archivePath)
+		output, err := p.sshClient.ExecuteViaTempScript(script, nil, 4*time.Hour)
 		if err != nil {
 			p.sshClient.Execute(fmt.Sprintf("rm -f %s", shellSingleQuote(tmpPath)))
 			return "", "", fmt.Errorf("下载安装镜像失败: %s: %w", utils.TruncateString(output, 300), err)
@@ -290,30 +291,53 @@ func (p *ProxmoxProvider) prepareInstallerISO(imageURL, imageName string, useCDN
 	extractScript := fmt.Sprintf(`set -e
 archive=%s
 dst=%s
-work="${archive}.extract"
+work="$(mktemp -d "${archive}.extract.XXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
 sevenzip="$(command -v 7z || command -v 7za || true)"
 if [ -z "$sevenzip" ]; then
   echo "7z/7za not found; install p7zip-full on the Proxmox node" >&2
   exit 127
 fi
-rm -rf "$work"
-mkdir -p "$work"
 "$sevenzip" x -y "$archive" "-o$work"
 iso="$(find "$work" -type f -iname '*.iso' | sort | head -n 1)"
 if [ -z "$iso" ]; then
   echo "no ISO file found after extracting $archive" >&2
   exit 1
 fi
-tmp="${dst}.tmp"
-mv "$iso" "$tmp"
-mv "$tmp" "$dst"
-rm -rf "$work"
-`, shellSingleQuote(archivePath), shellSingleQuote(finalISOPath))
+test -s "$iso"
+if [ -n %s ]; then
+  sha256sum < "$iso" > "$work/digest"
+  mv -f "$work/digest" "$dst.sha256"
+fi
+mv -f "$iso" "$dst"
+`, shellSingleQuote(archivePath), shellSingleQuote(finalISOPath), shellSingleQuote(digest))
 	output, err := p.sshClient.ExecuteViaTempScript(extractScript, nil, 2*time.Hour)
 	if err != nil {
 		return "", "", fmt.Errorf("解压安装镜像失败: %s: %w", utils.TruncateString(output, 300), err)
 	}
 	return finalISOPath, finalISOFileName, nil
+}
+
+// Built-in macOS installers are large partitioned images. Only trust a
+// cached extraction with a matching hash from a verified archive.
+func (p *ProxmoxProvider) validInstallerCache(file, digest string, archive bool) bool {
+	if digest == "" && !archive {
+		return p.isRemoteFileValid(file)
+	}
+	cmd := "f=" + shellSingleQuote(file) + `; test -s "$f" || exit 1; `
+	if archive {
+		cmd += `test "$(od -An -N6 -tx1 "$f" | tr -d '[:space:]')" = 377abcaf271c || exit 1; `
+	}
+	if digest != "" {
+		if archive {
+			cmd += "expected=" + shellSingleQuote(digest) + "; "
+		} else {
+			cmd += `read -r expected unused < "$f.sha256" || exit 1; `
+		}
+		cmd += `actual=$(sha256sum < "$f") && test "${actual%% *}" = "$expected"`
+	}
+	_, err := p.sshClient.ExecuteWithTimeout(cmd, 30*time.Minute)
+	return err == nil
 }
 
 func proxmoxInstallerFileNames(imageName, imageURL, architecture string) (string, string) {

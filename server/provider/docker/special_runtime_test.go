@@ -2,6 +2,9 @@ package docker
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -143,5 +146,31 @@ func TestMobileRollbackPreservesOtherCreateAttempts(t *testing.T) {
 	d.rollbackMobileCreate(provider.InstanceConfig{Name: "phone", ContainerCreateToken: "ours"}, "android")
 	if len(e.commands) != 5 || !strings.Contains(e.commands[4], "rm -f 'def'") || strings.Contains(strings.Join(e.commands, "\n"), "rm -f 'abc'") {
 		t.Fatalf("rollback: %v", e.commands)
+	}
+}
+
+func TestViewerStartsAfterADBIsConnected(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"adb": `echo "$*" >> "$TRACE"
+case "$1" in
+connect) exit 0;;
+-s) if [ -f "$TRACE.tried" ]; then echo device; else touch "$TRACE.tried";echo offline;fi;;
+esac`,
+		"sleep": "exit 0",
+		"npm":   `echo "$*" >> "$TRACE"`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := exec.Command("sh", "-c", redroidViewerEntrypoint)
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TRACE="+filepath.Join(dir, "trace"))
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	body, err := os.ReadFile(filepath.Join(dir, "trace"))
+	if err != nil || string(body) != strings.Repeat("connect 127.0.0.1:5555\n-s 127.0.0.1:5555 get-state\n", 2)+"start\n" {
+		t.Fatalf("unexpected launch order: %q (%v)", body, err)
 	}
 }

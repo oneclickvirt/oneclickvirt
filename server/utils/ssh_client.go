@@ -408,12 +408,21 @@ func (c *SSHClient) newSession() (*ssh.Session, error) {
 }
 
 func (c *SSHClient) Dial(network, address string) (net.Conn, error) {
+	return c.DialContext(context.Background(), network, address)
+}
+
+// DialContext bounds creation of an SSH direct-tcpip channel. A cancelled
+// dial never retires the shared transport or a different active channel.
+func (c *SSHClient) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	endUse, err := c.beginUse()
 	if err != nil {
 		return nil, err
 	}
 	if !c.IsHealthy() {
-		if err := c.Reconnect(); err != nil {
+		if err := c.ReconnectContext(ctx); err != nil {
 			endUse()
 			return nil, err
 		}
@@ -426,7 +435,7 @@ func (c *SSHClient) Dial(network, address string) (net.Conn, error) {
 	if network == "" {
 		network = "tcp"
 	}
-	conn, err := client.Dial(network, address)
+	conn, err := client.DialContext(ctx, network, address)
 	if err != nil {
 		endUse()
 		return nil, err

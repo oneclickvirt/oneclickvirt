@@ -424,18 +424,18 @@ func CheckProviderName(c *gin.Context) {
 		return
 	}
 
-	excludeIdStr := c.Query("excludeId")
-	var excludeId *uint
-	if excludeIdStr != "" {
-		id, err := strconv.ParseUint(excludeIdStr, 10, 32)
+	excludeIDStr := c.Query("excludeId")
+	var excludeID *uint
+	if excludeIDStr != "" {
+		id, err := strconv.ParseUint(excludeIDStr, 10, 32)
 		if err == nil {
 			uid := uint(id)
-			excludeId = &uid
+			excludeID = &uid
 		}
 	}
 
 	providerService := adminProvider.NewService()
-	exists, err := providerService.CheckProviderNameExists(name, excludeId)
+	exists, err := providerService.CheckProviderNameExists(name, excludeID)
 	if err != nil {
 		global.APP_LOG.Error("检查Provider名称失败", zap.Error(err))
 		common.ResponseWithError(c, common.ClassifyError(err))
@@ -478,18 +478,18 @@ func CheckProviderEndpoint(c *gin.Context) {
 		return
 	}
 
-	excludeIdStr := c.Query("excludeId")
-	var excludeId *uint
-	if excludeIdStr != "" {
-		id, err := strconv.ParseUint(excludeIdStr, 10, 32)
+	excludeIDStr := c.Query("excludeId")
+	var excludeID *uint
+	if excludeIDStr != "" {
+		id, err := strconv.ParseUint(excludeIDStr, 10, 32)
 		if err == nil {
 			uid := uint(id)
-			excludeId = &uid
+			excludeID = &uid
 		}
 	}
 
 	providerService := adminProvider.NewService()
-	exists, err := providerService.CheckProviderEndpointExists(endpoint, sshPort, excludeId)
+	exists, err := providerService.CheckProviderEndpointExists(endpoint, sshPort, excludeID)
 	if err != nil {
 		global.APP_LOG.Error("检查Provider SSH地址失败", zap.Error(err))
 		common.ResponseWithError(c, common.ClassifyError(err))

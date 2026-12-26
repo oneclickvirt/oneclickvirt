@@ -241,8 +241,7 @@ func probeSPICEWebsockify(target consoleTarget) (bool, string) {
 	if err != nil {
 		return false, err.Error()
 	}
-	defer cleanup()
-	_ = conn.SetDeadline(time.Now().Add(spiceHealthProbeTimeout))
+	defer boundConsoleProbe(conn, cleanup, spiceHealthProbeTimeout)()
 	if _, err := fmt.Fprint(conn, "GET /spice_auto.html HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"); err != nil {
 		return false, "请求 SPICE 健康资源失败: " + err.Error()
 	}
@@ -289,7 +288,13 @@ func openConsoleConnWithTimeout(target consoleTarget, timeout time.Duration) (ne
 			cleanup()
 			return nil, nil, fmt.Errorf("SSH 控制台传输初始化失败")
 		}
-		conn, err := client.Dial("tcp", address)
+		dialCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		conn, err := client.DialContext(dialCtx, "tcp", address)
+		if err != nil {
+			cleanup()
+			return nil, nil, err
+		}
 		return conn, func() {
 			if conn != nil {
 				_ = conn.Close()

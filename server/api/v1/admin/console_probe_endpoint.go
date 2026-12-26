@@ -358,13 +358,24 @@ func probeConsoleEndpointProtocol(target consoleTarget) (string, string) {
 	return "", "端口未返回受支持的 VNC、RDP、SPICE、SSH 或 Telnet 协议握手"
 }
 
+// SSH direct-tcpip channels do not implement SetDeadline. Close the
+// probe and its dedicated transport on timeout, including on silent peers.
+// Interactive connections must never use this short-lived timer.
+func boundConsoleProbe(conn net.Conn, cleanup func(), timeout time.Duration) func() {
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err == nil {
+		return cleanup
+	}
+	closeOnce := sync.OnceFunc(cleanup)
+	timer := time.AfterFunc(timeout, closeOnce)
+	return func() { timer.Stop(); closeOnce() }
+}
+
 func probeConsoleServerGreeting(target consoleTarget) (string, string) {
 	conn, cleanup, err := openConsoleConnWithTimeout(target, consoleGreetingProbeTimeout)
 	if err != nil {
 		return "", err.Error()
 	}
-	defer cleanup()
-	_ = conn.SetDeadline(time.Now().Add(consoleGreetingProbeTimeout))
+	defer boundConsoleProbe(conn, cleanup, consoleGreetingProbeTimeout)()
 	buffer := make([]byte, 256)
 	count, err := conn.Read(buffer)
 	if count > 0 {
@@ -397,8 +408,7 @@ func probeConsoleTargetProtocol(protocol string, target consoleTarget, timeout t
 	if err != nil {
 		return false, err.Error()
 	}
-	defer cleanup()
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	defer boundConsoleProbe(conn, cleanup, timeout)()
 	return probeNativeConsoleConn(protocol, conn)
 }
 
@@ -482,8 +492,7 @@ func probeVNCVersion(target consoleTarget) (bool, string) {
 	if err != nil {
 		return false, err.Error()
 	}
-	defer cleanup()
-	_ = conn.SetDeadline(time.Now().Add(consoleEndpointProbeTimeout))
+	defer boundConsoleProbe(conn, cleanup, consoleEndpointProbeTimeout)()
 	return probeRFBVersion(conn)
 }
 

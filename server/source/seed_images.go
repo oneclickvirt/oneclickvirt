@@ -339,6 +339,10 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 
 		imageStatus := defaultSystemImageStatus(imageInfo.ProviderType, imageInfo.InstanceType, imageInfo.OSType)
 		minMemoryMB, minDiskMB := getMinHardwareRequirements(imageInfo.OSType, imageInfo.InstanceType)
+		if profile, ok := utils.GuestProfileForImage(imageInfo.OSType, imageInfo.InstanceType, imageInfo.Name, imageInfo.URL); ok {
+			minMemoryMB = max(minMemoryMB, int(profile.MinMemoryMB))
+			minDiskMB = max(minDiskMB, int(profile.MinDiskMB))
+		}
 		useCDN := isGitHubURL(imageInfo.URL)
 
 		baseImage := system.SystemImage{
@@ -724,6 +728,12 @@ func parseProxmoxInstallerImageURL(imageURL string) *ImageInfo {
 	if fileName == "" || fileName == "." || fileName == "/" {
 		return nil
 	}
+	// Do not seed OpenCore as a separate OS or present 32-bit Android
+	// media as amd64 when an older catalogue is still cached by a CDN.
+	lowerFile := strings.ToLower(fileName)
+	if lowerFile == "opencore.iso" || strings.HasPrefix(lowerFile, "android-x86-") && !strings.HasPrefix(lowerFile, "android-x86-64-") {
+		return nil
+	}
 	imageName := installerImageNameFromFile(fileName)
 
 	switch {
@@ -815,6 +825,9 @@ func extractWindowsVersionFromFilename(fileName string) string {
 }
 
 func extractInstallerVersionFromFilename(fileName string) string {
+	if strings.EqualFold(fileName, "android-x86_64-9.0-r2-k49.iso") {
+		return "9.0-r2-k49"
+	}
 	name := strings.TrimSuffix(strings.ToLower(fileName), ".iso.7z")
 	name = strings.TrimSuffix(name, ".iso")
 	name = strings.NewReplacer("x86_64", "", "x86-64", "", "amd64", "", "x86", "").Replace(name)

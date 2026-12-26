@@ -158,14 +158,14 @@ func FormatBytesFloat(bytes float64) string {
 // FormatMB 格式化MB数显示
 func FormatMB(mb float64) string {
 	const (
-		GB_IN_MB = 1024
-		TB_IN_MB = 1024 * 1024
+		mbPerGB = 1024
+		mbPerTB = 1024 * 1024
 	)
 
-	if mb >= TB_IN_MB {
-		return fmt.Sprintf("%.2f TB", mb/TB_IN_MB)
-	} else if mb >= GB_IN_MB {
-		return fmt.Sprintf("%.2f GB", mb/GB_IN_MB)
+	if mb >= mbPerTB {
+		return fmt.Sprintf("%.2f TB", mb/mbPerTB)
+	} else if mb >= mbPerGB {
+		return fmt.Sprintf("%.2f GB", mb/mbPerGB)
 	} else if mb >= 1 {
 		return fmt.Sprintf("%.2f MB", mb)
 	}

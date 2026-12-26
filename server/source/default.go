@@ -706,7 +706,7 @@ https://github.com/oneclickvirt/macos/releases/download/images/ventura.iso.7z
 https://github.com/oneclickvirt/macos/releases/download/images/sonoma.iso.7z
 https://github.com/oneclickvirt/macos/releases/download/images/sequoia.iso.7z
 https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download
-https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/android-x86_64-9.0-rc2.iso
+https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2-k49.iso/download
 https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-gapps-20241012.iso/download
 docker://spiritlhl/wds:10
 docker://spiritlhl/wds:2019

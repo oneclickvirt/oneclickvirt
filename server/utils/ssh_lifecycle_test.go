@@ -1,6 +1,9 @@
 package utils
 
 import (
+	"context"
+	"errors"
+	"net"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -98,5 +101,33 @@ func TestSSHRetiredTransportWaitsForAllActiveLeases(t *testing.T) {
 	client.endUse()
 	if got := transport.closes.Load(); got != 1 {
 		t.Fatalf("retired transport close count = %d, want 1 after final lease", got)
+	}
+}
+
+type stalledSSHChannel struct{ *lifecycleSSHTransport }
+
+func (s *stalledSSHChannel) OpenChannel(string, []byte) (ssh.Channel, <-chan *ssh.Request, error) {
+	s.opens.Add(1)
+	<-s.done
+	return nil, nil, net.ErrClosed
+}
+func TestSSHTunnelChannelOpenDeadline(t *testing.T) {
+	tr := &stalledSSHChannel{&lifecycleSSHTransport{done: make(chan struct{})}}
+	client := &SSHClient{client: &ssh.Client{Conn: tr}}
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := client.DialContext(ctx, "tcp", "127.0.0.1:18000"); done <- err }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("SSH channel ignored deadline")
+	}
+	if !client.IsHealthy() || client.activeUses != 0 || tr.opens.Load() != 1 {
+		t.Fatal("cancelled channel left an active lease or closed the shared transport")
 	}
 }

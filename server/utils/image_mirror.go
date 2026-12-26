@@ -7,9 +7,31 @@ import (
 	"strings"
 )
 
-// ImageMirrorURL maps a oneclickvirt GitHub Release image to the canonical
-// public mirror path. Unknown URLs return an empty string so callers retain
-// their existing CDN/upstream behavior.
+// These are the SHA-256 object IDs of the published installer archives.
+// CNB raw URLs return Git LFS pointers, not the archives themselves.
+const macOSReleasePrefix = "https://github.com/oneclickvirt/macos/releases/download/images/"
+
+var macOSInstallerDigests = map[string]string{
+	"high-sierra.iso.7z": "81ae1e766f12f94a283ee51a2b3a0c274ce31b578acdce7eddd22c5ff8cd045e",
+	"mojave.iso.7z":      "4145b12588e14c933ad0d3e527b4e1f701b882d505d9dae463349f5062f7b6b1",
+	"catalina.iso.7z":    "660078c8a258c8bcde62c49897e5415751f5a17d30d40749a06ae81dc9b1c424",
+	"big-sur.iso.7z":     "e15404924199bcf92c6421980a74ad5fdde1dd18a83551726648bd0a1417133a",
+	"monterey.iso.7z":    "520f9e35fb4981bc171945d398f4587f780ab2f8dbfb4bf3a9463b2401ccb148",
+	"ventura.iso.7z":     "5f735c627d352f0677b6594e3e5f783467a35e34512fc8c6ae31349fce0c9677",
+	"sonoma.iso.7z":      "b35ff92067171d72519df05a066d3494b7fdb0eac1603b0a8803c98716707e9c",
+	"sequoia.iso.7z":     "f22ad0a9eba713645b566fd6a45f55a0daf9f481e6872cca2407856c6fd33b45",
+}
+
+// MacOSInstallerSHA256 only recognizes exact built-in releases. Callers may
+// prepend a configured CDN to the full original URL.
+func MacOSInstallerSHA256(raw string) string {
+	prefix, asset, found := strings.Cut(raw, macOSReleasePrefix)
+	if !found || (prefix != "" && !strings.HasSuffix(prefix, "/")) {
+		return ""
+	}
+	return macOSInstallerDigests[asset]
+}
+
 func imageMirrorBaseURL() string {
 	base := strings.TrimRight(strings.TrimSpace(os.Getenv("ONECLICKVIRT_IMAGE_MIRROR_URL")), "/")
 	if base == "" {
@@ -69,6 +91,14 @@ func ImageMirrorURL(originalURL string) string {
 
 	root := ""
 	switch repo {
+	case "macos":
+		if MacOSInstallerSHA256(originalURL) == "" {
+			return ""
+		}
+		if asset == "big-sur.iso.7z" {
+			asset = "big‑sur.iso.7z"
+		} // Upstream uses U+2011.
+		return base + "/pve/kvm/macos/amd64/" + url.PathEscape(asset)
 	case "pve_kvm_images", "kvm_images":
 		root = "pve/kvm"
 	case "pve_lxc_images", "lxc_amd64_images", "lxc_arm_images":
@@ -121,6 +151,9 @@ func ImageDownloadCandidates(originalURL string, fallbacks ...string) []string {
 		result = append(result, value)
 	}
 	appendURL(ImageMirrorURL(originalURL))
+	if digest := MacOSInstallerSHA256(originalURL); digest != "" {
+		appendURL("https://cnb.cool/oneclickvirt/template/-/lfs/" + digest)
+	}
 	for _, fallback := range fallbacks {
 		appendURL(fallback)
 	}

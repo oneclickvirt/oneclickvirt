@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -115,8 +116,13 @@ func isViewerAsset(r *http.Request) bool {
 	if r.Method != http.MethodGet || r.Header.Get("Upgrade") != "" || r.ContentLength != 0 {
 		return false
 	}
+	// The ticket landing page is static too. A fresh SSH handshake can
+	// fail before any headers arrive, especially after the idle lease closes.
+	if r.URL.RawQuery == "" && strings.HasSuffix(r.URL.Path, "/") {
+		return true
+	}
 	switch strings.ToLower(path.Ext(r.URL.Path)) {
-	case ".js", ".mjs", ".css", ".svg", ".png", ".woff", ".woff2", ".ico":
+	case ".html", ".js", ".mjs", ".css", ".svg", ".png", ".woff", ".woff2", ".ico":
 		return true
 	}
 	return false
@@ -165,6 +171,15 @@ func serveViewer(c *gin.Context, base *url.URL, transport http.RoundTripper, isI
 			response.Header.Del("Clear-Site-Data")
 			response.Header.Set("Cache-Control", "private, no-store")
 			response.Header.Set("Referrer-Policy", "no-referrer")
+			if isIDroid && c.Param("path") == "/stream.mjpg" && response.StatusCode == http.StatusOK {
+				mediaType, params, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+				if mediaType == "multipart/x-mixed-replace" && params["boundary"] == "frame" && response.Header.Get("Content-Encoding") == "" {
+					response.Body = &idroidStream{ReadCloser: response.Body, source: bufio.NewReader(response.Body)}
+					response.ContentLength = -1
+					response.Header.Del("Content-Length")
+					response.Header.Set("X-Accel-Buffering", "no")
+				}
+			}
 			if isIDroid && (c.Param("path") == "/" || c.Param("path") == "/index.html") && response.StatusCode == http.StatusOK {
 				return rewriteIDroidPanel(response)
 			}
@@ -215,7 +230,7 @@ type viewerSSH struct {
 	idle   *time.Timer
 }
 
-func (s *viewerSSH) dial(target consoleTarget, address string) (net.Conn, error) {
+func (s *viewerSSH) dial(ctx context.Context, target consoleTarget, address string) (net.Conn, error) {
 	s.mu.Lock()
 	if s.idle != nil {
 		s.idle.Stop()
@@ -255,9 +270,24 @@ func (s *viewerSSH) dial(target consoleTarget, address string) (net.Conn, error)
 			})
 		}
 	}
-	conn, err := client.Dial("tcp", address)
+	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := client.DialContext(dialCtx, "tcp", address)
 	if err != nil {
 		release()
+		// Discard an idle, stalled transport before a safe GET retry. Never
+		// close a stream that is still being used by another viewer request.
+		if dialCtx.Err() != nil {
+			s.mu.Lock()
+			discard := s.client == client && s.refs == 0
+			if discard {
+				s.client = nil
+			}
+			s.mu.Unlock()
+			if discard {
+				_ = client.Close()
+			}
+		}
 		return nil, err
 	}
 	return &cleanupWebConsoleConn{Conn: conn, cleanup: release}, nil
@@ -324,7 +354,7 @@ func webConsoleTransport(target consoleTarget) (*http.Transport, error) {
 			if target.webSSH == nil {
 				return nil, fmt.Errorf("SSH Web 控制台会话缺失")
 			}
-			return target.webSSH.dial(target, address)
+			return target.webSSH.dial(ctx, target, address)
 		default:
 			return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", address)
 		}
@@ -340,4 +370,64 @@ func webConsoleTransport(target consoleTarget) (*http.Transport, error) {
 		ResponseHeaderTimeout: 30 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 	}, nil
+}
+
+// iDroid sends the next part header only when the screen changes. Chromium
+// waits for it to display the JPEG. Emit the next JPEG header after
+// each complete frame and consume its upstream copy on the next read.
+type idroidStream struct {
+	io.ReadCloser
+	source       *bufio.Reader
+	part         io.Reader
+	sentBoundary bool
+	passthrough  bool
+}
+
+func (s *idroidStream) Read(p []byte) (int, error) {
+	const boundary = "--frame\r\n"
+	const mimeHeader = boundary + "Content-Type: image/jpeg\r\n"
+	const next = mimeHeader + "\r\n"
+	const prefix = mimeHeader + "Content-Length: "
+	for {
+		if s.part != nil {
+			n, err := s.part.Read(p)
+			if err != io.EOF || s.passthrough {
+				return n, err
+			}
+			s.part = nil
+			if n > 0 {
+				return n, nil
+			}
+		}
+		// Read only the short, bounded header. Never buffer the image.
+		header := ""
+		for i := 0; i < 4; i++ {
+			line, err := s.source.ReadSlice('\n')
+			if len(line) == 0 && header == "" {
+				return 0, err
+			}
+			header += string(line)
+			if err != nil || string(line) == "\r\n" || (i == 0 && header != boundary) {
+				break
+			}
+		}
+		if s.sentBoundary && strings.HasPrefix(header, "--frame--") {
+			return 0, io.EOF
+		}
+		value, ok := strings.CutPrefix(header, prefix)
+		length, complete := strings.CutSuffix(value, "\r\n\r\n")
+		size, err := strconv.ParseUint(length, 10, 32)
+		if !ok || !complete || err != nil || size == 0 {
+			// An upstream format change should not prevent playback.
+			s.part = io.MultiReader(strings.NewReader(header), s.source)
+			s.passthrough = true
+			continue
+		}
+		header = ""
+		if !s.sentBoundary {
+			header = next
+			s.sentBoundary = true
+		}
+		s.part = io.MultiReader(strings.NewReader(header), io.LimitReader(s.source, int64(size)+2), strings.NewReader(next))
+	}
 }

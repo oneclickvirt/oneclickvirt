@@ -2,6 +2,8 @@ package utils
 
 import (
 	"context"
+	"crypto/sha256"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -142,5 +144,51 @@ func TestBuildRemoteDownloadScriptSwitchesSourceBeforeRetrying(t *testing.T) {
 	}
 	if data, err := os.ReadFile(marker); err != nil || strings.TrimSpace(string(data)) != "TEMP_SCRIPT_OK" {
 		t.Fatalf("success marker = %q, err=%v", data, err)
+	}
+}
+
+func TestArchiveDownloadSkipsPointersAndInvalidHashes(t *testing.T) {
+	if _, e := exec.LookPath("sha256sum"); e != nil {
+		t.Skip("needs sha256sum")
+	}
+	dir := t.TempDir()
+	dst := filepath.Join(dir, "installer.iso.7z")
+	valid := []byte("7z\xbc\xaf\x27\x1cfixture")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/pointer":
+			_, _ = w.Write([]byte("version https://git-lfs.github.com/spec/v1\noid sha256:dummy"))
+		case "/html":
+			_, _ = w.Write([]byte("<html>error</html>"))
+		case "/wrong":
+			_, _ = w.Write(append(valid, '!'))
+		default:
+			_, _ = w.Write(valid)
+		}
+	}))
+	defer srv.Close()
+	for _, pin := range []bool{false, true} {
+		urls := []string{srv.URL + "/pointer", srv.URL + "/html"}
+		if pin {
+			urls = append(urls, srv.URL+"/wrong")
+		}
+		urls = append(urls, srv.URL+"/valid")
+		script := BuildRemoteDownloadScriptWithFallback(urls, dst+".tmp", dst)
+		if pin {
+			real := MacOSInstallerSHA256(macOSReleasePrefix + "sonoma.iso.7z")
+			script = BuildRemoteDownloadScriptWithFallback(append(urls, macOSReleasePrefix+"sonoma.iso.7z"), dst+".tmp", dst)
+			script = strings.ReplaceAll(script, macOSReleasePrefix+"sonoma.iso.7z", srv.URL+"/wrong")
+			script = strings.ReplaceAll(script, real, fmt.Sprintf("%x", sha256.Sum256(valid)))
+		}
+		cmd := exec.Command("sh")
+		cmd.Stdin = strings.NewReader(script)
+		cmd.Env = append(os.Environ(), "MARKER_FILE="+dst+".marker", "NO_PROXY=127.0.0.1")
+		out, e := cmd.CombinedOutput()
+		if e != nil || !strings.Contains(string(out), "HTML/error page") || pin && !strings.Contains(string(out), "SHA-256 mismatch") {
+			t.Fatalf("%v: %s", e, out)
+		}
+		if got, e := os.ReadFile(dst); e != nil || string(got) != string(valid) {
+			t.Fatalf("invalid archive %q %v", got, e)
+		}
 	}
 }

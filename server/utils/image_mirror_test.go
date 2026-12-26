@@ -53,3 +53,29 @@ func TestImageDownloadCandidatesPreserveFallbackOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestMacOSPinnedInstallerFallbacks(t *testing.T) {
+	t.Setenv("ONECLICKVIRT_IMAGE_MIRROR_URL", "https://mirror.test")
+	t.Setenv("ONECLICKVIRT_IMAGE_MIRROR_DISABLE", "")
+	for _, name := range []string{"high-sierra", "mojave", "catalina", "big-sur", "monterey", "ventura", "sonoma", "sequoia"} {
+		original := macOSReleasePrefix + name + ".iso.7z"
+		cdn := "https://cdn.test/" + original
+		digest := MacOSInstallerSHA256(original)
+		if len(digest) != 64 || MacOSInstallerSHA256(cdn) != digest {
+			t.Fatalf("missing LFS digest for %s", name)
+		}
+		asset := name
+		if name == "big-sur" {
+			asset = "big%E2%80%91sur"
+		}
+		got := ImageDownloadCandidates(original, cdn)
+		if len(got) != 4 || got[0] != "https://mirror.test/pve/kvm/macos/amd64/"+asset+".iso.7z" || got[1] != "https://cnb.cool/oneclickvirt/template/-/lfs/"+digest || got[2] != cdn || got[3] != original {
+			t.Fatalf("unexpected fallback sequence: %q", got)
+		}
+	}
+	for _, u := range []string{macOSReleasePrefix + "unknown.iso.7z", "https://github.com/oneclickvirt/macos/releases/download/staging/sonoma.iso.7z", "https://example.org/sonoma.iso.7z"} {
+		if got := ImageDownloadCandidates(u); len(got) != 1 || got[0] != u {
+			t.Fatalf("unexpected mapping for %s: %v", u, got)
+		}
+	}
+}

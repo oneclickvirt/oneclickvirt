@@ -14,7 +14,8 @@ func seededImageURLReplacements() map[string]string {
 	manual := "https://github.com/oneclickvirt/kvm_images/releases/download/"
 	pve := "https://github.com/oneclickvirt/pve_kvm_images/releases/download/"
 	replacements := map[string]string{
-		"https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/android-x86_64-9.0-r2.iso": "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download",
+		"https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/android-x86_64-9.0-r2-k49.iso": "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2-k49.iso/download",
+		"https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/android-x86_64-9.0-r2.iso":     "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download",
 	}
 	for name, target := range map[string]string{
 		"debian11": "v2.0/debian11", "debian12": "v2.0/debian12",
@@ -53,7 +54,10 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 	broken := "https://github.com/oneclickvirt/kvm_images/releases/download/centos8-stream/centos8-stream.qcow2"
 	return db.Transaction(func(tx *gorm.DB) error {
 		var images []system.SystemImage
-		if err := tx.Where("created_by IS NULL AND (url LIKE ? OR url = ?)", "https://github.com/oneclickvirt/%/releases/download/%", "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/android-x86_64-9.0-r2.iso").Find(&images).Error; err != nil {
+		if err := repairMobileRuntimeDefaults(tx, desired); err != nil {
+			return err
+		}
+		if err := tx.Where("created_by IS NULL AND (url LIKE ? OR url LIKE ? OR url = ?)", "https://github.com/oneclickvirt/%/releases/download/%", "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/%", oldOpenCoreImageURL).Find(&images).Error; err != nil {
 			return err
 		}
 		for _, image := range images {
@@ -70,8 +74,8 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				if parsed != nil && strings.EqualFold(image.OSType, parsed.OSType) {
 					updates["os_version"] = parsed.OSVersion
 				}
-			} else if image.URL == broken && image.Status == "active" {
-				// There is no corresponding manual CentOS Stream 8 release.
+			} else if (image.URL == broken || image.URL == oldOpenCoreImageURL || strings.HasPrefix(image.URL, "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/android-x86")) && image.Status == "active" {
+				// Keep history for retired media without a matching release.
 				updates["status"] = "inactive"
 			}
 			// Older parsers split x86_64 into x86 + 64 and treated some VM
@@ -97,4 +101,33 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 		}
 		return nil
 	})
+}
+
+const oldOpenCoreImageURL = "https://github.com/oneclickvirt/macos/raw/refs/heads/main/EFI/opencore.iso"
+
+// Correct only untouched, system-created records matching the original seed
+// identity and old defaults. An explicit admin edit must survive every sync.
+func repairMobileRuntimeDefaults(tx *gorm.DB, desired []system.SystemImage) error {
+	for _, seed := range desired {
+		var oldMemory, oldDisk int
+		change := map[string]any{}
+		switch seed.URL {
+		case "docker://ghcr.io/tiann/idroid:latest":
+			oldMemory, oldDisk = 8192, 40960
+			change["status"] = seed.Status
+		case "docker://budtmo/docker-android:emulator_14.0":
+			oldMemory, oldDisk = 2048, 15360
+			change["min_memory_mb"], change["min_disk_mb"] = seed.MinMemoryMB, seed.MinDiskMB
+		default:
+			continue
+		}
+		if err := tx.Model(&system.SystemImage{}).
+			Where("created_by IS NULL AND created_at = updated_at AND status = ? AND instance_type = ?", "inactive", "container").
+			Where("provider_type = ? AND architecture = ? AND os_type = ? AND os_version = ?", seed.ProviderType, seed.Architecture, seed.OSType, seed.OSVersion).
+			Where("name = ? AND url = ? AND min_memory_mb = ? AND min_disk_mb = ?", seed.Name, seed.URL, oldMemory, oldDisk).
+			Updates(change).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

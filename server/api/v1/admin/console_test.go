@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"bufio"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -632,7 +634,8 @@ func TestViewerRetryOnlyStaticAsset(t *testing.T) {
 		method, path, upgrade string
 		calls                 int
 	}{
-		{"GET", "/app/ui.js", "", 2}, {"POST", "/api/touch", "", 1}, {"GET", "/stream.mjpg", "", 1}, {"GET", "/app/ui.js", "websocket", 1},
+		{"GET", "/app/ui.js", "", 2}, {"GET", "/console/web/ticket/", "", 2}, {"GET", "/", "websocket", 1},
+		{"GET", "/?action=multiplex", "", 1}, {"GET", "/index.html", "", 2}, {"POST", "/api/touch", "", 1}, {"GET", "/stream.mjpg", "", 1}, {"GET", "/app/ui.js", "websocket", 1},
 	} {
 		calls := 0
 		tr := viewerAssetTransport{viewerTestTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, net.ErrClosed })}
@@ -642,5 +645,38 @@ func TestViewerRetryOnlyStaticAsset(t *testing.T) {
 		if calls != tc.calls {
 			t.Errorf("%s %s: got %d calls", tc.method, tc.path, calls)
 		}
+	}
+}
+
+func TestIDroidDisplaysStaticFrameWithoutWaitingForMotion(t *testing.T) {
+	a, b := net.Pipe()
+	defer a.Close()
+	defer b.Close()
+	_ = a.SetDeadline(time.Now().Add(2 * time.Second))
+	_ = b.SetDeadline(time.Now().Add(2 * time.Second))
+	stream := &idroidStream{ReadCloser: a, source: bufio.NewReader(a)}
+	const separator = "--frame\r\n"
+	const header = "Content-Type: image/jpeg\r\nContent-Length: 4\r\n\r\n"
+	for i, content := range []string{"abcd", "efgh"} {
+		part := header + content + "\r\n"
+		go func() { _, _ = io.WriteString(b, separator+part) }()
+		const next = separator + "Content-Type: image/jpeg\r\n\r\n"
+		want := content + "\r\n" + next
+		if i == 0 {
+			want = next + want
+		}
+		buf := make([]byte, len(want))
+		if _, err := io.ReadFull(stream, buf); err != nil || string(buf) != want {
+			t.Fatalf("frame %d: %q %v", i, buf, err)
+		}
+	}
+}
+
+func TestIDroidLeavesUnknownStreamFormatIntact(t *testing.T) {
+	const payload = "--frame\r\nContent-Type: image/jpeg\r\n\r\nJPEG\r\n--frame--\r\n"
+	input := io.NopCloser(strings.NewReader(payload))
+	stream := &idroidStream{ReadCloser: input, source: bufio.NewReader(input)}
+	if b, err := io.ReadAll(stream); err != nil || string(b) != payload {
+		t.Fatalf("response = %q, err=%v", b, err)
 	}
 }

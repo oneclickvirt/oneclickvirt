@@ -356,6 +356,19 @@ func androidWebContainerName(instanceName string) string {
 	return "ocv-viewer-" + strings.Trim(instanceName, "-")
 }
 
+// Start the device tracker only once ADB has a single connected device.
+// Racing the first adb connect with npm's discovery can start two scrcpy
+// servers for the same device, both trying to bind the same port.
+const redroidViewerEntrypoint = `for n in $(seq 1 90); do
+  adb connect 127.0.0.1:5555 >/dev/null 2>&1
+  if adb -s 127.0.0.1:5555 get-state 2>/dev/null | grep -qx device; then
+    exec npm start
+  fi
+  sleep 2
+done
+echo "ReDroid ADB unavailable after 90 attempts" >&2
+exit 1`
+
 func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, adbPort, webPort int) error {
 	if strings.EqualFold(strings.TrimSpace(config.Metadata["disable_web_console"]), "true") {
 		return fmt.Errorf("已显式禁用 Android Web Console")
@@ -381,7 +394,7 @@ func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, 
 		parentLabel,
 		shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken),
 		shellSingleQuote(webImage),
-		shellSingleQuote("(for n in $(seq 1 90); do adb connect 127.0.0.1:5555 >/dev/null 2>&1; adb get-state 2>/dev/null | grep -qx device && exit 0; sleep 2; done) & exec npm start"),
+		shellSingleQuote(redroidViewerEntrypoint),
 	)
 	output, err := d.sshClient.ExecuteWithTimeout(command, 10*time.Minute)
 	if err != nil {

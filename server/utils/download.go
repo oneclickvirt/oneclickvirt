@@ -34,11 +34,15 @@ func BuildRemoteDownloadScriptWithFallback(urls []string, tmpPath, dstPath strin
 		candidates = []string{""}
 	}
 	var candidateShell strings.Builder
+	var expectedSHA256 string
 	for index, candidate := range candidates {
 		if index > 0 {
 			candidateShell.WriteByte(' ')
 		}
 		candidateShell.WriteString(ShellSingleQuote(candidate))
+		if digest := MacOSInstallerSHA256(candidate); digest != "" {
+			expectedSHA256 = digest
+		}
 	}
 
 	return fmt.Sprintf(`#!/bin/sh
@@ -49,6 +53,7 @@ export PATH=%s${PATH:+:$PATH}
 	 tmp_base=%s
 	 dst=%s
 mirror_prefix=%s
+expected_sha256=%s
 
 log() {
   printf '[download] %%s\n' "$*" >&2
@@ -104,6 +109,9 @@ for pass in quick recovery; do
     connect_timeout=${DUFS_FALLBACK_CONNECT_TIMEOUT:-8}
     idle_timeout=${DUFS_FALLBACK_IDLE_TIMEOUT:-20}
     retries=0 max_time=900
+    # The largest pinned installers exceed 15 GB. The caller still bounds
+    # the overall attempt and curl aborts stalled transfers.
+    if [ -n "$expected_sha256" ]; then max_time=14400; fi
     methods='curl-any wget-any'
     if [ "$pass" = recovery ]; then
       retries=1
@@ -151,7 +159,22 @@ for pass in quick recovery; do
         last_rc=22
         continue
       fi
+      if [ -n "$expected_sha256" ]; then
+        if ! printf '%%s  %%s\n' "$expected_sha256" "$tmp" | sha256sum -c - >/dev/null; then
+          log "installer archive SHA-256 mismatch"
+          rm -f "$tmp"
+          last_rc=1
+          continue
+        fi
+      fi
       case "$dst" in
+        *.7z)
+          if [ "$(od -An -N6 -tx1 "$tmp" | tr -d '[:space:]')" != 377abcaf271c ]; then
+            log "not a 7z archive"
+            last_rc=1
+            rm -f "$tmp"
+            continue
+          fi ;;
         *.tar.gz|*.tgz) gzip -t "$tmp" || { last_rc=$?; rm -f "$tmp"; continue; } ;;
         *.tar) tar -tf "$tmp" >/dev/null || { last_rc=$?; rm -f "$tmp"; continue; } ;;
         *.zip) if command -v unzip >/dev/null 2>&1; then unzip -t "$tmp" >/dev/null || { last_rc=$?; rm -f "$tmp"; continue; }; fi ;;
@@ -166,5 +189,5 @@ done
 
 log "all download URLs and methods failed"
 exit "$last_rc"
-`, shellQuote(StandardExtendedPath), ShellSingleQuote(tmpPath), ShellSingleQuote(dstPath), ShellSingleQuote(imageMirrorBaseURL()+"/"), candidateShell.String())
+`, shellQuote(StandardExtendedPath), ShellSingleQuote(tmpPath), ShellSingleQuote(dstPath), ShellSingleQuote(imageMirrorBaseURL()+"/"), ShellSingleQuote(expectedSHA256), candidateShell.String())
 }

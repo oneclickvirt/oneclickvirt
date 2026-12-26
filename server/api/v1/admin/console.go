@@ -162,6 +162,7 @@ func parseJSONNumber(value interface{}) int {
 }
 
 type discoveredConsole struct {
+	webManaged     bool
 	protocol       string
 	nativeProtocol string
 	host           string
@@ -236,6 +237,7 @@ func parseDiscoveredConsole(raw string) discoveredConsole {
 	result.webURL = getString("webURL", "web_url", "webConsoleURL", "web_console_url")
 	result.webTransport = strings.ToLower(getString("webTransport", "web_transport"))
 	if web, ok := console["web"].(map[string]interface{}); ok {
+		result.webManaged, _ = web["managed"].(bool)
 		for _, key := range []string{"url", "webURL", "web_url", "consoleURL", "console_url"} {
 			if rawURL, ok := web[key].(string); ok && strings.TrimSpace(rawURL) != "" {
 				result.webURL = strings.TrimSpace(rawURL)
@@ -476,6 +478,20 @@ func RevokeWebConsoleTickets(instanceID uint) {
 	consoleRepairMu.Unlock()
 }
 
+// Managed mobile guests expose only their browser viewer and optionally
+// unauthenticated loopback ADB. Never send desktop protocol probes to either.
+func (d discoveredConsole) managedMobileViewer(inst providerModel.Instance, p providerModel.Provider) bool {
+	if !d.webManaged || d.webURL == "" || (!strings.EqualFold(p.Type, "docker") && !strings.EqualFold(p.Type, "orbstack")) {
+		return false
+	}
+	osType := utils.NormalizeOSType(inst.OSType)
+	if osType != "android" && osType != "ios" {
+		return false
+	}
+	parsed, err := url.Parse(d.webURL)
+	return err == nil && isConsoleLoopbackHost(parsed.Hostname())
+}
+
 func resolveInstanceConsoleTargets(instanceID, userID uint, admin bool) ([]consoleTarget, error) {
 	inst, p, err := loadConsoleRecords(instanceID, userID, admin)
 	if err != nil {
@@ -504,8 +520,6 @@ func resolveInstanceConsoleTargets(instanceID, userID uint, admin bool) ([]conso
 	if runtimeID == "" {
 		runtimeID = inst.ProviderInstanceIdentifier()
 	}
-	mappedCandidates := mappedConsoleEndpoints(inst, p)
-	instanceCandidates := collectInstanceConsoleEndpointCandidates(inst, p)
 	targets := make([]consoleTarget, 0, 5)
 	add := func(target consoleTarget) {
 		for index := range targets {
@@ -563,8 +577,11 @@ func resolveInstanceConsoleTargets(instanceID, userID uint, admin bool) ([]conso
 	// a real display service on an instance IPv4/IPv6 address. This accepts a
 	// graphical container or an RDP-capable VM on non-standard ports without
 	// trusting a guest-port convention or the stored instance type.
-	candidates := mergeConsoleEndpointCandidates(probe.endpointCandidates, instanceCandidates, mappedCandidates)
-	detected := detectConsoleEndpointCandidates(instanceID, candidates)
+	var detected detectedConsoleEndpoints
+	if !metadata.managedMobileViewer(inst, p) {
+		candidates := mergeConsoleEndpointCandidates(probe.endpointCandidates, collectInstanceConsoleEndpointCandidates(inst, p), mappedConsoleEndpoints(inst, p))
+		detected = detectConsoleEndpointCandidates(instanceID, candidates)
+	}
 	detectedVNC, detectedNative := detected.vnc, detected.native
 	for _, native := range detectedNative {
 		addNative(native)
