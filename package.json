@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-oneclickvirt",
-  "version": "20261226.81155.0",
+  "version": "20261226.82245.0",
   "description": "Manage OneClickVirt virtual machines, containers and provider nodes in DeepSeek Harness.",
   "type": "module",
   "license": "GPL-3.0-only",
