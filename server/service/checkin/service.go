@@ -23,7 +23,6 @@ import (
 	"oneclickvirt/utils"
 
 	mysqlDriver "github.com/go-sql-driver/mysql"
-	sqlite3 "github.com/mattn/go-sqlite3"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -369,8 +368,8 @@ func isDuplicateCheckinError(err error) bool {
 	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
 		return true
 	}
-	var sqliteErr sqlite3.Error
-	return errors.As(err, &sqliteErr) && (sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique || sqliteErr.ExtendedCode == sqlite3.ErrConstraintPrimaryKey)
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "unique constraint failed: checkin_records.user_id, checkin_records.instance_id, checkin_records.checkin_day_key")
 }
 
 func (s *Service) verifyCaptchaCode(userID, instanceID uint, code string) error {
