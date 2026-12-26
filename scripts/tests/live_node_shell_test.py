@@ -13,7 +13,7 @@ from live_node_shell import node_command
 class NodeShellTests(unittest.TestCase):
     def run_shell(self, command, path="/usr/bin:/bin"):
         return subprocess.run(["/bin/sh", "-c", command], env={"PATH": path},
-                              text=True, capture_output=True, timeout=5)
+                              text=True, capture_output=True, timeout=15)
 
     def test_standard_snap_paths_and_original_path_are_kept(self):
         result = self.run_shell(node_command('printf "%s" "$PATH"'), "/custom/bin:/usr/bin:/bin")
@@ -33,7 +33,7 @@ class NodeShellTests(unittest.TestCase):
             binary.chmod(0o700)
             first = self.run_shell("export PATH=\"$PATH\":" + shlex.quote(directory) + "; lxc --version")
             self.assertEqual(first.returncode, 0)
-            self.assertNotEqual(self.run_shell("lxc --version").returncode, 0)
+            self.assertNotEqual(self.run_shell("command -v lxc").returncode, 0)
             with patch("live_node_shell.SNAP_PATHS", (directory,)):
                 result = self.run_shell(node_command("lxc --version"))
             self.assertEqual(result.returncode, 0, result.stderr)

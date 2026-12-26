@@ -2,6 +2,56 @@
 # Module 08: System Image Management
 # Dependencies: 01_init (ADMIN_TOKEN)
 
+# The image API's free-text search does not cover URLs. For example, a
+# ReDroid row is named "android-..." and has osType=android. Filter by
+# structured fields, then verify every URL's provider/architecture pairs.
+check_seeded_image_family() {
+    local group="$1" family="$2" os="$3" kind="$4" prefix="$5" minimum="$6" pairs="$7"
+    local title="Seeded image catalog ($family)"
+    local endpoint="/api/v1/admin/system-images?osType=$os&instanceType=$kind"
+    local page=1 response total rows='' chunk count=0 summary
+    while :; do
+        response=$(test_api "$title page $page" GET "$endpoint&page=$page&pageSize=100" 200 "" "$group") || return 1
+        if ! total=$(jq -er '.data | select(.list | type == "array") | .total | numbers | select(. >= 0 and . == floor)' <<<"$response") ||
+            ! chunk=$(jq -ce '.data.list' <<<"$response") || [[ -z "$total" || -z "$chunk" || "$chunk" == "[]" ]]; then
+            record_fail_result "$title" ASSERT "$endpoint" "nonempty catalog page $page" "invalid or empty page" "" "$group"
+            return 1
+        fi
+        rows+="$chunk"$'\n'
+        count=$((count + $(jq length <<<"$chunk")))
+        (( count < total )) || break
+        page=$((page + 1))
+    done
+    summary=$(jq -cs --arg prefix "$prefix" --arg pairs "$pairs" '
+        ($pairs | split(",") | sort) as $want
+        | add | map(select(.createdBy == null and (.url | startswith($prefix))))
+        | group_by(.url)
+        | {urls:length, mismatches:[.[] | select((map(.providerType + "/" + .architecture) | sort) != $want) | .[0].url]}
+    ' <<<"$rows") || summary=''
+    if ! jq -e --argjson min "$minimum" '.urls >= $min and (.mismatches | length == 0)' <<<"$summary" >/dev/null || [[ -z "$summary" ]]; then
+        record_fail_result "$title" ASSERT "$endpoint" "at least $minimum refs, each with $pairs" "${summary:-invalid data}" "" "$group"
+        return 1
+    fi
+}
+
+check_seeded_image_catalog() {
+    local group="$1" family os kind prefix minimum pairs success=true
+    while IFS='|' read -r family os kind prefix minimum pairs; do
+        check_seeded_image_family "$group" "$family" "$os" "$kind" "$prefix" "$minimum" "$pairs" || success=false
+    done <<'MOBILE_IMAGE_EXPECTATIONS'
+BlissOS|android|vm|https://sourceforge.net/projects/blissos-x86/|64|proxmox/amd64
+Android-x86|android|vm|https://sourceforge.net/projects/android-x86/|6|proxmox/amd64
+Proxmox-macOS-installers|macos|vm|https://github.com/oneclickvirt/macos/releases/download/images/|8|proxmox/amd64
+ReDroid|android|container|docker://redroid/redroid:|14|docker/amd64,docker/arm64,orbstack/amd64,orbstack/arm64
+Android-emulator|android|container|docker://budtmo/docker-android:|10|docker/amd64,orbstack/amd64
+macOS-runtime|macos|container|docker://dockurr/macos:|6|docker/amd64,orbstack/amd64
+Windows-runtime|windows|container|docker://dockurr/windows:|24|docker/amd64,orbstack/amd64
+iDroid|ios|container|docker://ghcr.io/tiann/idroid:|10|docker/arm64,orbstack/arm64
+MOBILE_IMAGE_EXPECTATIONS
+    [[ "$success" == true ]] || return 1
+    log_success "All seeded image families have the expected provider and architecture combinations"
+}
+
 run_module_08() {
     report_add_section "08 - System Images"
     local group="images"
@@ -73,9 +123,8 @@ run_module_08() {
     local iid2; iid2=$(echo "$i2" | jq -r '.data.id // .data.ID // empty' 2>/dev/null)
 
     # Alpine image: smallest (~5MB), preferred for instance creation tests
-    local i3; i3=$(test_api "Create image (alpine)" "POST" "/api/v1/admin/system-images" "200|409|infra" \
-        "{\"name\":\"ci-alpine-3.19\",\"providerType\":\"${img_provider_type}\",\"instanceType\":\"container\",\"architecture\":\"${test_arch}\",\"url\":\"${alpine_url}\",\"description\":\"CI test alpine image (small, for creation tests)\",\"osType\":\"alpine\",\"osVersion\":\"3.19\",\"minMemoryMB\":64,\"minDiskMB\":256}" "$group")
-    local iid3; iid3=$(echo "$i3" | jq -r '.data.id // .data.ID // empty' 2>/dev/null)
+    test_api "Create image (alpine)" "POST" "/api/v1/admin/system-images" "200|409|infra" \
+        "{\"name\":\"ci-alpine-3.19\",\"providerType\":\"${img_provider_type}\",\"instanceType\":\"container\",\"architecture\":\"${test_arch}\",\"url\":\"${alpine_url}\",\"description\":\"CI test alpine image (small, for creation tests)\",\"osType\":\"alpine\",\"osVersion\":\"3.19\",\"minMemoryMB\":64,\"minDiskMB\":256}" "$group" >/dev/null
 
     # -- Create VM image for the current provider type --
     # Direct instance creation resolves ImageURL by providerType+instanceType+arch.
@@ -122,6 +171,8 @@ run_module_08() {
     # -- Public available images --
     test_api_noauth "Public available images" "GET" "/api/v1/public/system-images/available" "200" "" "$group"
 
+    check_seeded_image_catalog "$group"
+
     # -- User images --
     if [[ -n "$USER_TOKEN" ]]; then
         test_api "User image list" "GET" "/api/v1/user/images" "200" "" "$group" "$USER_TOKEN"
@@ -130,7 +181,8 @@ run_module_08() {
 
     # -- Delete single image test (use a temporary image, keep alpine for downstream modules) --
     # Create a temp image just for the single-delete test
-    local unique_suffix="${GITHUB_RUN_ID:-local}-$$-$(date +%s)"
+    local unique_suffix
+    unique_suffix="${GITHUB_RUN_ID:-local}-$$-$(date +%s)"
     local tmp_url="${base_url}/alpine/ci_temp_${unique_suffix}_${test_arch}.tar.gz"
     case "${img_provider_type}" in
         lxd)

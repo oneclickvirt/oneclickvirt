@@ -67,6 +67,9 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	if macOSInstaller && !kvmAvailableNow {
 		return fmt.Errorf("在 Proxmox 上安装 macOS 需要可读写的 /dev/kvm，当前宿主不支持硬件虚拟化")
 	}
+	if proxmoxInstallerOSType(imageURL) == "l26" && !kvmAvailableNow {
+		return fmt.Errorf("Android-x86 / Bliss OS 安装需要可读写的 /dev/kvm")
+	}
 	p.kvmUnavailable = !kvmAvailableNow
 	if !kvmAvailableNow {
 		kvmFlag = "--kvm 0"
@@ -142,6 +145,9 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	createCmd := fmt.Sprintf("qm create %d --onboot 1 --agent 0 --cores %s --sockets 1 %s --memory %s --net0 %s --ostype %s --name %s %s", vmid, cpuFormatted, cpuOption, memoryFormatted, shellSingleQuote(net0Config), shellSingleQuote(ostype), shellSingleQuote(config.Name), kvmFlag)
 	if macOSInstaller {
 		createCmd += macOSMachineFlags(storage, macOSCPUArgs)
+	} else if ostype == "l26" {
+		// Android-x86 and Bliss OS use the VirtIO GPU on KVM guests.
+		createCmd += " --vga virtio"
 	}
 	if _, err := p.sshClient.Execute(createCmd); err != nil {
 		return fmt.Errorf("创建安装型虚拟机失败: %v", err)
@@ -369,7 +375,7 @@ func proxmoxInstallerOSType(imageURL string) string {
 			return "win11"
 		}
 		return "win10"
-	case strings.Contains(cleanURL, "android"):
+	case strings.Contains(cleanURL, "android"), strings.Contains(cleanURL, "blissos"):
 		return "l26"
 	default:
 		return "other"

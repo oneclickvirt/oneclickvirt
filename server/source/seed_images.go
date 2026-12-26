@@ -248,13 +248,29 @@ func normalizeSystemImageURL(imageURL string) string {
 	return strings.TrimSpace(imageURL)
 }
 
+// Keep the dated artifact separate from the selectable edition. This lets
+// the newest ISO replace a stale seed without collapsing FOSS, GApps, Go,
+// Surface and Zenith images which share an Android version.
+var blissRelease = regexp.MustCompile(`(?i)^(bliss(?:-go|-surface|-zenith)?-v[0-9.]+-x86_64-official-(?:foss|opengapps|gapps|vanilla))-(20[0-9]{6})[.]iso$`)
+var androidX86Release = regexp.MustCompile(`^android-x86_64-([0-9.]+-r[0-9]+(?:-k[0-9]+)?)[.]iso$`)
+
 func systemImageURLFamily(imageURL string) string {
 	clean := imageURLPathForParsing(imageURL)
 	lower := strings.ToLower(strings.TrimSpace(imageURL))
 
 	switch {
+	case strings.HasPrefix(lower, "docker://dockurr/windows:"):
+		return "docker:dockurr/windows"
 	case strings.HasPrefix(lower, "docker://"):
 		return "docker"
+	case strings.Contains(clean, "blissos"):
+		if match := blissRelease.FindStringSubmatch(path.Base(clean)); match != nil {
+			return "iso:" + match[1]
+		}
+		return "iso"
+	case strings.Contains(clean, ".iso") && isWindowsInstallerISOURL(clean):
+		// A Windows version can have ordinary/VirtIO, language and edition variants.
+		return "iso:" + path.Base(clean)
 	case strings.Contains(clean, ".iso"):
 		return "iso"
 	case strings.Contains(clean, ".qcow2"):
@@ -735,6 +751,11 @@ func parseProxmoxInstallerImageURL(imageURL string) *ImageInfo {
 		return nil
 	}
 	imageName := installerImageNameFromFile(fileName)
+	if strings.Contains(strings.ToLower(cleanPath), "blissos") {
+		if match := blissRelease.FindStringSubmatch(strings.ToLower(fileName)); match != nil {
+			imageName = strings.ReplaceAll(match[1], "_", "-")
+		}
+	}
 
 	switch {
 	case isWindowsInstallerISOURL(imageURL):
@@ -825,8 +846,8 @@ func extractWindowsVersionFromFilename(fileName string) string {
 }
 
 func extractInstallerVersionFromFilename(fileName string) string {
-	if strings.EqualFold(fileName, "android-x86_64-9.0-r2-k49.iso") {
-		return "9.0-r2-k49"
+	if m := androidX86Release.FindStringSubmatch(strings.ToLower(fileName)); m != nil {
+		return m[1]
 	}
 	name := strings.TrimSuffix(strings.ToLower(fileName), ".iso.7z")
 	name = strings.TrimSuffix(name, ".iso")
@@ -874,8 +895,12 @@ func parseDockerRuntimeImageURL(imageURL string) *ImageInfo {
 	tagLower := strings.ToLower(tag)
 	switch refLower {
 	case "spiritlhl/wds", "dockurr/windows":
+		name := "windows-" + tagLower
+		if refLower == "dockurr/windows" {
+			name = "windows-dockurr-" + tagLower
+		}
 		return &ImageInfo{
-			Name:         "windows-" + tagLower,
+			Name:         name,
 			ProviderType: "docker",
 			InstanceType: "container",
 			Architecture: "amd64",
@@ -922,6 +947,9 @@ func parseDockerRuntimeImageURL(imageURL string) *ImageInfo {
 			Description:  "Browser-accessible iOS runtime powered by iDroid. Apple firmware is downloaded by the upstream image during initialization.",
 		}
 	case "dockurr/macos":
+		if !isSupportedDockurrMacOSCatalogVersion(tagLower) {
+			return nil
+		}
 		return &ImageInfo{
 			Name:         "macos-" + tagLower,
 			ProviderType: "docker",
@@ -934,5 +962,14 @@ func parseDockerRuntimeImageURL(imageURL string) *ImageInfo {
 		}
 	default:
 		return nil
+	}
+}
+
+func isSupportedDockurrMacOSCatalogVersion(version string) bool {
+	switch strings.ToLower(strings.TrimSpace(version)) {
+	case "latest", "11", "12", "13", "14", "15", "26":
+		return true
+	default:
+		return false
 	}
 }

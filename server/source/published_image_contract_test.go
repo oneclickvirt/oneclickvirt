@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"oneclickvirt/global"
 	"oneclickvirt/model/system"
@@ -125,6 +126,34 @@ func TestSeededImageURLRepairPreservesUserData(t *testing.T) {
 		t.Fatalf("compact version not normalized: %#v", got[5])
 	}
 
+}
+
+func TestUnsupportedDockurrMacOSSeedsAreDisabled(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "macos-runtime.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	rows := []system.SystemImage{
+		{Name: "macos-10.15", URL: "docker://dockurr/macos:10.15", ProviderType: "docker", InstanceType: "container", Architecture: "amd64", OSType: "macos", OSVersion: "10.15", Status: "active"},
+		{Name: "macos-sonoma", URL: "docker://dockurr/macos:sonoma", ProviderType: "docker", InstanceType: "container", Architecture: "amd64", OSType: "macos", OSVersion: "sonoma", Status: "active"},
+		{Name: "macos-14", URL: "docker://dockurr/macos:14", ProviderType: "docker", InstanceType: "container", Architecture: "amd64", OSType: "macos", OSVersion: "14", Status: "active"},
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repairSeededImageURLs(db, buildDesiredSystemImages([]string{"docker://dockurr/macos:11", "docker://dockurr/macos:14"})); err != nil {
+		t.Fatal(err)
+	}
+	var got []system.SystemImage
+	if err := db.Order("id").Find(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Status != "inactive" || got[1].Status != "inactive" || got[2].Status != "active" {
+		t.Fatalf("macOS selector migration statuses = %q, %q, %q", got[0].Status, got[1].Status, got[2].Status)
+	}
 }
 
 func TestPublishedUbuntuVersionsDeduplicateAcrossReleaseNames(t *testing.T) {
@@ -393,7 +422,9 @@ func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
 					t.Errorf("obsolete seed %s", img.URL)
 				}
 				found[img.URL]++
-				if img.OSType == "ios" && (img.Architecture != "arm64" || (img.Status == "active") != (img.ProviderType == "docker")) {
+				// Only the original OrbStack latest record was manually disabled.
+				wantActive := img.ProviderType != "orbstack" || img.OSVersion != "latest"
+				if img.OSType == "ios" && (img.Architecture != "arm64" || (img.Status == "active") != wantActive) {
 					t.Errorf("unexpected iDroid settings: %#v", img)
 				}
 				if img.URL == "docker://budtmo/docker-android:emulator_14.0" && ((img.ProviderType == "docker" && (img.MinMemoryMB != 4096 || img.MinDiskMB != 16384)) || (img.ProviderType == "orbstack" && img.MinMemoryMB != 2048)) {
@@ -406,5 +437,56 @@ func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBlissRefreshKeepsLegacyNamesAndRespectsManualChanges(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "bliss.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	build := func(date string) system.SystemImage {
+		return buildDesiredSystemImages([]string{blissOfficialURL + "BlissOS15/FOSS/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-foss-" + date + ".iso/download"})[0]
+	}
+	initial := build("20240602")
+	user := uint(42)
+	rows := []system.SystemImage{initial, initial, initial, initial, initial}
+	rows[0].Name = installerImageNameFromFile(imageURLBaseForParsing(initial.URL))
+	rows[1].Size, rows[1].Checksum = 123, "old"
+	rows[2].Name = "custom"
+	rows[3].CreatedBy = &user
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&rows[4]).UpdateColumns(map[string]any{"updated_at": rows[4].CreatedAt.Add(time.Second), "description": "edited"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, date := range []string{"20241011", "20241125", "20241011", "20241125"} {
+		if err := repairSeededImageURLs(db, []system.SystemImage{build(date)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []system.SystemImage
+	if err := db.Order("id").Find(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(rows) {
+		t.Fatalf("unexpected image count %d", len(got))
+	}
+	latest := build("20241125")
+	for i, image := range got {
+		if image.Name != rows[i].Name || image.UUID != rows[i].UUID {
+			t.Errorf("changed identity: %#v", image)
+		}
+		if i < 2 {
+			if image.URL != latest.URL || image.Description != latest.Description || image.Checksum != "" || image.Size != 0 {
+				t.Errorf("did not refresh seed: %#v", image)
+			}
+		} else if image.URL != initial.URL {
+			t.Errorf("replaced custom image: %#v", image)
+		}
 	}
 }

@@ -5,6 +5,14 @@ import (
 	"testing"
 )
 
+func TestAndroidInstallerOSType(t *testing.T) {
+	for _, raw := range []string{"https://sourceforge.net/projects/blissos-x86/files/Official/BlissOSZenith/FOSS/Generic/Bliss-Zenith-v16.9.6.iso/download", "https://example.test/android-x86_64-9.0-r2-k49.iso"} {
+		if !isProxmoxInstallerImageURL(raw) || proxmoxInstallerOSType(raw) != "l26" {
+			t.Errorf("unrecognized Android ISO: %s", raw)
+		}
+	}
+}
+
 func TestMacOSInstallerImageDetection(t *testing.T) {
 	for _, url := range []string{
 		"https://github.com/oneclickvirt/macos/releases/download/images/sonoma.iso.7z",

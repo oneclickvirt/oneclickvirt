@@ -79,3 +79,23 @@ func TestMacOSPinnedInstallerFallbacks(t *testing.T) {
 		}
 	}
 }
+
+func TestImageDownloadCandidatesAddDirectSourceForgeFallback(t *testing.T) {
+	t.Setenv("ONECLICKVIRT_IMAGE_MIRROR_DISABLE", "true")
+	original := "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Go/Bliss-Go-v14.10.1-x86_64-OFFICIAL-foss-20240116.iso/download"
+	want := "https://master.dl.sourceforge.net/project/blissos-x86/Official/BlissOS14/FOSS/Go/Bliss-Go-v14.10.1-x86_64-OFFICIAL-foss-20240116.iso"
+	got := ImageDownloadCandidates(original, original)
+	if len(got) != 2 || got[0] != want || got[1] != original {
+		t.Fatalf("SourceForge candidate order = %#v, want direct mirror then original", got)
+	}
+	if sourceForgeDirectMirrorURL("https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Generic/image.iso") != "" {
+		t.Fatal("SourceForge project page without a download path became a mirror candidate")
+	}
+	android := "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download"
+	if got := sourceForgeDirectMirrorURL(android); got != "https://master.dl.sourceforge.net/project/android-x86/Release%209.0/android-x86_64-9.0-r2.iso" {
+		t.Fatal(got)
+	}
+	if sourceForgeDirectMirrorURL("https://evil.example/projects/blissos-x86/files/path/image.iso/download") != "" {
+		t.Fatal("non-SourceForge URL became a direct mirror candidate")
+	}
+}

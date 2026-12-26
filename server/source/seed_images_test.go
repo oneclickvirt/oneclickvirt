@@ -1,7 +1,10 @@
 package source
 
 import (
+	"strings"
 	"testing"
+
+	"oneclickvirt/model/system"
 
 	"oneclickvirt/global"
 	"oneclickvirt/utils"
@@ -279,6 +282,7 @@ func TestDefaultImageURLsIncludeDockerRuntimeRefs(t *testing.T) {
 		"docker://dockurr/macos:13",
 		"docker://dockurr/macos:14",
 		"docker://dockurr/macos:15",
+		"docker://dockurr/macos:26",
 	} {
 		if !seen[want] {
 			t.Fatalf("default image URL %q not found", want)
@@ -323,5 +327,107 @@ func TestMergeDefaultImageURLsDeduplicatesExactURLs(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("URL %q count = %d, want 1", defaultURL, count)
+	}
+}
+
+func TestMobileInstallerAndRuntimeCatalogCoversEveryPublishedVariant(t *testing.T) {
+	urls := getDefaultImageURLs()
+	desired := buildDesiredSystemImages(urls)
+	counts := map[string]int{}
+	seenImages, seenURLs := map[string]bool{}, map[string]bool{}
+	for _, url := range urls {
+		if seenURLs[url] {
+			t.Fatalf("duplicate default image URL: %s", url)
+		}
+		seenURLs[url] = true
+	}
+	for _, image := range desired {
+		switch {
+		case strings.Contains(image.URL, "/projects/blissos-x86/"):
+			counts["bliss"]++
+		case strings.Contains(image.URL, "/projects/android-x86/"):
+			counts["android-x86"]++
+		case strings.HasPrefix(image.URL, "https://github.com/oneclickvirt/macos/releases/download/images/"):
+			counts["macos-installer"]++
+		}
+		switch {
+		case strings.HasPrefix(image.URL, "docker://redroid/redroid:"):
+			counts["redroid/"+image.ProviderType+"/"+image.Architecture]++
+		case strings.HasPrefix(image.URL, "docker://budtmo/docker-android:"):
+			counts["emulator/"+image.ProviderType+"/"+image.Architecture]++
+		case strings.HasPrefix(image.URL, "docker://ghcr.io/tiann/idroid:"):
+			counts["idroid/"+image.ProviderType+"/"+image.Architecture]++
+		case strings.HasPrefix(image.URL, "docker://dockurr/macos:"):
+			counts["macos/"+image.ProviderType+"/"+image.Architecture]++
+		case strings.HasPrefix(image.URL, "docker://dockurr/windows:"):
+			counts["dockurr-windows/"+image.ProviderType+"/"+image.Architecture]++
+		}
+		identity := strings.Join([]string{image.Name, image.ProviderType, image.InstanceType, image.Architecture}, "\x00")
+		if seenImages[identity] {
+			t.Errorf("duplicate selectable image identity: %s", identity)
+		}
+		seenImages[identity] = true
+	}
+	for name, minimum := range map[string]int{
+		"bliss": 64, "android-x86": 6, "macos-installer": 8,
+		"redroid/docker/amd64": 14, "redroid/docker/arm64": 14, "redroid/orbstack/amd64": 14, "redroid/orbstack/arm64": 14,
+		"emulator/docker/amd64": 10, "emulator/orbstack/amd64": 10,
+		"idroid/docker/arm64": 10, "idroid/orbstack/arm64": 10,
+		"macos/docker/amd64": 6, "macos/orbstack/amd64": 6,
+		"dockurr-windows/docker/amd64": 24, "dockurr-windows/orbstack/amd64": 24,
+	} {
+		if counts[name] < minimum {
+			t.Errorf("%s selectable image rows = %d, want at least %d", name, counts[name], minimum)
+		}
+	}
+	for _, url := range urls {
+		if !strings.HasPrefix(url, "https://github.com/oneclickvirt/macos/releases/download/images/") {
+			continue
+		}
+		info := parseImageURL(url)
+		if info == nil || info.OSType != "macos" || info.OSVersion == "" || info.ProviderType != "proxmox" || info.InstanceType != "vm" {
+			t.Errorf("invalid macOS installer identity for %q: %#v", url, info)
+		}
+	}
+	for _, url := range urls {
+		if !strings.Contains(url, "/projects/blissos-x86/") || !strings.Contains(url, "/Official/") {
+			continue
+		}
+		info := parseImageURL(url)
+		if info == nil || info.OSType != "android" || info.OSVersion == "" || info.Architecture != "amd64" || info.InstanceType != "vm" {
+			t.Errorf("invalid BlissOS identity: %#v", info)
+		}
+	}
+}
+
+func TestBlissReleaseVariantsDeduplicateOnlyDatedBuilds(t *testing.T) {
+	old := "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-foss-20240602.iso/download"
+	newer := "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-foss-20241011.iso/download"
+	gapps := "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-gapps-20241012.iso/download"
+	goEdition := "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Go/Bliss-Go-v15.9.2-x86_64-OFFICIAL-foss-20241012.iso/download"
+	images := buildDesiredSystemImages([]string{old, gapps, goEdition, newer})
+	got := map[string]system.SystemImage{}
+	for _, img := range images {
+		got[img.URL] = img
+	}
+	if len(got) != 3 || got[newer].URL == "" {
+		t.Fatalf("release variants lost: %#v", got)
+	}
+	if got[old].URL != "" || got[newer].Name != "bliss-v15.9.2-x86-64-official-foss" {
+		t.Fatalf("newest build or stable identity is incorrect: %#v", got[newer])
+	}
+}
+
+func TestDockurrMacOSCatalogContainsOnlyPublishedVersionSelectors(t *testing.T) {
+	for _, version := range []string{"11", "12", "13", "14", "15", "26"} {
+		image := parseImageURL("docker://dockurr/macos:" + version)
+		if image == nil || image.OSType != "macos" || image.OSVersion != version {
+			t.Errorf("supported Dockurr macOS selector %q was not catalogued: %#v", version, image)
+		}
+	}
+	for _, version := range []string{"10.15", "sonoma", "sequoia", "unknown"} {
+		if image := parseImageURL("docker://dockurr/macos:" + version); image != nil {
+			t.Errorf("unsupported Dockurr macOS selector %q was catalogued: %#v", version, image)
+		}
 	}
 }

@@ -40,9 +40,57 @@ func TestDetectDockerAndroidEmulatorDoesNotMatchRedroid(t *testing.T) {
 func TestRedroidLoopbackADB(t *testing.T) {
 	d := NewDockerProvider().(*DockerProvider)
 	for port, binding := range map[int]string{0: "127.0.0.1::5555/tcp", 12000: "127.0.0.1:12000:5555/tcp"} {
-		cmd := d.redroidCommand(provider.InstanceConfig{Name: "phone"}, &dockerSpecialRuntimeImage{Image: "redroid/redroid:12.0.0-latest"}, "", port)
+		cmd := d.redroidCommand(provider.InstanceConfig{Name: "phone"}, &dockerSpecialRuntimeImage{Image: "redroid/redroid:12.0.0-latest"}, "", port, dockerBinderMountPath("phone"))
 		if strings.Count(cmd, " -p ") != 1 || !strings.Contains(cmd, binding) || !strings.Contains(cmd, "androidboot.use_memfd=1") {
 			t.Fatalf("unexpected launch: %s", cmd)
+		}
+		for _, device := range []string{"binder", "hwbinder", "vndbinder"} {
+			if !strings.Contains(cmd, "source=/var/lib/oneclickvirt/binderfs/mounts/phone/"+device+",target=/dev/"+device) {
+				t.Fatalf("missing binderfs bind mount for %s: %s", device, cmd)
+			}
+		}
+	}
+}
+
+func TestRedroidBinderFSSetupAndCleanupAreScoped(t *testing.T) {
+	setup := dockerBinderMountSetupCommand("phone-1", "test-owner")
+	for _, want := range []string{
+		"mount -t binder binder",
+		"BINDER_CTL_ADD",
+		"0xC1086201",
+		"chmod 0666",
+		"oneclickvirt-binderfs.service",
+		"Before=docker.service",
+	} {
+		if !strings.Contains(setup, want) {
+			t.Errorf("binderfs setup missing %q", want)
+		}
+	}
+	cleanup := dockerBinderMountCleanupCommand("phone-1", "")
+	if !strings.Contains(cleanup, "rm -f '/var/lib/oneclickvirt/binderfs/instances/phone-1'") || !strings.Contains(cleanup, "umount '/var/lib/oneclickvirt/binderfs/mounts/phone-1'") {
+		t.Fatalf("binderfs cleanup is not scoped to the guest: %s", cleanup)
+	}
+	if dockerBinderMountPath("../../etc") != "" || !strings.Contains(dockerBinderMountCleanupCommand("../../etc", ""), "exit 0") {
+		t.Fatal("invalid guest name escaped the binderfs mount root")
+	}
+}
+
+func TestBinderRollbackChecksCreateToken(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "instances/phone")
+	if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("new-owner"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, owner := range []string{"failed-owner", "new-owner"} {
+		cleanup := strings.ReplaceAll(dockerBinderMountCleanupCommand("phone", owner), "/var/lib/oneclickvirt/binderfs", dir)
+		if err := exec.Command("sh", "-c", cleanup).Run(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(marker); (owner == "new-owner") != os.IsNotExist(err) {
+			t.Fatalf("owner %q marker: %v", owner, err)
 		}
 	}
 }
@@ -143,8 +191,8 @@ func TestMobileRollbackPreservesOtherCreateAttempts(t *testing.T) {
 	e := &routedDockerExecutor{outputs: []string{list, "other", list, "ours", ""}}
 	d := NewDockerProvider().(*DockerProvider)
 	d.sshClient.SetExecutor(e)
-	d.rollbackMobileCreate(provider.InstanceConfig{Name: "phone", ContainerCreateToken: "ours"}, "android")
-	if len(e.commands) != 5 || !strings.Contains(e.commands[4], "rm -f 'def'") || strings.Contains(strings.Join(e.commands, "\n"), "rm -f 'abc'") {
+	d.rollbackSpecialRuntimeCreate(provider.InstanceConfig{Name: "phone", ContainerCreateToken: "ours"}, "android")
+	if len(e.commands) != 6 || !strings.Contains(e.commands[4], "rm -f 'def'") || !strings.Contains(e.commands[5], "binderfs/instances/phone") || strings.Contains(strings.Join(e.commands, "\n"), "rm -f 'abc'") {
 		t.Fatalf("rollback: %v", e.commands)
 	}
 }
@@ -172,5 +220,123 @@ esac`,
 	body, err := os.ReadFile(filepath.Join(dir, "trace"))
 	if err != nil || string(body) != strings.Repeat("connect 127.0.0.1:5555\n-s 127.0.0.1:5555 get-state\n", 2)+"start\n" {
 		t.Fatalf("unexpected launch order: %q (%v)", body, err)
+	}
+}
+
+func TestDockurrMacOSUsesBoundedWebPortPersistentDataAndScopedCleanup(t *testing.T) {
+	image, ok := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/macos:14"})
+	if !ok || image.Kind != "macos" || image.Image != "dockurr/macos:latest" || image.Version != "14" {
+		t.Fatalf("unexpected Dockurr mapping: %#v, found=%v", image, ok)
+	}
+	config := provider.InstanceConfig{Name: "mac-test", CPU: "8", Memory: "10g", Disk: "100G", ContainerCreateToken: "create-token"}
+	volume := macOSDataVolumeName(config.Name)
+	command := dockerMacOSRunCommand("docker", config, image, " --label create-token", 38042, volume, false, false, false)
+	for _, want := range []string{"--device=/dev/kvm", "--device=/dev/net/tun", "--cap-add=NET_ADMIN", "-p '127.0.0.1:38042:8006/tcp'", "-v '" + volume + "':/storage", "'VERSION=14'", "'DISK_TYPE=sata'", "'CPU_CORES=8'", "'RAM_SIZE=10g'", "'DISK_SIZE=100G'"} {
+		if !strings.Contains(command, want) {
+			t.Errorf("missing %q in %s", want, command)
+		}
+	}
+	for _, forbidden := range []string{"--privileged", "0.0.0.0:", "5900/tcp"} {
+		if strings.Contains(command, forbidden) {
+			t.Errorf("unsafe/unneeded listener or privilege %q in %s", forbidden, command)
+		}
+	}
+	if !strings.Contains(volume, "mac-test") || len(macOSDataVolumeName(strings.Repeat("x", 180))) > 120 {
+		t.Fatalf("invalid persistent volume name %s", macOSDataVolumeName(strings.Repeat("x", 180)))
+	}
+}
+
+func TestDockurrMacOSAcceptsOnlyDocumentedVersionSelectors(t *testing.T) {
+	for version, expected := range map[string]string{
+		"11": "11", "12": "12", "13": "13", "14": "14", "15": "15", "26": "26",
+		"big-sur": "11", "monterey": "12", "ventura": "13", "sonoma": "14", "sequoia": "15", "tahoe": "26",
+	} {
+		image, ok := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/macos:" + version})
+		if !ok || image.Kind != "macos" || image.Version != expected || !isSupportedDockurrMacOSVersion(image.Version) {
+			t.Errorf("Dockurr selector %q mapped to %#v, found=%v", version, image, ok)
+		}
+	}
+	image, ok := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/macos:10.15"})
+	if !ok || image.Kind != "macos" || isSupportedDockurrMacOSVersion(image.Version) {
+		t.Fatalf("unsupported Catalina selector was accepted: %#v, found=%v", image, ok)
+	}
+}
+
+func TestDockurrMacOSNestedKVMUsesSingleGuestCPUAndInvariantTSC(t *testing.T) {
+	image := &dockerSpecialRuntimeImage{Kind: "macos", Image: "dockurr/macos:latest", Version: "14"}
+	config := provider.InstanceConfig{Name: "mac-nested", CPU: "8", Memory: "10g", Disk: "100G"}
+	command := dockerMacOSRunCommand("docker", config, image, " --label create-token", 38042, macOSDataVolumeName(config.Name), true, true, false)
+	for _, want := range []string{"'CPU_CORES=1'", "'CPU_FLAGS=-xsaves,+invtsc'", "'VERSION=14'", "--cpus='8'"} {
+		if !strings.Contains(command, want) {
+			t.Errorf("missing nested macOS setting %q in %s", want, command)
+		}
+	}
+	if strings.Contains(command, "'CPU_CORES=8'") {
+		t.Fatalf("nested macOS guest was not capped to one vCPU: %s", command)
+	}
+
+	withoutStableTSC := dockerSpecialMacOSEnvFlags(config, "14", true, false, false)
+	if !strings.Contains(withoutStableTSC, "'CPU_CORES=1'") || !strings.Contains(withoutStableTSC, "'CPU_FLAGS=-xsaves'") || strings.Contains(withoutStableTSC, "+invtsc") {
+		t.Fatalf("nested guest without invariant TSC got unsafe CPU flags: %s", withoutStableTSC)
+	}
+	withXSAVES := dockerSpecialMacOSEnvFlags(config, "14", true, false, true)
+	if strings.Contains(withXSAVES, "CPU_FLAGS=-xsaves") {
+		t.Fatalf("nested guest with XSAVES support had the feature masked: %s", withXSAVES)
+	}
+	nativeWithoutXSAVES := dockerSpecialMacOSEnvFlags(config, "14", false, false, false)
+	if !strings.Contains(nativeWithoutXSAVES, "'CPU_FLAGS=-xsaves'") {
+		t.Fatalf("host without XSAVES was not protected from QEMU's unsupported feature warning: %s", nativeWithoutXSAVES)
+	}
+}
+
+func TestDockurrMacOSHostCPUProbeRequiresInvTSC(t *testing.T) {
+	probe := dockerMacOSHostCPUProbeScript()
+	for _, feature := range []string{"grep -qw invtsc /proc/cpuinfo", "grep -qw xsaves /proc/cpuinfo"} {
+		if !strings.Contains(probe, feature) {
+			t.Fatalf("macOS CPU probe does not check exact feature %q: %s", feature, probe)
+		}
+	}
+	if strings.Contains(probe, "grep -qw constant_tsc") {
+		t.Fatalf("macOS CPU probe incorrectly treats constant_tsc as proof of invtsc support: %s", probe)
+	}
+}
+
+func TestDockurrWindowsSelectedVersionReachesTheGuest(t *testing.T) {
+	image, ok := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/windows:10l"})
+	if !ok || image.Kind != "windows" || image.Image != "dockurr/windows:latest" || image.Version != "10l" {
+		t.Fatalf("unexpected Dockurr Windows mapping: %#v, found=%v", image, ok)
+	}
+	fromName, found := detectDockerSpecialRuntimeImage(provider.InstanceConfig{Image: "windows-dockurr-10l"})
+	if !found || *fromName != *image {
+		t.Fatalf("name-only lookup did not preserve the Dockurr runtime: %#v", fromName)
+	}
+	config := provider.InstanceConfig{Name: "windows-test", CPU: "4", Memory: "8g", Disk: "64g"}
+	command := dockerWindowsRuntimeRunCommand("docker", config, image, " --label test=one", 33896)
+	for _, want := range []string{"'VERSION=10l'", "'dockurr/windows:latest'", "0.0.0.0:33896:3389/tcp", "--device=/dev/kvm"} {
+		if !strings.Contains(command, want) {
+			t.Errorf("missing %q in %s", want, command)
+		}
+	}
+	latest := &dockerSpecialRuntimeImage{Kind: "windows", Image: "dockurr/windows:latest", Version: "latest"}
+	if flags := dockerSpecialWindowsEnvFlags(latest); flags != "" {
+		t.Fatalf("default Dockurr Windows launch unexpectedly overrides VERSION: %q", flags)
+	}
+	wds := &dockerSpecialRuntimeImage{Kind: "windows", Image: "spiritlhl/wds:2022", Version: "2022"}
+	if flags := dockerSpecialWindowsEnvFlags(wds); flags != "" {
+		t.Fatalf("WDS launch unexpectedly received a Dockurr-only VERSION: %q", flags)
+	}
+	volume := dockurrWindowsDataVolumeName(config.Name)
+	command = dockerDockurrWindowsRunCommand("docker", config, image, " --label test=one", 33896, 40041, volume)
+	for _, want := range []string{"'VERSION=10l'", "'dockurr/windows:latest'", "0.0.0.0:33896:3389/tcp", "127.0.0.1:40041:8006/tcp", "'" + volume + "':/storage", "oneclickvirt.web-console=dockurr-windows", "CPU_CORES=4", "RAM_SIZE=8g", "DISK_SIZE=64g"} {
+		if !strings.Contains(command, want) {
+			t.Errorf("missing %q in Dockurr run command %s", want, command)
+		}
+	}
+	if strings.Contains(command, "/sbin/init") || strings.Contains(command, "--privileged") {
+		t.Fatalf("Dockurr Windows was launched using the legacy WDS command: %s", command)
+	}
+	command = dockerDockurrWindowsRunCommand("docker", config, image, "", 0, 40041, volume)
+	if strings.Contains(command, ":3389/") || !strings.Contains(command, "127.0.0.1:40041:8006/tcp") {
+		t.Fatalf("unexpected port exposure without an RDP mapping: %s", command)
 	}
 }

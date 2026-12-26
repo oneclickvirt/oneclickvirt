@@ -133,9 +133,28 @@ func ImageMirrorURL(originalURL string) string {
 	return base + "/" + root + "/" + system + "/" + architecture + "/" + url.PathEscape(asset)
 }
 
+// Some SourceForge landing pages return a transient 503 even though
+// the ISO remains available from the official download service.
+func sourceForgeDirectMirrorURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.Host != "sourceforge.net" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	parts := strings.SplitN(strings.TrimPrefix(u.Path, "/"), "/", 4)
+	if len(parts) != 4 || parts[0] != "projects" || parts[2] != "files" ||
+		(parts[1] != "blissos-x86" && parts[1] != "android-x86") ||
+		!strings.HasSuffix(parts[3], ".iso/download") || path.Clean(u.Path) != u.Path {
+		return ""
+	}
+	u.Host = "master.dl.sourceforge.net"
+	u.Path = "/project/" + parts[1] + "/" + strings.TrimSuffix(parts[3], "/download")
+	u.RawPath = ""
+	return u.String()
+}
+
 // ImageDownloadCandidates returns the node mirror first, followed by caller
-// supplied fallbacks and finally the original source. Duplicate URLs are
-// removed while preserving order.
+// supplied fallbacks, a direct SourceForge mirror when applicable, and the
+// original source. Duplicate URLs are removed while preserving order.
 func ImageDownloadCandidates(originalURL string, fallbacks ...string) []string {
 	result := make([]string, 0, len(fallbacks)+2)
 	seen := make(map[string]struct{}, len(fallbacks)+2)
@@ -154,9 +173,14 @@ func ImageDownloadCandidates(originalURL string, fallbacks ...string) []string {
 	if digest := MacOSInstallerSHA256(originalURL); digest != "" {
 		appendURL("https://cnb.cool/oneclickvirt/template/-/lfs/" + digest)
 	}
+	direct := sourceForgeDirectMirrorURL(originalURL)
 	for _, fallback := range fallbacks {
+		if direct != "" && strings.TrimSpace(fallback) == strings.TrimSpace(originalURL) {
+			continue // Proxmox supplies the original URL as the CDN candidate when CDN is disabled.
+		}
 		appendURL(fallback)
 	}
+	appendURL(direct)
 	appendURL(originalURL)
 	if index := strings.Index(originalURL, "https://github.com/oneclickvirt/"); index > 0 {
 		appendURL(originalURL[index:])

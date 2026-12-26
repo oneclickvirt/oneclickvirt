@@ -138,6 +138,10 @@ func (d *DockerProvider) sshDeleteInstance(ctx context.Context, id string) (dele
 				deleteErr = fmt.Errorf("容器已删除，但受控数据卷回收失败: output=%s: %w", utils.TruncateString(output, 1000), err)
 				return
 			}
+			if output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, dockerBinderMountCleanupCommand(cleanupName, "")); err != nil {
+				deleteErr = fmt.Errorf("容器已删除，但 ReDroid binderfs 回收失败: output=%s: %w", utils.TruncateString(output, 1000), err)
+				return
+			}
 			command := "if test -x " + shellSingleQuote(dockerManualIPv6Helper) + "; then " + shellSingleQuote(dockerManualIPv6Helper) + " --remove " + shellSingleQuote(cleanupName) + "; fi"
 			if output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, command); err != nil {
 				deleteErr = fmt.Errorf("容器已删除，但路由IPv6回收失败: output=%s: %w", utils.TruncateString(output, 1000), err)

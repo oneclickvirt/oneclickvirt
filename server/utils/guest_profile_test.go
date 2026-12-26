@@ -144,7 +144,7 @@ func TestGuestProfileMacOSContainerRequiresDockerHostCapabilities(t *testing.T) 
 	if !ok {
 		t.Fatal("Docker macOS profile is missing")
 	}
-	if !profile.NeedKVM || !profile.NeedPrivileged || profile.MinCPU != 6 || profile.MinMemoryMB != 6144 || profile.MinDiskMB != 51200 {
+	if !profile.NeedKVM || profile.NeedPrivileged || !profile.WebConsole || profile.MinCPU != 6 || profile.MinMemoryMB != 6144 || profile.MinDiskMB != 51200 {
 		t.Fatalf("unexpected Docker macOS requirements: %+v", profile)
 	}
 
@@ -166,8 +166,8 @@ func TestGuestProfileMacOSContainerRequiresDockerHostCapabilities(t *testing.T) 
 
 	noPrivileged := validHost
 	noPrivileged.PrivilegedContainers = false
-	if reason := ValidateGuestProfile(profile, noPrivileged, 6144, 51200); reason == "" {
-		t.Fatal("Docker macOS must reject a host without privileged container support")
+	if reason := ValidateGuestProfile(profile, noPrivileged, 6144, 51200); reason != "" {
+		t.Fatalf("Dockurr only requires named devices and NET_ADMIN, got %s", reason)
 	}
 
 	if reason := ValidateGuestProfile(profile, validHost, 6143, 51200); reason == "" {

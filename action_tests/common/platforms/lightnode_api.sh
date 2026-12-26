@@ -8,7 +8,7 @@ LIGHTNODE_TOKEN="${LIGHTNODE_TOKEN:-}"
 LIGHTNODE_REGION="${LIGHTNODE_REGION:-}"
 LIGHTNODE_ZONE="${LIGHTNODE_ZONE:-}"
 # Password rules: 8-30 chars, upper+lower+digit + one of: ()`~!@#$*-+={}[]:;,.?/
-LIGHTNODE_PASSWORD="${LIGHTNODE_PASSWORD:-CiTest1234!}"
+LIGHTNODE_PASSWORD="${LIGHTNODE_PASSWORD:-}"
 LIGHTNODE_TASK_MAX_WAIT="${LIGHTNODE_TASK_MAX_WAIT:-3600}"
 LIGHTNODE_STOP_TASK_MAX_WAIT="${LIGHTNODE_STOP_TASK_MAX_WAIT:-900}"
 LIGHTNODE_RESTART_TASK_MAX_WAIT="${LIGHTNODE_RESTART_TASK_MAX_WAIT:-900}"
@@ -27,6 +27,10 @@ LIGHTNODE_LIST_PAGE_SIZE="${LIGHTNODE_LIST_PAGE_SIZE:-50}"
 # ============================================================================
 lightnode_request() {
     local method="$1" endpoint="$2" data="${3:-}"
+    if [[ -z "${LIGHTNODE_TOKEN:-}" ]]; then
+        log_error "[lightnode] LIGHTNODE_TOKEN is required"
+        return 2
+    fi
     local args=(-s -w "\n%{http_code}" --max-time 120
         -H "x-open-token: ${LIGHTNODE_TOKEN}"
         -H "Content-Type: application/json"
@@ -37,6 +41,20 @@ lightnode_request() {
 
 lightnode_parse_body() { echo "$1" | sed '$d'; }
 lightnode_parse_code() { echo "$1" | tail -1; }
+
+_lightnode_generate_password() {
+    python3 - <<'PY'
+import secrets
+import string
+
+rng = secrets.SystemRandom()
+chars = [rng.choice(string.ascii_lowercase), rng.choice(string.ascii_uppercase), rng.choice(string.digits), rng.choice("()`~!@#$*-+={}[]:;,.?/")]
+alphabet = string.ascii_letters + string.digits + "()`~!@#$*-+={}[]:;,.?/"
+chars.extend(rng.choice(alphabet) for _ in range(20))
+rng.shuffle(chars)
+print("".join(chars))
+PY
+}
 
 lightnode_get_regions() { lightnode_request "GET" "/region/list"; }
 lightnode_get_packages() {
@@ -205,34 +223,79 @@ _lightnode_get_image_uuid() {
     echo "$body" | jq -r "[.images[]? | select((.osDistroVersion // \"\" | test(\"${name}\";\"i\")) or (.imageName // \"\" | test(\"${name}\";\"i\")))][0].imageResourceUUID // empty" 2>/dev/null
 }
 
+# Some successful task responses omit "success". Explicit failures, HTML
+# error pages and missing identifiers must never become successful actions.
+_lightnode_response_body() {
+    local response="$1" code
+    code=$(lightnode_parse_code "$response")
+    [[ "$code" == 200 || "$code" == 202 ]] || return 1
+    lightnode_parse_body "$response" | jq -ce '
+        select(type == "object" and (has("success") == false or .success == true))
+        | select((.httpStatus // 200 | tostring) as $s | $s == "200" or $s == "202" or $s == "OK" or $s == "ACCEPTED")
+    ' 2>/dev/null
+}
+
+_lightnode_task_uuid() {
+    jq -er '.asyncTaskInfo.asyncTaskUUID // .asyncTaskUUID | select(type=="string" and test("^[a-zA-Z0-9_-]+$"))' <<< "$1" 2>/dev/null
+}
+
 _lightnode_wait_async_task() {
     local task_uuid="$1" max="${2:-$LIGHTNODE_TASK_MAX_WAIT}" interval="${3:-15}" elapsed=0
+    local resp body result start=$SECONDS
+    [[ "$task_uuid" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
     log_info "[lightnode] Waiting for async task ${task_uuid} (max ${max}s)..."
-    while [[ $elapsed -lt $max ]]; do
-        local resp; resp=$(lightnode_get_async_task "${task_uuid}")
-        local body; body=$(lightnode_parse_body "${resp}")
-        local result; result=$(echo "$body" | jq -r '.asyncTaskInfo.processResult // empty' 2>/dev/null)
-        local task_status; task_status=$(echo "$body" | jq -r '.asyncTaskInfo.taskStatus // empty' 2>/dev/null)
-        log_debug "[lightnode] Task ${task_uuid}: result=${result} status=${task_status}"
-        if [[ "$result" == "SUCCESS" ]]; then
-            log_success "[lightnode] Task ${task_uuid} completed"
-            return 0
-        elif [[ "$result" == "FAIL" || "$result" == "CANCEL" ]]; then
-            # Try to extract detailed error message from the task response
-            local err_msg
-            err_msg=$(echo "$body" | jq -r '.asyncTaskInfo.errorMessage // .asyncTaskInfo.failMessage // .asyncTaskInfo.remark // .asyncTaskInfo.message // empty' 2>/dev/null)
-            if [[ -n "$err_msg" ]]; then
-                log_error "[lightnode] Task ${task_uuid} failed: ${result} (reason: ${err_msg})"
-            else
-                log_error "[lightnode] Task ${task_uuid} failed: ${result}"
-                log_debug "[lightnode] Task full response: ${body}"
-            fi
-            return 1
+    while (( elapsed < max )); do
+        if resp=$(lightnode_get_async_task "$task_uuid") && body=$(_lightnode_response_body "$resp"); then
+            result=$(jq -r '.asyncTaskInfo.processResult // empty' <<< "$body")
+            case "$result" in
+                SUCCESS) log_success "[lightnode] Task $task_uuid completed"; return 0 ;;
+                FAIL|FAILED|CANCEL|CANCELED|CANCELLED) log_error "[lightnode] Task $task_uuid failed ($result)"; return 1 ;;
+            esac
+        else
+            log_warning "[lightnode] Cannot verify task $task_uuid yet"
         fi
-        sleep "${interval}"; elapsed=$((elapsed + interval))
+        sleep "$interval"
+        elapsed=$((SECONDS - start))
     done
-    log_error "[lightnode] Task ${task_uuid} timeout after ${max}s; leaving provider task to reach a final state"
+    log_error "[lightnode] Task $task_uuid timed out after ${max}s"
     return 1
+}
+
+_lightnode_action() {
+    local action="$1" data="$2" max="$3" resp body task_uuid
+    if ! resp=$(lightnode_request POST "/instance/$action" "$data") ||
+       ! body=$(_lightnode_response_body "$resp") ||
+       ! task_uuid=$(_lightnode_task_uuid "$body"); then
+        log_error "[lightnode] $action failed or returned no task (HTTP $(lightnode_parse_code "${resp:-}"))"
+        return 1
+    fi
+    _lightnode_wait_async_task "$task_uuid" "$max"
+}
+
+_lightnode_connection_info() {
+    local id="$1" resp body attempt
+    for attempt in 1 2 3 4 5; do
+        if resp=$(lightnode_get_instance_detail "$id") && body=$(_lightnode_response_body "$resp") &&
+           LN_PASSWORD="$LIGHTNODE_PASSWORD" jq -ce --arg id "$id" '
+               .instance | select(.ecsResourceUUID == $id and (.publicIpAddress | type == "string" and length > 0))
+               | {instance_id:$id, ipv4:.publicIpAddress, password:env.LN_PASSWORD, ssh_user:(.sysAccount // "root"), platform:"lightnode"}
+           ' <<< "$body"; then
+            return 0
+        fi
+        (( attempt == 5 )) || sleep 5
+    done
+    log_error "[lightnode] Cannot verify address for $id"
+    return 1
+}
+
+_lightnode_cleanup_partial() {
+    local id="$1"
+    if should_skip_delete lightnode; then
+        log_warning "[lightnode] Preserving incomplete instance $id for inspection"
+    elif ! lightnode_platform_delete_instance "$id"; then
+        log_error "[lightnode] Cleanup of $id unconfirmed. Check this resource before retrying."
+        return 1
+    fi
 }
 
 # ============================================================================
@@ -243,6 +306,14 @@ lightnode_platform_init() {
     if [[ -z "${LIGHTNODE_TOKEN:-}" ]]; then
         log_error "[lightnode] LIGHTNODE_TOKEN is required"
         return 1
+    fi
+    if [[ -z "${LIGHTNODE_PASSWORD:-}" ]]; then
+        LIGHTNODE_PASSWORD=$(_lightnode_generate_password) || {
+            log_error "[lightnode] Could not generate a LightNode password"
+            return 1
+        }
+        export LIGHTNODE_PASSWORD
+        log_info "[lightnode] Generated a per-run password for test instances"
     fi
     _lightnode_auto_detect_region || return 1
     # Verify at least one usable OS image exists in the selected region
@@ -269,6 +340,7 @@ lightnode_platform_init() {
 
 lightnode_platform_create_instance() {
     local env_type="$1"
+    [[ -n "${LIGHTNODE_PASSWORD:-}" ]] || { log_error "[lightnode] LIGHTNODE_PASSWORD is required"; return 2; }
     log_info "[lightnode] Creating instance: env=${env_type}"
     local package_code package_rc=0
     package_code=$(_lightnode_get_default_package) || package_rc=$?
@@ -282,93 +354,61 @@ lightnode_platform_create_instance() {
     [[ "${env_type}" == "lxd" ]] && os_name="ubuntu"
     local image_uuid; image_uuid=$(_lightnode_get_image_uuid "${os_name}")
     [[ -z "$image_uuid" ]] && { log_error "[lightnode] No ${os_name} image found"; return 1; }
-    local ssh_key_uuid=""
-    if [[ -n "${LIGHTNODE_SSH_KEY_UUID:-}" ]]; then
-        ssh_key_uuid="\"sshKeyUUID\":\"${LIGHTNODE_SSH_KEY_UUID}\","
-    fi
     local name_prefix="${PLATFORM_INSTANCE_NAME_PREFIX:-ci-test-${env_type}}"
     name_prefix=$(printf '%s' "$name_prefix" | tr -c 'A-Za-z0-9-' '-' | sed 's/--*/-/g; s/^-//; s/-$//')
     [[ -z "$name_prefix" ]] && name_prefix="ci-test"
     local instance_name
     instance_name="${name_prefix}-$(date +%Y%m%d%H%M%S)-$$"
-    local data="{\"packageConfig\":{\"packageCode\":\"${package_code}\",\"regionCode\":\"${LIGHTNODE_REGION}\",\"zoneCode\":\"${LIGHTNODE_ZONE}\",\"instanceName\":\"${instance_name}\",\"imageResourceUUID\":\"${image_uuid}\",${ssh_key_uuid}\"password\":\"${LIGHTNODE_PASSWORD}\"}}"
-    local resp; resp=$(lightnode_request "POST" "/instance/create" "$data")
-    local body; body=$(lightnode_parse_body "${resp}")
-    local http_code; http_code=$(lightnode_parse_code "${resp}")
-    if [[ "${http_code}" != "200" && "${http_code}" != "202" ]]; then
-        log_error "[lightnode] Create failed (HTTP ${http_code}): ${body}"
+    local data resp body task_uuid ecs_uuid
+    data=$(LN_PASSWORD="$LIGHTNODE_PASSWORD" jq -cn --arg code "$package_code" --arg region "$LIGHTNODE_REGION" \
+        --arg zone "$LIGHTNODE_ZONE" --arg name "$instance_name" --arg image "$image_uuid" --arg key "${LIGHTNODE_SSH_KEY_UUID:-}" '
+        {packageConfig:({packageCode:$code, regionCode:$region, zoneCode:$zone, instanceName:$name,
+        imageResourceUUID:$image, password:env.LN_PASSWORD} + (if $key=="" then {} else {sshKeyUUID:$key} end))}') || return 1
+    if ! resp=$(lightnode_request POST /instance/create "$data") ||
+       ! body=$(_lightnode_response_body "$resp") ||
+       ! ecs_uuid=$(jq -er '.asyncTaskInfo.ecsResourceUUID | select(type=="string" and test("^[a-zA-Z0-9_-]+$"))' <<< "$body"); then
+        log_error "[lightnode] Could not confirm creation of $instance_name (HTTP $(lightnode_parse_code "${resp:-}"))"
         return 1
     fi
-    local task_uuid; task_uuid=$(echo "$body" | jq -r '.asyncTaskInfo.asyncTaskUUID // empty' 2>/dev/null)
-    local ecs_uuid; ecs_uuid=$(echo "$body" | jq -r '.asyncTaskInfo.ecsResourceUUID // empty' 2>/dev/null)
-    [[ -z "$ecs_uuid" ]] && { log_error "[lightnode] No ecsResourceUUID in response"; return 1; }
-    log_success "[lightnode] Instance creation requested: ${ecs_uuid}"
-    if ! _lightnode_wait_async_task "${task_uuid}" "$LIGHTNODE_CREATE_TASK_MAX_WAIT"; then
-        if should_skip_delete lightnode; then
-            log_warning "[lightnode] Async provisioning failed for ${ecs_uuid}; preserving the instance for inspection"
-        else
-            # Async provisioning may leave a chargeable partial resource.
-            log_warning "[lightnode] Async provisioning failed for ${ecs_uuid}; attempting to release stale instance..."
-            local rel_resp; rel_resp=$(lightnode_request "POST" "/instance/release" "{\"ecsResourceUUID\":\"${ecs_uuid}\"}" 2>/dev/null) || true
-            local rel_code; rel_code=$(lightnode_parse_code "${rel_resp:-}" 2>/dev/null) || true
-            log_info "[lightnode] Stale instance release returned HTTP ${rel_code:-unknown}"
-        fi
+    log_success "[lightnode] Instance creation requested: $ecs_uuid"
+    if ! task_uuid=$(_lightnode_task_uuid "$body") || ! _lightnode_wait_async_task "$task_uuid" "$LIGHTNODE_CREATE_TASK_MAX_WAIT"; then
+        _lightnode_cleanup_partial "$ecs_uuid" || return 1
         export PLATFORM_LAST_ERROR="resource_exhausted"
         return 1
     fi
-    # Get instance details
-    local detail_resp; detail_resp=$(lightnode_get_instance_detail "${ecs_uuid}")
-    local detail_body; detail_body=$(lightnode_parse_body "${detail_resp}")
-    local ip; ip=$(echo "$detail_body" | jq -r '.instance.publicIpAddress // empty' 2>/dev/null)
-    local ssh_user; ssh_user=$(echo "$detail_body" | jq -r '.instance.sysAccount // "root"' 2>/dev/null)
-    [[ -z "$ip" ]] && { log_error "[lightnode] Cannot get IP for ${ecs_uuid}"; return 1; }
-    echo "{\"instance_id\":\"${ecs_uuid}\",\"ipv4\":\"${ip}\",\"password\":\"${LIGHTNODE_PASSWORD}\",\"ssh_user\":\"${ssh_user}\",\"platform\":\"lightnode\"}"
+    if ! _lightnode_connection_info "$ecs_uuid"; then
+        _lightnode_cleanup_partial "$ecs_uuid" || return 1
+        return 1
+    fi
 }
 
 lightnode_platform_delete_instance() {
     local id="$1"
-    log_info "[lightnode] Releasing instance ${id}..."
-    local data="{\"ecsResourceUUID\":\"${id}\"}"
-    local resp; resp=$(lightnode_request "POST" "/instance/release" "$data")
-    local body; body=$(lightnode_parse_body "${resp}")
-    local code; code=$(lightnode_parse_code "${resp}")
-    if [[ "$code" != "200" && "$code" != "202" ]]; then
-        log_error "[lightnode] Release failed (HTTP ${code}): ${body}"
-        return 1
+    if should_skip_delete lightnode; then
+        log_info "[lightnode] Preserving instance $id under the configured deletion policy"
+        return 0
     fi
-    local task_uuid; task_uuid=$(echo "$body" | jq -r '.asyncTaskInfo.asyncTaskUUID // empty' 2>/dev/null)
-    [[ -n "$task_uuid" ]] && _lightnode_wait_async_task "${task_uuid}" "$LIGHTNODE_STOP_TASK_MAX_WAIT"
-    return 0
+    [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+    log_info "[lightnode] Releasing instance $id..."
+    _lightnode_action release "{\"ecsResourceUUID\":\"$id\"}" "$LIGHTNODE_STOP_TASK_MAX_WAIT"
 }
 
 lightnode_platform_restart_instance() {
     local id="$1"
-    [[ -n "$id" ]] || { log_error "[lightnode] restart requires an instance id"; return 1; }
-    log_info "[lightnode] Restarting instance ${id} for transport recovery..."
-    local resp body code task_uuid
-    resp=$(lightnode_request "POST" "/instance/restart" "{\"ecsResourceUUID\":\"${id}\"}") || return 1
-    body=$(lightnode_parse_body "$resp")
-    code=$(lightnode_parse_code "$resp")
-    if [[ "$code" != "200" && "$code" != "202" ]]; then
-        log_error "[lightnode] Restart failed (HTTP ${code}): ${body}"
-        return 1
-    fi
-    task_uuid=$(printf '%s' "$body" | jq -r '.asyncTaskInfo.asyncTaskUUID // .asyncTaskUUID // empty' 2>/dev/null)
-    if [[ -n "$task_uuid" ]]; then
-        _lightnode_wait_async_task "$task_uuid" "$LIGHTNODE_RESTART_TASK_MAX_WAIT" || return 1
-    fi
-    return 0
+    [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+    log_info "[lightnode] Restarting instance $id for transport recovery..."
+    _lightnode_action restart "{\"ecsResourceUUID\":\"$id\"}" "$LIGHTNODE_RESTART_TASK_MAX_WAIT"
 }
 
 lightnode_platform_reinstall_instance() {
-    local id="$1" os_name="${2:-debian}"
-    log_info "[lightnode] Reinstalling instance ${id} with ${os_name}..."
-
-    local chk_resp; chk_resp=$(lightnode_get_instance_detail "${id}")
-    local chk_body; chk_body=$(lightnode_parse_body "${chk_resp}")
-    local chk_code; chk_code=$(lightnode_parse_code "${chk_resp}")
-    if [[ "$chk_code" != "200" && "$chk_code" != "202" ]]; then
-        log_error "[lightnode] Cannot verify existing instance ${id} before reinstall (HTTP ${chk_code})"
+    local id="$1" os_name="${2:-debian}" chk_resp chk_body
+    [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+    [[ -n "${LIGHTNODE_PASSWORD:-}" ]] || { log_error "[lightnode] LIGHTNODE_PASSWORD is required"; return 2; }
+    log_info "[lightnode] Reinstalling instance $id with $os_name..."
+    if ! chk_resp=$(lightnode_get_instance_detail "$id") ||
+       ! chk_body=$(_lightnode_response_body "$chk_resp") ||
+       ! jq -e --arg id "$id" '.instance.ecsResourceUUID == $id' <<< "$chk_body" >/dev/null; then
+        log_error "[lightnode] Cannot verify existing instance $id before reinstall"
         return 1
     fi
 
@@ -382,42 +422,19 @@ lightnode_platform_reinstall_instance() {
         fi
     fi
 
-    # LightNode requires the instance to be in STOPPED state before reinstall.
-    local cur_status; cur_status=$(echo "$chk_body" | jq -r '.instance.ecsStatus // empty' 2>/dev/null)
-    if [[ "$cur_status" != "STOPPED" && "$cur_status" != "stopped" ]]; then
-        log_info "[lightnode] Instance ${id} status='${cur_status}', force-stopping before reinstall..."
-        local stop_resp; stop_resp=$(lightnode_request "POST" "/instance/stop" "{\"ecsResourceUUID\":\"${id}\",\"forceStop\":true}")
-        local stop_body; stop_body=$(lightnode_parse_body "${stop_resp}")
-        local stop_code; stop_code=$(lightnode_parse_code "${stop_resp}")
-        if [[ "$stop_code" == "200" || "$stop_code" == "202" ]]; then
-            local stop_task; stop_task=$(echo "$stop_body" | jq -r '.asyncTaskUUID // empty' 2>/dev/null)
-            [[ -n "$stop_task" ]] && _lightnode_wait_async_task "${stop_task}" "$LIGHTNODE_STOP_TASK_MAX_WAIT" || true
-        else
-            log_warning "[lightnode] Stop returned HTTP ${stop_code}, proceeding anyway..."
-        fi
+    # Resolve the replacement before stopping a running worker.
+    local image_uuid data cur_status
+    image_uuid=$(_lightnode_get_image_uuid "$os_name") || return 1
+    [[ -n "$image_uuid" ]] || { log_error "[lightnode] No $os_name image found"; return 1; }
+    data=$(LN_PASSWORD="$LIGHTNODE_PASSWORD" jq -cn --arg id "$id" --arg image "$image_uuid" --arg region "$LIGHTNODE_REGION" \
+        --arg key "${LIGHTNODE_SSH_KEY_UUID:-}" '{ecsResourceUUID:$id, password:env.LN_PASSWORD, imageResourceUUID:$image,
+        sshKeyResourceUUID:(if $key=="" then null else $key end), regionCode:$region}') || return 1
+    cur_status=$(jq -er '.instance.ecsStatus | ascii_upcase' <<< "$chk_body") || return 1
+    if [[ "$cur_status" != STOPPED ]]; then
+        _lightnode_action stop "{\"ecsResourceUUID\":\"$id\",\"forceStop\":true}" "$LIGHTNODE_STOP_TASK_MAX_WAIT" || return 1
     fi
-
-    local image_uuid; image_uuid=$(_lightnode_get_image_uuid "${os_name}")
-    [[ -z "$image_uuid" ]] && { log_error "[lightnode] No ${os_name} image found"; return 1; }
-    local ssh_key_field=""
-    if [[ -n "${LIGHTNODE_SSH_KEY_UUID:-}" ]]; then
-        ssh_key_field="\"sshKeyResourceUUID\":\"${LIGHTNODE_SSH_KEY_UUID}\","
-    fi
-    local data="{\"ecsResourceUUID\":\"${id}\",\"password\":\"${LIGHTNODE_PASSWORD}\",\"imageResourceUUID\":\"${image_uuid}\",${ssh_key_field}\"regionCode\":\"${LIGHTNODE_REGION}\"}"
-    local resp; resp=$(lightnode_request "POST" "/instance/reinstallSystem" "$data")
-    local body; body=$(lightnode_parse_body "${resp}")
-    local code; code=$(lightnode_parse_code "${resp}")
-    if [[ "$code" != "200" && "$code" != "202" ]]; then
-        log_error "[lightnode] Reinstall failed (HTTP ${code}): ${body}"
-        return 1
-    fi
-    local task_uuid; task_uuid=$(echo "$body" | jq -r '.asyncTaskUUID // empty' 2>/dev/null)
-    [[ -n "$task_uuid" ]] && _lightnode_wait_async_task "${task_uuid}" "$LIGHTNODE_REINSTALL_TASK_MAX_WAIT"
-    # Get updated details
-    local detail_resp; detail_resp=$(lightnode_get_instance_detail "${id}")
-    local detail_body; detail_body=$(lightnode_parse_body "${detail_resp}")
-    local ip; ip=$(echo "$detail_body" | jq -r '.instance.publicIpAddress // empty' 2>/dev/null)
-    echo "{\"instance_id\":\"${id}\",\"ipv4\":\"${ip}\",\"password\":\"${LIGHTNODE_PASSWORD}\",\"ssh_user\":\"root\",\"platform\":\"lightnode\"}"
+    _lightnode_action reinstallSystem "$data" "$LIGHTNODE_REINSTALL_TASK_MAX_WAIT" || return 1
+    _lightnode_connection_info "$id"
 }
 
 lightnode_platform_list_instances() {

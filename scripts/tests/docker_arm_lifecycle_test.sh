@@ -255,6 +255,12 @@ command -v curl >/dev/null 2>&1 || fail "curl is required"
 command -v jq >/dev/null 2>&1 || fail "jq is required"
 [[ -s "${NO_DB_CONFIG_PREPARER}" ]] || fail "no-db lifecycle config preparer is missing"
 [[ -n "${EXPECTED_AGENT_VERSION}" ]] || fail "source Agent compatibility version is missing"
+for image in "${ALLINONE_IMAGE}" "${NO_DB_IMAGE}" "${ALLINONE_BASE_IMAGE}" "${NO_DB_BASE_IMAGE}"; do
+    if ! docker image inspect "${image}" >/dev/null 2>&1; then
+        echo "Requires prepared ARM lifecycle image '${image}' (the workflow builds it first); skipping local run." >&2
+        exit 75
+    fi
+done
 assert_image_arch "${ALLINONE_IMAGE}"
 assert_image_arch "${NO_DB_IMAGE}"
 assert_image_arch "${ALLINONE_BASE_IMAGE}"

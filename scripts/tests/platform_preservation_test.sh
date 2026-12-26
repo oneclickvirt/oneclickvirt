@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=../../action_tests/common/platform_interface.sh
 unset SKIP_INSTANCE_DELETE
 source "${ROOT_DIR}/action_tests/common/platform_interface.sh"
+source "${ROOT_DIR}/action_tests/common/platforms/lightnode_api.sh"
 
 fixture=$(mktemp -d)
 trap 'rm -rf "$fixture"' EXIT
@@ -16,9 +17,9 @@ log_warning() { :; }
 log_error() { :; }
 log_debug() { :; }
 [[ "${SKIP_INSTANCE_DELETE}" == "true" ]] || fail "instance preservation is not the default"
-grep -Fq 'RAW_INSTANCE_TYPES="${3:-container}"' "${ROOT_DIR}/action_tests/run_env_test.sh" ||
+grep -Fq "RAW_INSTANCE_TYPES=\"\${3:-container}\"" "${ROOT_DIR}/action_tests/run_env_test.sh" ||
     fail "environment harness still defaults to VM-inclusive instance types"
-grep -Fq 'ACTION_TEST_IPV4_ONLY="${ACTION_TEST_IPV4_ONLY:-false}"' "${ROOT_DIR}/action_tests/run_env_test.sh" ||
+grep -Fq "ACTION_TEST_IPV4_ONLY=\"\${ACTION_TEST_IPV4_ONLY:-false}\"" "${ROOT_DIR}/action_tests/run_env_test.sh" ||
     fail "environment harness does not include IPv6 by default"
 get_enabled_platforms() { printf '%s\n' "${MOCK_PLATFORM:-lightnode}"; }
 platform_init() { ACTIVE_PLATFORM="$1"; }
@@ -135,12 +136,12 @@ MOCK_SSH_READY=true
 # honor the same preservation setting before touching the release endpoint.
 _lightnode_get_default_package() { printf 'third-tier\n'; }
 _lightnode_get_image_uuid() { printf 'image-id\n'; }
-_lightnode_wait_async_task() { return 1; }
 lightnode_request() {
     printf '%s\n' "$2" >> "$calls"
     case "$2" in
         /instance/create) printf '%s\n200\n' '{"asyncTaskInfo":{"asyncTaskUUID":"task-id","ecsResourceUUID":"new-id"}}' ;;
         /instance/release) printf '%s\n200\n' '{}' ;;
+        /asynctask/getResult*) printf '%s\n200\n' '{"asyncTaskInfo":{"processResult":"FAIL","taskStatus":"finished"}}' ;;
         *) fail "unexpected LightNode request $2" ;;
     esac
 }
@@ -153,4 +154,42 @@ if lightnode_platform_create_instance docker > "$fixture/result"; then
 fi
 ! grep -q '/instance/release' "$calls" || fail "partial LightNode instance was released despite preservation"
 
+SKIP_INSTANCE_DELETE=false
+LIGHTNODE_STOP_TASK_MAX_WAIT=1
+LIGHTNODE_PASSWORD='NeverPrintThisFixture!'
+RELEASE_CASE=success-false
+lightnode_request() {
+    printf '%s\n' "$2" >> "$calls"
+    case "$2" in
+        /instance/release)
+            case "$RELEASE_CASE" in
+                success-false) printf '%s\n200\n' '{"success":false,"message":"refused"}' ;;
+                missing-task) printf '%s\n200\n' '{"success":true,"asyncTaskInfo":{}}' ;;
+                failed-task|success) printf '%s\n202\n' '{"success":true,"asyncTaskInfo":{"asyncTaskUUID":"fixture-1"}}' ;;
+            esac ;;
+        /asynctask/getResult*)
+            if [[ "$RELEASE_CASE" == success ]]; then
+                printf '%s\n200\n' '{"asyncTaskInfo":{"processResult":"SUCCESS","taskStatus":"finished"}}'
+            else
+                printf '%s\n200\n' '{"asyncTaskInfo":{"processResult":"FAIL","taskStatus":"finished"}}'
+            fi ;;
+        *) fail "unexpected LightNode request $2" ;;
+    esac
+}
+: > "$calls"
+for RELEASE_CASE in success-false missing-task failed-task; do
+    if lightnode_platform_delete_instance fixture-1 >"$fixture/lightnode-output" 2>"$fixture/lightnode-diagnostic"; then
+        fail "LightNode release case $RELEASE_CASE was reported as successful"
+    fi
+done
+RELEASE_CASE=success
+if ! lightnode_platform_delete_instance fixture-1 >"$fixture/lightnode-output" 2>"$fixture/lightnode-diagnostic"; then
+    cat "$calls" >&2
+    cat "$fixture/lightnode-diagnostic" >&2
+    fail "LightNode release did not accept a confirmed successful async task"
+fi
+if grep -q 'NeverPrintThisFixture!' "$fixture/lightnode-output" "$fixture/lightnode-diagnostic"; then fail "LightNode diagnostic leaked password"; fi
+SKIP_INSTANCE_DELETE=true
+lightnode_platform_delete_instance fixture-1 || fail "SKIP_INSTANCE_DELETE no longer preserves instances"
 printf 'Platform preservation tests passed\n'
+printf 'LightNode release result tests passed\n'

@@ -705,24 +705,144 @@ https://github.com/oneclickvirt/macos/releases/download/images/monterey.iso.7z
 https://github.com/oneclickvirt/macos/releases/download/images/ventura.iso.7z
 https://github.com/oneclickvirt/macos/releases/download/images/sonoma.iso.7z
 https://github.com/oneclickvirt/macos/releases/download/images/sequoia.iso.7z
-https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download
+https://sourceforge.net/projects/android-x86/files/Release%207.1/android-x86_64-7.1-r5-k419.iso/download
+https://sourceforge.net/projects/android-x86/files/Release%207.1/android-x86_64-7.1-r5.iso/download
+https://sourceforge.net/projects/android-x86/files/Release%208.1/android-x86_64-8.1-r6-k49.iso/download
+https://sourceforge.net/projects/android-x86/files/Release%208.1/android-x86_64-8.1-r6.iso/download
 https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2-k49.iso/download
+https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Generic/Bliss-v14.10-x86_64-OFFICIAL-foss-20230704.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Generic/Bliss-v14.10.1-x86_64-OFFICIAL-foss-20240220.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Generic/Bliss-v14.10.2-x86_64-OFFICIAL-foss-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Generic/Bliss-v14.10.3-x86_64-OFFICIAL-foss-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Go/Bliss-Go-v14.10.1-x86_64-OFFICIAL-foss-20240116.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Go/Bliss-Go-v14.10.2-x86_64-OFFICIAL-foss-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Go/Bliss-Go-v14.10.3-x86_64-OFFICIAL-foss-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Surface/Bliss-Surface-v14.10.1-x86_64-OFFICIAL-foss-20240220.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Surface/Bliss-Surface-v14.10.2-x86_64-OFFICIAL-foss-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/FOSS/Surface/Bliss-Surface-v14.10.3-x86_64-OFFICIAL-foss-20241013.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Generic/Bliss-v14.10-x86_64-OFFICIAL-opengapps-20230704.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Generic/Bliss-v14.10.1-x86_64-OFFICIAL-opengapps-20240226.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Generic/Bliss-v14.10.2-x86_64-OFFICIAL-opengapps-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Generic/Bliss-v14.10.3-x86_64-OFFICIAL-opengapps-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Go/Bliss-Go-v14.10.1-x86_64-OFFICIAL-opengapps-20240220.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Go/Bliss-Go-v14.10.2-x86_64-OFFICIAL-opengapps-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Go/Bliss-Go-v14.10.3-x86_64-OFFICIAL-opengapps-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Surface/Bliss-Surface-v14.10.1-x86_64-OFFICIAL-opengapps-20240116.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Surface/Bliss-Surface-v14.10.2-x86_64-OFFICIAL-opengapps-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS14/OpenGApps/Surface/Bliss-Surface-v14.10.3-x86_64-OFFICIAL-opengapps-20241013.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Generic/Bliss-v15.8.6-x86_64-OFFICIAL-foss-20230703.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Generic/Bliss-v15.9-x86_64-OFFICIAL-foss-20240114.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Generic/Bliss-v15.9.1-x86_64-OFFICIAL-foss-20240602.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-foss-20241011.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Go/Bliss-Go-v15.9-x86_64-OFFICIAL-foss-20240116.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Go/Bliss-Go-v15.9.1-x86_64-OFFICIAL-foss-20240602.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Go/Bliss-Go-v15.9.2-x86_64-OFFICIAL-foss-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Surface/Bliss-Surface-v15.9-x86_64-OFFICIAL-foss-20240114.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Surface/Bliss-Surface-v15.9.1-x86_64-OFFICIAL-foss-20240602.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/FOSS/Surface/Bliss-Surface-v15.9.2-x86_64-OFFICIAL-foss-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Generic/Bliss-v15.8.6-x86_64-OFFICIAL-gapps-20230703.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Generic/Bliss-v15.9-x86_64-OFFICIAL-gapps-20240114.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Generic/Bliss-v15.9.1-x86_64-OFFICIAL-gapps-20240602.iso/download
 https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-gapps-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Go/Bliss-Go-v15.9-x86_64-OFFICIAL-gapps-20240115.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Go/Bliss-Go-v15.9.1-x86_64-OFFICIAL-gapps-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Go/Bliss-Go-v15.9.2-x86_64-OFFICIAL-gapps-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Surface/Bliss-Surface-v15.9-x86_64-OFFICIAL-gapps-20240114.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Surface/Bliss-Surface-v15.9.1-x86_64-OFFICIAL-gapps-20240602.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Surface/Bliss-Surface-v15.9.2-x86_64-OFFICIAL-gapps-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.4-x86_64-OFFICIAL-foss-20240211.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.6-x86_64-OFFICIAL-foss-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Go/Bliss-Go-v16.9.4-x86_64-OFFICIAL-foss-20240220.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Go/Bliss-Go-v16.9.5-x86_64-OFFICIAL-foss-20240529.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Go/Bliss-Go-v16.9.6-x86_64-OFFICIAL-foss-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Go/Bliss-Go-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Surface/Bliss-Surface-v16.9.4-x86_64-OFFICIAL-foss-20240211.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Surface/Bliss-Surface-v16.9.5-x86_64-OFFICIAL-foss-20240526.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Surface/Bliss-Surface-v16.9.6-x86_64-OFFICIAL-foss-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Surface/Bliss-Surface-v16.9.7-x86_64-OFFICIAL-foss-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Generic/Bliss-v16.9.4-x86_64-OFFICIAL-gapps-20240220.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Generic/Bliss-v16.9.6-x86_64-OFFICIAL-gapps-20240602.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-gapps-20241011.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Go/Bliss-Go-v16.9.4-x86_64-OFFICIAL-gapps-20240211.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Go/Bliss-Go-v16.9.6-x86_64-OFFICIAL-gapps-20240602.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Go/Bliss-Go-v16.9.7-x86_64-OFFICIAL-gapps-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Surface/Bliss-Surface-v16.9.4-x86_64-OFFICIAL-gapps-20240211.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Surface/Bliss-Surface-v16.9.6-x86_64-OFFICIAL-gapps-20240603.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/Gapps/Surface/Bliss-Surface-v16.9.7-x86_64-OFFICIAL-gapps-20241012.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOSZenith/FOSS/Generic/Bliss-Zenith-v16.9.4-x86_64-OFFICIAL-foss-20240218.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOSZenith/FOSS/Generic/Bliss-Zenith-v16.9.6-x86_64-OFFICIAL-foss-20240715.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOSZenith/Gapps/Generic/Bliss-Zenith-v16.9.4-x86_64-OFFICIAL-gapps-20240218.iso/download
+https://sourceforge.net/projects/blissos-x86/files/Official/BlissOSZenith/Gapps/Generic/Bliss-Zenith-v16.9.6-x86_64-OFFICIAL-gapps-20240715.iso/download
 docker://spiritlhl/wds:10
 docker://spiritlhl/wds:2019
 docker://spiritlhl/wds:2022
-docker://redroid/redroid:8.1.0-latest
-docker://redroid/redroid:9.0.0-latest
+docker://dockurr/windows:11
+docker://dockurr/windows:11l
+docker://dockurr/windows:11e
+docker://dockurr/windows:10
+docker://dockurr/windows:10l
+docker://dockurr/windows:10e
+docker://dockurr/windows:8e
+docker://dockurr/windows:7u
+docker://dockurr/windows:vu
+docker://dockurr/windows:xp
+docker://dockurr/windows:2k
+docker://dockurr/windows:me
+docker://dockurr/windows:98
+docker://dockurr/windows:95
+docker://dockurr/windows:2025
+docker://dockurr/windows:2022
+docker://dockurr/windows:2019
+docker://dockurr/windows:2016
+docker://dockurr/windows:2012
+docker://dockurr/windows:2008
+docker://dockurr/windows:2003
+docker://dockurr/windows:core11
+docker://dockurr/windows:tiny11
+docker://dockurr/windows:tiny10
 docker://redroid/redroid:10.0.0-latest
 docker://redroid/redroid:11.0.0-latest
 docker://redroid/redroid:12.0.0-latest
+docker://redroid/redroid:12.0.0_64only-latest
+docker://redroid/redroid:13.0.0-latest
+docker://redroid/redroid:13.0.0_64only-latest
+docker://redroid/redroid:14.0.0-latest
+docker://redroid/redroid:14.0.0_64only-latest
+docker://redroid/redroid:15.0.0-latest
+docker://redroid/redroid:15.0.0_64only-latest
+docker://redroid/redroid:16.0.0-latest
+docker://redroid/redroid:16.0.0_64only-latest
+docker://redroid/redroid:8.1.0-latest
+docker://redroid/redroid:9.0.0-latest
+docker://budtmo/docker-android:emulator_10.0
+docker://budtmo/docker-android:emulator_11.0
+docker://budtmo/docker-android:emulator_12.0
+docker://budtmo/docker-android:emulator_13.0
 docker://budtmo/docker-android:emulator_14.0
+docker://budtmo/docker-android:emulator_9.0
+docker://budtmo/docker-android:emulator_playstore_11.0
+docker://budtmo/docker-android:emulator_playstore_12.0
+docker://budtmo/docker-android:emulator_playstore_13.0
+docker://budtmo/docker-android:emulator_playstore_14.0
 docker://ghcr.io/tiann/idroid:latest
+docker://ghcr.io/tiann/idroid:v0.5
+docker://ghcr.io/tiann/idroid:v0.6
+docker://ghcr.io/tiann/idroid:v0.7
+docker://ghcr.io/tiann/idroid:v0.7.1
+docker://ghcr.io/tiann/idroid:v0.8
+docker://ghcr.io/tiann/idroid:v0.9
+docker://ghcr.io/tiann/idroid:v0.10
+docker://ghcr.io/tiann/idroid:v0.11.0
+docker://ghcr.io/tiann/idroid:v0.12.0
 docker://dockurr/macos:11
 docker://dockurr/macos:12
 docker://dockurr/macos:13
 docker://dockurr/macos:14
-docker://dockurr/macos:15`
+docker://dockurr/macos:15
+docker://dockurr/macos:26
+`
 
 // getDefaultImageURLs 返回内置镜像URL列表。
 // 默认同步会把该列表作为远程列表的补充；远程不可用时则完全使用该列表初始化。
@@ -730,11 +850,17 @@ func getDefaultImageURLs() []string {
 	lines := strings.Split(defaultTemplates, "\n")
 	urls := make([]string, 0, len(lines))
 
+	seen := make(map[string]struct{}, len(lines))
 	for _, line := range lines {
 		line = strings.TrimSpace(line)
-		if line != "" && (strings.HasPrefix(line, "https://") || strings.HasPrefix(line, "docker://")) {
-			urls = append(urls, line)
+		if line == "" || (!strings.HasPrefix(line, "https://") && !strings.HasPrefix(line, "docker://")) {
+			continue
 		}
+		if _, exists := seen[line]; exists {
+			continue
+		}
+		seen[line] = struct{}{}
+		urls = append(urls, line)
 	}
 	return urls
 }

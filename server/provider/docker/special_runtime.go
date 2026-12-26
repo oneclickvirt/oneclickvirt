@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +22,34 @@ type dockerSpecialRuntimeImage struct {
 	Kind    string
 	Image   string
 	Version string
+}
+
+func normalizeDockurrMacOSVersion(version string) string {
+	switch strings.ToLower(strings.TrimSpace(version)) {
+	case "big-sur":
+		return "11"
+	case "monterey":
+		return "12"
+	case "ventura":
+		return "13"
+	case "sonoma":
+		return "14"
+	case "sequoia":
+		return "15"
+	case "tahoe":
+		return "26"
+	default:
+		return strings.TrimSpace(version)
+	}
+}
+
+func isSupportedDockurrMacOSVersion(version string) bool {
+	switch normalizeDockurrMacOSVersion(version) {
+	case "", "latest", "11", "12", "13", "14", "15", "26":
+		return true
+	default:
+		return false
+	}
 }
 
 func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, config provider.InstanceConfig, createOwner string, updateProgress func(int, string)) (bool, error) {
@@ -88,8 +117,8 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 	}
 	if err != nil {
 		diagnostics := d.collectCreateDiagnostics(config.Name)
-		if specialImage.Kind == "android" || specialImage.Kind == "android-emulator" || specialImage.Kind == "ios" {
-			d.rollbackMobileCreate(config, specialImage.Kind)
+		if specialImage.Kind == "android" || specialImage.Kind == "android-emulator" || specialImage.Kind == "ios" || specialImage.Kind == "macos" || specialImage.Kind == "windows" {
+			d.rollbackSpecialRuntimeCreate(config, specialImage.Kind)
 		}
 		return true, fmt.Errorf("%w; diagnostics: %s", err, utils.TruncateString(strings.TrimSpace(diagnostics), 8000))
 	}
@@ -120,23 +149,32 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 
 // Only roll back objects carrying this attempt's token. A failed docker run
 // can leave a created container behind even before it returns an ID.
-func (d *DockerProvider) rollbackMobileCreate(config provider.InstanceConfig, kind string) {
+func (d *DockerProvider) rollbackSpecialRuntimeCreate(config provider.InstanceConfig, kind string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	owner := config.ContainerCreateToken
 	if owner == "" {
 		return
 	}
+	primaryRemoved := true
 	remove := func(name string) {
 		if err := utils.RemoveOwnedRuntimeContainer(ctx, d.sshClient, d.runtime.CLI, name, owner); err != nil {
 			global.APP_LOG.Warn("清理创建失败的移动实例容器未完成", zap.String("name", name), zap.Error(err))
+			if name == config.Name {
+				primaryRemoved = false
+			}
 		}
 	}
 	if kind == "android" {
 		remove(androidWebContainerName(config.Name))
 	}
 	remove(config.Name)
-	if kind == "ios" || kind == "android-emulator" {
+	if kind == "android" && primaryRemoved {
+		if _, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, dockerBinderMountCleanupCommand(config.Name, owner)); err != nil {
+			global.APP_LOG.Warn("清理 ReDroid binderfs 未完成", zap.String("name", config.Name), zap.Error(err))
+		}
+	}
+	if kind == "ios" || kind == "android-emulator" || kind == "macos" || kind == "windows" {
 		cmd := fmt.Sprintf("%s volume ls -q --filter %s --filter %s | xargs -r %s volume rm", d.runtime.CLI, shellSingleQuote("label=oneclickvirt.parent-instance="+config.Name), shellSingleQuote("label=oneclickvirt.create-token="+owner), d.runtime.CLI)
 		if _, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, cmd); err != nil {
 			global.APP_LOG.Warn("清理创建失败的移动实例数据卷未完成", zap.String("name", config.Name), zap.Error(err))
@@ -166,11 +204,13 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 		case "ghcr.io/tiann/idroid":
 			return &dockerSpecialRuntimeImage{Kind: "ios", Image: "ghcr.io/tiann/idroid:" + tag, Version: tag}, true
 		case "dockurr/macos":
-			return &dockerSpecialRuntimeImage{Kind: "macos", Image: "dockurr/macos:latest", Version: tag}, true
+			return &dockerSpecialRuntimeImage{Kind: "macos", Image: "dockurr/macos:latest", Version: normalizeDockurrMacOSVersion(tag)}, true
 		}
 	}
 
 	switch {
+	case strings.HasPrefix(candidateImage, "windows-dockurr-"):
+		return &dockerSpecialRuntimeImage{Kind: "windows", Image: "dockurr/windows:latest", Version: strings.TrimPrefix(candidateImage, "windows-dockurr-")}, true
 	case strings.HasPrefix(candidateImage, "windows-"):
 		tag := strings.TrimPrefix(candidateImage, "windows-")
 		if tag == "" {
@@ -196,7 +236,7 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 		}
 		return &dockerSpecialRuntimeImage{Kind: "ios", Image: "ghcr.io/tiann/idroid:" + tag, Version: tag}, true
 	case strings.HasPrefix(candidateImage, "macos-"):
-		version := strings.TrimPrefix(candidateImage, "macos-")
+		version := normalizeDockurrMacOSVersion(strings.TrimPrefix(candidateImage, "macos-"))
 		if version == "" {
 			version = "15"
 		}
@@ -207,6 +247,9 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 }
 
 func (d *DockerProvider) createDockerWindowsRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+	if strings.HasPrefix(strings.ToLower(image.Image), "dockurr/windows:") {
+		return d.createDockurrWindowsRuntime(config, image, networkFlags, updateProgress)
+	}
 	updateProgress(30, "拉取Windows运行时镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
 		return fmt.Errorf("拉取Windows镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
@@ -217,13 +260,7 @@ func (d *DockerProvider) createDockerWindowsRuntime(config provider.InstanceConf
 		rdpPort = selectFirstMappedHostPort(config.Ports, 33896)
 	}
 
-	cmd := fmt.Sprintf("%s run -d --name %s%s --privileged=true --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --cap-add=SYS_ADMIN%s -p %s %s /sbin/init",
-		d.runtime.CLI,
-		shellSingleQuote(config.Name),
-		networkFlags,
-		dockerSpecialResourceFlags(config),
-		shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:3389/tcp", rdpPort)),
-		shellSingleQuote(image.Image))
+	cmd := dockerWindowsRuntimeRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort)
 
 	updateProgress(80, "创建Windows运行时容器...")
 	output, err := d.sshClient.ExecuteWithTimeout(cmd, 30*time.Minute)
@@ -242,16 +279,96 @@ func (d *DockerProvider) createDockerWindowsRuntime(config provider.InstanceConf
 	return nil
 }
 
+func (d *DockerProvider) createDockurrWindowsRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+	updateProgress(30, "拉取 Dockurr Windows 运行时镜像...")
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+		return fmt.Errorf("拉取 Dockurr Windows 镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
+	}
+	volumeName := dockurrWindowsDataVolumeName(config.Name)
+	createVolume := fmt.Sprintf("%s volume create --label %s --label %s %s", d.runtime.CLI,
+		shellSingleQuote("oneclickvirt.parent-instance="+config.Name),
+		shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken),
+		shellSingleQuote(volumeName))
+	if output, err := d.sshClient.ExecuteWithTimeout(createVolume, 30*time.Second); err != nil {
+		return fmt.Errorf("创建 Dockurr Windows 持久数据卷失败: %w; output: %s", err, utils.TruncateString(output, 800))
+	}
+	// Only publish RDP when an explicit mapping targets it. The panel uses
+	// the loopback viewer and does not require an extra public port.
+	rdpPort := selectMappedHostPort(config.Ports, 3389, 0)
+	webPort, release, err := d.reserveDockerLoopbackPort(config, 40000, rdpPort)
+	if err != nil {
+		return err
+	}
+	defer release()
+	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort, webPort, volumeName)
+	updateProgress(75, "启动 Dockurr Windows 与受控浏览器控制台...")
+	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Minute)
+	if err != nil {
+		return fmt.Errorf("创建 Dockurr Windows 容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
+	}
+	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
+		return fmt.Errorf("保存 Dockurr Windows Web Console 元数据失败: %w", err)
+	}
+	return nil
+}
+
+func dockurrWindowsDataVolumeName(instanceName string) string {
+	name := "oneclickvirt-windows-" + strings.Trim(strings.ToLower(instanceName), "-") + "-data"
+	if len(name) > 120 {
+		name = strings.TrimRight(name[:120], "-")
+	}
+	return name
+}
+
+func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort, webPort int, volumeName string) string {
+	rdp := ""
+	if rdpPort > 0 {
+		rdp = " -p " + shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:3389/tcp", rdpPort))
+	}
+	return fmt.Sprintf("%s run -d --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --label %s%s%s%s -p %s -v %s:/storage %s",
+		cli,
+		shellSingleQuote(config.Name),
+		networkFlags,
+		shellSingleQuote("oneclickvirt.web-console=dockurr-windows"),
+		dockerSpecialResourceFlags(config),
+		dockerSpecialWindowsEnvFlags(image)+dockerGuestResourceEnvFlags(config, false),
+		rdp,
+		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8006/tcp", webPort)),
+		shellSingleQuote(volumeName),
+		shellSingleQuote(image.Image))
+}
+
+func dockerWindowsRuntimeRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort int) string {
+	return fmt.Sprintf("%s run -d --name %s%s --privileged=true --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --cap-add=SYS_ADMIN%s%s -p %s %s /sbin/init",
+		cli,
+		shellSingleQuote(config.Name),
+		networkFlags,
+		dockerSpecialResourceFlags(config),
+		dockerSpecialWindowsEnvFlags(image),
+		shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:3389/tcp", rdpPort)),
+		shellSingleQuote(image.Image))
+}
+
+func dockerSpecialWindowsEnvFlags(image *dockerSpecialRuntimeImage) string {
+	if image == nil || !strings.HasPrefix(strings.ToLower(strings.TrimSpace(image.Image)), "dockurr/windows:") {
+		return ""
+	}
+	version := strings.TrimSpace(image.Version)
+	if version == "" || strings.EqualFold(version, "latest") {
+		return ""
+	}
+	return fmt.Sprintf(" -e %s", shellSingleQuote("VERSION="+version))
+}
+
 func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取Android运行时镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
 		return fmt.Errorf("拉取Android镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
 
-	// ReDroid can use binderfs with memfd on kernels without ashmem.
-	// Load an available module only when actually creating this guest.
-	if _, err := d.sshClient.ExecuteWithTimeout("test -d /sys/module/binder_linux || test -d /sys/module/binder || grep -qw binder /proc/filesystems || modprobe binder_linux", 30*time.Second); err != nil {
-		return fmt.Errorf("未能启用 binder_linux: %w", err)
+	binderPath := dockerBinderMountPath(config.Name)
+	if output, err := d.sshClient.ExecuteWithTimeout(dockerBinderMountSetupCommand(config.Name, config.ContainerCreateToken), 30*time.Second); err != nil {
+		return fmt.Errorf("未能准备 ReDroid binderfs 设备: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
 	adbPort := selectMappedHostPort(config.Ports, 5555, 0)
 	webPort, release, err := d.reserveDockerLoopbackPort(config, 18000, adbPort)
@@ -262,7 +379,7 @@ func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConf
 	// Bind the viewer on the guest's namespace. Docker keeps this binding
 	// stable across stop/start, even if the guest bridge address changes.
 	networkFlags += " --label oneclickvirt.web-console=redroid -p " + shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8000/tcp", webPort))
-	cmd := d.redroidCommand(config, image, networkFlags, adbPort)
+	cmd := d.redroidCommand(config, image, networkFlags, adbPort, binderPath)
 	updateProgress(80, "创建Android运行时容器...")
 	output, err := d.sshClient.ExecuteWithTimeout(cmd, 30*time.Minute)
 	if err != nil {
@@ -274,14 +391,98 @@ func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConf
 	return nil
 }
 
-func (d *DockerProvider) redroidCommand(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, adbPort int) string {
+func (d *DockerProvider) redroidCommand(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, adbPort int, binderMount ...string) string {
 	// ADB has no authentication by default. Keep local debugging available
 	// through SSH, letting Docker allocate a free port on concurrent creates.
 	binding := "127.0.0.1::5555/tcp"
 	if adbPort > 0 {
 		binding = fmt.Sprintf("127.0.0.1:%d:5555/tcp", adbPort)
 	}
-	return fmt.Sprintf("%s run -d --name %s%s --privileged%s -p %s %s androidboot.use_memfd=1 androidboot.redroid_width=720 androidboot.redroid_height=1280 androidboot.redroid_dpi=320", d.runtime.CLI, shellSingleQuote(config.Name), networkFlags, dockerSpecialResourceFlags(config), shellSingleQuote(binding), shellSingleQuote(image.Image))
+	binderFlags := ""
+	if len(binderMount) > 0 && strings.TrimSpace(binderMount[0]) != "" {
+		for _, device := range []string{"binder", "hwbinder", "vndbinder"} {
+			source := path.Join(binderMount[0], device)
+			binderFlags += " --mount " + shellSingleQuote("type=bind,source="+source+",target=/dev/"+device)
+		}
+	}
+	return fmt.Sprintf("%s run -d --name %s%s --privileged%s%s -p %s %s androidboot.use_memfd=1 androidboot.redroid_width=720 androidboot.redroid_height=1280 androidboot.redroid_dpi=320", d.runtime.CLI, shellSingleQuote(config.Name), networkFlags, dockerSpecialResourceFlags(config), binderFlags, shellSingleQuote(binding), shellSingleQuote(image.Image))
+}
+
+func dockerBinderMountPath(instanceName string) string {
+	if !utils.IsValidContainerRuntimeName(strings.TrimSpace(instanceName)) {
+		return ""
+	}
+	return path.Join("/var/lib/oneclickvirt/binderfs/mounts", strings.TrimSpace(instanceName))
+}
+
+const binderfsPrepareScript = `#!/bin/sh
+set -eu
+base=/var/lib/oneclickvirt/binderfs
+test -d /sys/module/binder_linux || modprobe binder_linux
+mkdir -p "$base/mounts" "$base/instances"
+for marker in "$base"/instances/*; do
+    [ -f "$marker" ] || continue
+    name=${marker##*/}
+    case "$name" in *[!A-Za-z0-9_.-]*|'') echo "invalid binderfs instance name" >&2; exit 1 ;; esac
+    mount_dir="$base/mounts/$name"
+    mkdir -p "$mount_dir"
+    if ! mountpoint -q "$mount_dir"; then mount -t binder binder "$mount_dir"; fi
+    if [ ! -c "$mount_dir/binder" ] || [ ! -c "$mount_dir/hwbinder" ] || [ ! -c "$mount_dir/vndbinder" ]; then
+        python3 - "$mount_dir" <<'PY'
+import fcntl, os, struct, sys
+mount_dir = sys.argv[1]
+fd = os.open(os.path.join(mount_dir, "binder-control"), os.O_RDWR | os.O_CLOEXEC)
+# BINDER_CTL_ADD from the Linux binderfs UAPI.
+for name in ("binder", "hwbinder", "vndbinder"):
+    if not os.path.exists(os.path.join(mount_dir, name)):
+        fcntl.ioctl(fd, 0xC1086201, bytearray(struct.pack("256sII", name.encode(), 0, 0)), True)
+PY
+    fi
+    for device in binder hwbinder vndbinder; do chmod 0666 "$mount_dir/$device"; done
+done
+`
+
+const binderfsServiceUnit = `[Unit]
+Description=OneClickVirt Android binderfs devices
+After=local-fs.target systemd-modules-load.service
+Before=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/oneclickvirt-binderfs-prepare
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+`
+
+func dockerBinderMountSetupCommand(instanceName, owner string) string {
+	pathValue := dockerBinderMountPath(instanceName)
+	if pathValue == "" || owner == "" {
+		return "echo 'invalid ReDroid instance name for binderfs mount' >&2; exit 1"
+	}
+	const scriptPath = "/usr/local/sbin/oneclickvirt-binderfs-prepare"
+	const servicePath = "/etc/systemd/system/oneclickvirt-binderfs.service"
+	const registryPath = "/var/lib/oneclickvirt/binderfs/instances"
+	return fmt.Sprintf("set -eu; install -d -m 0755 %s; cat > %s <<'OCV_BINDERFS_SCRIPT'\n%sOCV_BINDERFS_SCRIPT\nchmod 0755 %s; cat > %s <<'OCV_BINDERFS_UNIT'\n%sOCV_BINDERFS_UNIT\n(set -C; printf '%%s' %s > %s) || { echo 'binderfs instance already registered' >&2; exit 1; }; if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then systemctl daemon-reload; systemctl enable oneclickvirt-binderfs.service >/dev/null; fi; %s",
+		shellSingleQuote(registryPath), shellSingleQuote(scriptPath), binderfsPrepareScript,
+		shellSingleQuote(scriptPath), shellSingleQuote(servicePath), binderfsServiceUnit,
+		shellSingleQuote(owner), shellSingleQuote(path.Join(registryPath, strings.TrimSpace(instanceName))),
+		shellSingleQuote(scriptPath))
+}
+
+func dockerBinderMountCleanupCommand(instanceName, owner string) string {
+	pathValue := dockerBinderMountPath(instanceName)
+	if pathValue == "" {
+		return "exit 0"
+	}
+	marker := shellSingleQuote(path.Join("/var/lib/oneclickvirt/binderfs/instances", strings.TrimSpace(instanceName)))
+	mountPath := shellSingleQuote(pathValue)
+	guard := ""
+	if owner != "" {
+		guard = fmt.Sprintf(`[ "$(cat %s)" = %s ] || exit 0; `, marker, shellSingleQuote(owner))
+	}
+	return fmt.Sprintf("set -eu; [ -f %s ] || exit 0; %sif mountpoint -q %s; then umount %s; fi; rm -f %s; rmdir %s 2>/dev/null || true", marker, guard, mountPath, mountPath, marker, mountPath)
 }
 
 func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
@@ -604,37 +805,90 @@ func dockerProviderConsoleTransport(config provider.InstanceConfig) string {
 }
 
 func (d *DockerProvider) createDockerMacOSRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+	if !isSupportedDockurrMacOSVersion(image.Version) {
+		return fmt.Errorf("unsupported Dockurr macOS version %q; supported versions are 11, 12, 13, 14, 15, and 26", image.Version)
+	}
 	updateProgress(30, "拉取macOS运行时镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
 		return fmt.Errorf("拉取macOS镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
 
-	webPort := selectMappedHostPort(config.Ports, 8006, 0)
-	if webPort == 0 {
-		webPort = selectFirstMappedHostPort(config.Ports, 8006)
-	}
-	vncPort := selectMappedHostPort(config.Ports, 5900, 0)
-	if vncPort == 0 {
-		vncPort = webPort + 1
+	volumeName := macOSDataVolumeName(config.Name)
+	createVolume := fmt.Sprintf("%s volume create --label %s --label %s %s", d.runtime.CLI,
+		shellSingleQuote("oneclickvirt.parent-instance="+config.Name),
+		shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken),
+		shellSingleQuote(volumeName))
+	if output, err := d.sshClient.ExecuteWithTimeout(createVolume, 30*time.Second); err != nil {
+		return fmt.Errorf("创建 macOS 持久数据卷失败: %w; output: %s", err, utils.TruncateString(output, 800))
 	}
 
-	envFlags := dockerSpecialMacOSEnvFlags(config, image.Version)
-	cmd := fmt.Sprintf("%s run -d --name %s%s --privileged --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN%s%s -p %s -p %s %s",
-		d.runtime.CLI,
-		shellSingleQuote(config.Name),
-		networkFlags,
-		dockerSpecialResourceFlags(config),
-		envFlags,
-		shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:8006/tcp", webPort)),
-		shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:5900/tcp", vncPort)),
-		shellSingleQuote(image.Image))
+	webPort, release, err := d.reserveDockerLoopbackPort(config, 38000, 0)
+	if err != nil {
+		return err
+	}
+	defer release()
 
-	updateProgress(80, "创建macOS运行时容器...")
-	output, err := d.sshClient.ExecuteWithTimeout(cmd, 30*time.Minute)
+	nestedVirtualizedHost, invariantTSC, xsaves := d.detectDockerMacOSHostCPU()
+	if nestedVirtualizedHost {
+		global.APP_LOG.Info("检测到嵌套虚拟化宿主，macOS guest 使用单核启动配置以避免多核时钟停滞",
+			zap.String("instance", utils.TruncateString(config.Name, 64)),
+			zap.Bool("invariantTSC", invariantTSC))
+	}
+	command := dockerMacOSRunCommand(d.runtime.CLI, config, image, networkFlags, webPort, volumeName, nestedVirtualizedHost, invariantTSC, xsaves)
+	updateProgress(80, "启动 macOS 虚拟机和受控浏览器控制台...")
+	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Minute)
 	if err != nil {
 		return fmt.Errorf("创建macOS容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
 	}
+	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
+		return fmt.Errorf("保存 macOS Web Console 元数据失败: %w", err)
+	}
 	return nil
+}
+
+// Dockurr macOS can stall before XNU handoff when a VM runs nested KVM with
+// several guest CPUs. Keep the host's configured resource allowance intact,
+// but expose one vCPU to the macOS guest on virtualized hosts. QEMU's invariant
+// TSC flag is enabled only when the host reports a stable TSC.
+func (d *DockerProvider) detectDockerMacOSHostCPU() (nestedVirtualizedHost bool, invariantTSC bool, xsaves bool) {
+	probe := dockerMacOSHostCPUProbeScript()
+	output, err := d.sshClient.ExecuteWithTimeout(probe, 10*time.Second)
+	if err != nil {
+		global.APP_LOG.Warn("探测 macOS 宿主虚拟化能力失败，保留请求的 guest CPU 配置", zap.Error(err))
+		return false, false, false
+	}
+	fields := strings.Fields(output)
+	if len(fields) != 3 {
+		return false, false, false
+	}
+	return fields[0] == "1", fields[1] == "1", fields[2] == "1"
+}
+
+func dockerMacOSHostCPUProbeScript() string {
+	// Linux's constant_tsc flag is not enough to prove that KVM will expose
+	// QEMU's invtsc CPUID bit. Nested KVM hosts can report constant_tsc while
+	// still rejecting +invtsc. Check both exact CPU features before forwarding.
+	return `nested=0; if command -v systemd-detect-virt >/dev/null 2>&1; then if systemd-detect-virt --quiet --vm 2>/dev/null; then nested=1; fi; elif grep -qw hypervisor /proc/cpuinfo 2>/dev/null; then nested=1; fi; tsc=0; if grep -qw invtsc /proc/cpuinfo 2>/dev/null; then tsc=1; fi; xsaves=0; if grep -qw xsaves /proc/cpuinfo 2>/dev/null; then xsaves=1; fi; printf '%s %s %s' "$nested" "$tsc" "$xsaves"`
+}
+
+func macOSDataVolumeName(instanceName string) string {
+	name := "oneclickvirt-macos-" + strings.Trim(strings.ToLower(instanceName), "-") + "-data"
+	if len(name) > 120 {
+		name = strings.TrimRight(name[:120], "-")
+	}
+	return name
+}
+
+func dockerMacOSRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, webPort int, volumeName string, nestedVirtualizedHost, invariantTSC, xsaves bool) string {
+	return fmt.Sprintf("%s run -d --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN%s%s -p %s -v %s:/storage %s",
+		cli,
+		shellSingleQuote(config.Name),
+		networkFlags,
+		dockerSpecialResourceFlags(config),
+		dockerSpecialMacOSEnvFlags(config, image.Version, nestedVirtualizedHost, invariantTSC, xsaves),
+		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8006/tcp", webPort)),
+		shellSingleQuote(volumeName),
+		shellSingleQuote(image.Image))
 }
 
 func dockerSpecialResourceFlags(config provider.InstanceConfig) string {
@@ -648,12 +902,34 @@ func dockerSpecialResourceFlags(config provider.InstanceConfig) string {
 	return flags
 }
 
-func dockerSpecialMacOSEnvFlags(config provider.InstanceConfig, version string) string {
-	flags := ""
+func dockerSpecialMacOSEnvFlags(config provider.InstanceConfig, version string, nestedVirtualizedHost, invariantTSC, xsaves bool) string {
+	// macOS Recovery does not expose Dockurr's default virtio-blk data disk as
+	// an install target. SATA is recognized by Recovery and Disk Utility.
+	flags := fmt.Sprintf(" -e %s", shellSingleQuote("DISK_TYPE=sata"))
 	if version != "" && version != "latest" {
 		flags += fmt.Sprintf(" -e %s", shellSingleQuote("VERSION="+version))
 	}
-	if cpu := dockerSpecialCPUCores(config.CPU); cpu != "" {
+	// Dockurr's default CPU model requests XSAVES. Mask it when the host does
+	// not expose that CPUID bit, including on nested KVM systems. The optional
+	// invariant TSC flag is safe only on a nested host reporting that exact bit.
+	cpuFlags := make([]string, 0, 2)
+	if !xsaves {
+		cpuFlags = append(cpuFlags, "-xsaves")
+	}
+	if nestedVirtualizedHost && invariantTSC {
+		cpuFlags = append(cpuFlags, "+invtsc")
+	}
+	if len(cpuFlags) > 0 {
+		flags += fmt.Sprintf(" -e %s", shellSingleQuote("CPU_FLAGS="+strings.Join(cpuFlags, ",")))
+	}
+	return flags + dockerGuestResourceEnvFlags(config, nestedVirtualizedHost)
+}
+
+func dockerGuestResourceEnvFlags(config provider.InstanceConfig, singleCore bool) string {
+	flags := ""
+	if singleCore {
+		flags += fmt.Sprintf(" -e %s", shellSingleQuote("CPU_CORES=1"))
+	} else if cpu := dockerSpecialCPUCores(config.CPU); cpu != "" {
 		flags += fmt.Sprintf(" -e %s", shellSingleQuote("CPU_CORES="+cpu))
 	}
 	if memory := strings.TrimSpace(config.Memory); memory != "" {

@@ -129,7 +129,7 @@ func GetSystemImageList(c *gin.Context) {
 	// 分页查询
 	var images []systemModel.SystemImage
 	offset := (page - 1) * pageSize
-	if err := db.Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&images).Error; err != nil {
+	if err := db.Offset(offset).Limit(pageSize).Order("created_at DESC, id DESC").Find(&images).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}

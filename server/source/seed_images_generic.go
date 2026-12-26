@@ -294,6 +294,11 @@ func prioritizeCloudImages(imageURLs []string) []string {
 var publishedImageDatePattern = regexp.MustCompile(`_(20[0-9]{6})_(?:amd64|arm64)\.tar\.zst$`)
 
 func publishedImageBuildDate(imageURL string) string {
+	if strings.HasPrefix(imageURL, blissOfficialURL) {
+		if match := blissRelease.FindStringSubmatch(imageURLBaseForParsing(imageURL)); match != nil {
+			return match[2]
+		}
+	}
 	if !strings.Contains(imageURL, "github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/") {
 		return ""
 	}

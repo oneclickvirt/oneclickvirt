@@ -119,7 +119,7 @@ test('VM image visibility does not depend on free space on the host root filesys
   assert.equal(isGuestImageSelectable(vmImage, vmCapabilities), true)
 })
 
-test('Docker macOS image selection requires KVM and privileged container support', () => {
+test('Docker macOS image selection requires KVM but works without privileged containers', () => {
   const macosImage = {
     osType: 'macos',
     instanceType: 'container',
@@ -133,7 +133,7 @@ test('Docker macOS image selection requires KVM and privileged container support
       instanceType: 'container',
       guestArchitectures: ['amd64'],
       needKvm: true,
-      needPrivileged: true,
+      needPrivileged: false,
       minCpu: 6,
       minMemoryMB: 6144,
       minDiskMB: 51200
@@ -154,7 +154,7 @@ test('Docker macOS image selection requires KVM and privileged container support
   assert.equal(isGuestImageSelectable(macosImage, {
     ...macosCapabilities,
     hostCapabilities: { ...macosCapabilities.hostCapabilities, privilegedContainers: false }
-  }), false)
+  }), true)
   assert.equal(isGuestImageSelectable(macosImage, {
     ...macosCapabilities,
     hostCapabilities: { ...macosCapabilities.hostCapabilities, availableDiskMB: 50000 }

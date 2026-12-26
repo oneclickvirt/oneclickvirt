@@ -1,6 +1,7 @@
 package source
 
 import (
+	"regexp"
 	"strings"
 
 	"oneclickvirt/model/system"
@@ -43,6 +44,10 @@ func seededImageURLReplacements() map[string]string {
 	return replacements
 }
 
+const blissOfficialURL = "https://sourceforge.net/projects/blissos-x86/files/Official/"
+
+var blissSeedDate = regexp.MustCompile(`-20[0-9]{6}$`)
+
 func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 	replacements := seededImageURLReplacements()
 	currentTemplates := map[string]system.SystemImage{}
@@ -57,11 +62,35 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 		if err := repairMobileRuntimeDefaults(tx, desired); err != nil {
 			return err
 		}
-		if err := tx.Where("created_by IS NULL AND (url LIKE ? OR url LIKE ? OR url = ?)", "https://github.com/oneclickvirt/%/releases/download/%", "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/%", oldOpenCoreImageURL).Find(&images).Error; err != nil {
+		if err := tx.Where("created_by IS NULL AND (url LIKE ? OR url LIKE ? OR url = ? OR url LIKE ? OR url LIKE ?)", "https://github.com/oneclickvirt/%/releases/download/%", "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/%", oldOpenCoreImageURL, blissOfficialURL+"%", "docker://dockurr/macos:%").Find(&images).Error; err != nil {
 			return err
 		}
 		for _, image := range images {
 			updates := map[string]interface{}{}
+			if strings.HasPrefix(image.URL, blissOfficialURL) {
+				target, ok := currentTemplates[SystemImageDedupKey(image)]
+				date := publishedImageBuildDate(image.URL)
+				if !ok || date == "" || publishedImageBuildDate(target.URL) <= date ||
+					!image.UpdatedAt.Equal(image.CreatedAt) {
+					continue
+				}
+				// Preserve legacy names (including their original date) referenced
+				// by existing instances. Never replace a renamed or edited seed.
+				legacy := installerImageNameFromFile(imageURLBaseForParsing(image.URL))
+				if image.Name != target.Name && image.Name != legacy &&
+					!(len(image.Name) == len(legacy) && strings.HasPrefix(image.Name, strings.TrimSuffix(legacy, date)) &&
+						blissSeedDate.MatchString(image.Name)) {
+					continue
+				}
+				// Keep the untouched marker for future automatic refreshes. A
+				// concurrent manual edit must invalidate this write as well.
+				if err := tx.Model(&system.SystemImage{}).
+					Where("id = ? AND created_by IS NULL AND created_at = updated_at AND name = ? AND url = ?", image.ID, image.Name, image.URL).
+					UpdateColumns(map[string]any{"url": target.URL, "description": target.Description, "checksum": "", "size": 0}).Error; err != nil {
+					return err
+				}
+				continue
+			}
 			if target, ok := currentTemplates[SystemImageDedupKey(image)]; ok &&
 				publishedImageBuildDate(image.URL) != "" && publishedImageBuildDate(target.URL) > publishedImageBuildDate(image.URL) {
 				replacements[image.URL] = target.URL
@@ -76,6 +105,11 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				}
 			} else if (image.URL == broken || image.URL == oldOpenCoreImageURL || strings.HasPrefix(image.URL, "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/android-x86")) && image.Status == "active" {
 				// Keep history for retired media without a matching release.
+				updates["status"] = "inactive"
+			}
+			if strings.HasPrefix(image.URL, "docker://dockurr/macos:") && !isSupportedDockurrMacOSCatalogVersion(strings.TrimPrefix(image.URL, "docker://dockurr/macos:")) && image.Status == "active" && image.UpdatedAt.Equal(image.CreatedAt) {
+				// Retire non-selectable values such as Catalina and codename aliases.
+				// The version selector accepts only upstream's documented values.
 				updates["status"] = "inactive"
 			}
 			// Older parsers split x86_64 into x86 + 64 and treated some VM

@@ -182,6 +182,8 @@ export PLATFORM_ALICE_ENABLED=true
 export PLATFORM_LIGHTNODE_ENABLED=true
 export ALICE_CLIENT_ID="..."
 export LIGHTNODE_TOKEN="your_token"
+# Optional. The harness generates a per-run password when unset.
+export LIGHTNODE_PASSWORD=""
 # LightNode 基线为 2C/4G；混合容器/VM 环境会按峰值自动提高到至少 4C/8G。
 export LIGHTNODE_PACKAGE_TIER=3
 export LIGHTNODE_TARGET_CPU=2
