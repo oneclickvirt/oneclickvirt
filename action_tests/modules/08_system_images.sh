@@ -9,20 +9,23 @@ check_seeded_image_family() {
     local group="$1" family="$2" os="$3" kind="$4" prefix="$5" minimum="$6" pairs="$7"
     local title="Seeded image catalog ($family)"
     local endpoint="/api/v1/admin/system-images?osType=$os&instanceType=$kind"
-    local page=1 response total rows='' chunk count=0 summary
+    local page=1 response total rows='' chunk count=0 summary page_count
     while :; do
         response=$(test_api "$title page $page" GET "$endpoint&page=$page&pageSize=100" 200 "" "$group") || return 1
-        if ! total=$(jq -er '.data | select(.list | type == "array") | .total | numbers | select(. >= 0 and . == floor)' <<<"$response") ||
-            ! chunk=$(jq -ce '.data.list' <<<"$response") || [[ -z "$total" || -z "$chunk" || "$chunk" == "[]" ]]; then
+        if ! total=$(jq -ser 2>/dev/null 'select(length == 1) | .[0].data.total | numbers | select(. > 0 and . == floor)' <<<"$response") ||
+            ! chunk=$(jq -ce 2>/dev/null '.data.list | arrays | select(length > 0)' <<<"$response") ||
+            ! page_count=$(jq -er 2>/dev/null 'length' <<<"$chunk") ||
+            [[ ! "$total" =~ ^[1-9][0-9]{0,9}$ || ! "$page_count" =~ ^[1-9][0-9]{0,2}$ ]] ||
+            (( page_count > 100 || count + page_count > total )); then
             record_fail_result "$title" ASSERT "$endpoint" "nonempty catalog page $page" "invalid or empty page" "" "$group"
             return 1
         fi
         rows+="$chunk"$'\n'
-        count=$((count + $(jq length <<<"$chunk")))
+        count=$((count + page_count))
         (( count < total )) || break
         page=$((page + 1))
     done
-    summary=$(jq -cs --arg prefix "$prefix" --arg pairs "$pairs" '
+    summary=$(jq -cs 2>/dev/null --arg prefix "$prefix" --arg pairs "$pairs" '
         ($pairs | split(",") | sort) as $want
         | add | map(select(.createdBy == null and (.url | startswith($prefix))))
         | group_by(.url)

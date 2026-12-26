@@ -23,6 +23,10 @@ if _lightnode_response_body $'{"success":false,"httpStatus":202}\n202' >/dev/nul
     exit 1
 fi
 
+for invalid in $'<html>bad gateway</html>\n200' $'{"success":true}{"success":true}\n202' $'null\n200'; do
+    if _lightnode_response_body "$invalid" >/dev/null; then exit 1; fi
+done
+
 generated_password=$(_lightnode_generate_password)
 [[ ${#generated_password} -ge 20 && ${#generated_password} -le 30 ]]
 [[ "$generated_password" =~ [a-z] && "$generated_password" =~ [A-Z] && "$generated_password" =~ [0-9] && "$generated_password" =~ [^a-zA-Z0-9] ]]

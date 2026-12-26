@@ -229,10 +229,11 @@ _lightnode_response_body() {
     local response="$1" code
     code=$(lightnode_parse_code "$response")
     [[ "$code" == 200 || "$code" == 202 ]] || return 1
-    lightnode_parse_body "$response" | jq -ce '
-        select(type == "object" and (has("success") == false or .success == true))
+    lightnode_parse_body "$response" | jq -sce 2>/dev/null '
+        select(length == 1) | .[0]
+        | select(type == "object" and (has("success") == false or .success == true))
         | select((.httpStatus // 200 | tostring) as $s | $s == "200" or $s == "202" or $s == "OK" or $s == "ACCEPTED")
-    ' 2>/dev/null
+    ' || return 1
 }
 
 _lightnode_task_uuid() {
@@ -246,7 +247,7 @@ _lightnode_wait_async_task() {
     log_info "[lightnode] Waiting for async task ${task_uuid} (max ${max}s)..."
     while (( elapsed < max )); do
         if resp=$(lightnode_get_async_task "$task_uuid") && body=$(_lightnode_response_body "$resp"); then
-            result=$(jq -r '.asyncTaskInfo.processResult // empty' <<< "$body")
+            result=$(jq -r '.asyncTaskInfo.processResult // empty' <<< "$body") || return 1
             case "$result" in
                 SUCCESS) log_success "[lightnode] Task $task_uuid completed"; return 0 ;;
                 FAIL|FAILED|CANCEL|CANCELED|CANCELLED) log_error "[lightnode] Task $task_uuid failed ($result)"; return 1 ;;
@@ -276,7 +277,7 @@ _lightnode_connection_info() {
     local id="$1" resp body attempt
     for attempt in 1 2 3 4 5; do
         if resp=$(lightnode_get_instance_detail "$id") && body=$(_lightnode_response_body "$resp") &&
-           LN_PASSWORD="$LIGHTNODE_PASSWORD" jq -ce --arg id "$id" '
+           LN_PASSWORD="$LIGHTNODE_PASSWORD" jq -ce --arg id "$id" 2>/dev/null '
                .instance | select(.ecsResourceUUID == $id and (.publicIpAddress | type == "string" and length > 0))
                | {instance_id:$id, ipv4:.publicIpAddress, password:env.LN_PASSWORD, ssh_user:(.sysAccount // "root"), platform:"lightnode"}
            ' <<< "$body"; then
@@ -366,7 +367,7 @@ lightnode_platform_create_instance() {
         imageResourceUUID:$image, password:env.LN_PASSWORD} + (if $key=="" then {} else {sshKeyUUID:$key} end))}') || return 1
     if ! resp=$(lightnode_request POST /instance/create "$data") ||
        ! body=$(_lightnode_response_body "$resp") ||
-       ! ecs_uuid=$(jq -er '.asyncTaskInfo.ecsResourceUUID | select(type=="string" and test("^[a-zA-Z0-9_-]+$"))' <<< "$body"); then
+       ! ecs_uuid=$(jq -er 2>/dev/null '.asyncTaskInfo.ecsResourceUUID | select(type=="string" and test("^[a-zA-Z0-9_-]+$"))' <<< "$body"); then
         log_error "[lightnode] Could not confirm creation of $instance_name (HTTP $(lightnode_parse_code "${resp:-}"))"
         return 1
     fi
@@ -413,7 +414,7 @@ _lightnode_instance_package_code() {
     zone=$(jq -er '.instance.zoneCode | strings | select(length > 0)' <<<"$detail") || return 1
     resp=$(lightnode_get_packages "$region" "$zone") || return 1
     packages=$(_lightnode_response_body "$resp") || return 1
-    jq -er --argjson detail "$detail" '
+    jq -er --argjson detail "$detail" 2>/dev/null '
         def same($a;$b): ($a != null and $b != null and ($a|tonumber) == ($b|tonumber));
         $detail.instance as $vm
         | [.packages[] | select(.regionCode == $vm.regionCode and .zoneCode == $vm.zoneCode
@@ -422,7 +423,7 @@ _lightnode_instance_package_code() {
             and ((.publicIpChargeMode == "PayByTraffic" and $vm.internetChargeType == "PAY_BY_TRAFFIC" and same(.freeFlow;$vm.freeFlow))
               or (.publicIpChargeMode == "PayByBandwidth" and $vm.internetChargeType == "PAY_BY_BANDWIDTH" and same(.bandwidth;$vm.bandwidth))))
             | .packageCode] | unique | select(length == 1) | .[0] | strings | select(length > 0)
-    ' <<<"$packages"
+    ' <<<"$packages" || return 1
 }
 
 lightnode_platform_reinstall_instance() {
@@ -432,7 +433,7 @@ lightnode_platform_reinstall_instance() {
     log_info "[lightnode] Reinstalling instance $id with $os_name..."
     if ! chk_resp=$(lightnode_get_instance_detail "$id") ||
        ! chk_body=$(_lightnode_response_body "$chk_resp") ||
-       ! jq -e --arg id "$id" '.instance.ecsResourceUUID == $id' <<< "$chk_body" >/dev/null; then
+       ! jq -e --arg id "$id" '.instance.ecsResourceUUID == $id' <<< "$chk_body" >/dev/null 2>/dev/null; then
         log_error "[lightnode] Cannot verify existing instance $id before reinstall"
         return 1
     fi

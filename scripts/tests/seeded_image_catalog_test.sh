@@ -25,6 +25,10 @@ second=${second/orbstack/docker}
 if check_redroid || [[ "$failure" != *"redroid:test"* ]]; then exit 1; fi
 second='{"data":{"total":3,"list":[]}}'
 if check_redroid || [[ "$failure" != "invalid or empty page" ]]; then exit 1; fi
+for second in '<html>gateway error</html>' '{"data":{"total":2,"list":[{}]}}' '{"data":{"total":3,"list":{}}}' '{"data":{"total":"3","list":[{}]}}'; do
+    failure=''
+    if check_redroid || [[ "$failure" != "invalid or empty page" ]]; then exit 1; fi
+done
 # A failing family also fails the combined contract, even if later families pass.
 check_seeded_image_family() { [[ "$2" != ReDroid ]]; }
 log_success() { :; }
