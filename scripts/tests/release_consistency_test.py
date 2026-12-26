@@ -1,6 +1,9 @@
 import json
+import os
+import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -36,7 +39,9 @@ class ReleaseConsistencyTests(unittest.TestCase):
         self.assertEqual(workflow.count("BUILD_COMMIT=${{ needs.check-workflow-success.outputs.commit }}"), 2)
         self.assertEqual(workflow.count("SERVER_VERSION=${{ needs.check-workflow-success.outputs.tag }}"), 2)
         self.assertEqual(workflow.count("FRONTEND_SOURCE=release"), 2)
-        self.assertEqual(workflow.count('unzip -q "$RUNNER_TEMP/release/web-dist.zip" -d .release-web'), 2)
+        self.assertEqual(workflow.count('run: &stage_release_assets |'), 1)
+        self.assertEqual(workflow.count('run: *stage_release_assets'), 1)
+        self.assertIn('unzip -q "$RUNNER_TEMP/release/web-dist.zip" -d .release-web', workflow)
         for relative in ("Dockerfile", "Dockerfile.no-db"):
             dockerfile = (root / relative).read_text()
             self.assertIn("ARG FRONTEND_SOURCE=build", dockerfile)
@@ -49,6 +54,43 @@ class ReleaseConsistencyTests(unittest.TestCase):
         self.assertEqual(release.count("ref: ${{ needs.prepare-release.outputs.commit }}"), 3)
         for data in (release, workflow):
             self.assertIn("name: release-source", data)
+
+    def test_docker_asset_window_and_checksum_gate(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / ".github/workflows/build_docker.yml").read_text()
+        stage = workflow.split("run: &stage_release_assets |\n", 1)[1]
+        stage = textwrap.dedent(stage.split("        python3 scripts/verify_release_consistency.py", 1)[0])
+        # gh can exit zero with an incomplete set when one asset is being replaced.
+        fixture = r"""
+        sleep() { :; }
+        gh() {
+          echo call >> attempts
+          while [[ "$1" != --dir ]]; do shift; done
+          local target="$2"
+          (
+            cd "$target"
+            echo web > web-dist.zip
+            echo one > oneclickvirt-agent-linux-amd64.tar.gz
+            echo two > oneclickvirt-agent-linux-arm64.tar.gz
+            if [[ "$MODE" == absent || ( "$MODE" == window && "$attempt" == 1 ) ]]; then
+              exit 0
+            fi
+            sha256sum web-dist.zip oneclickvirt-agent-linux-amd64.tar.gz > SHA256SUMS
+            if [[ "$MODE" != omitted ]]; then
+              sha256sum oneclickvirt-agent-linux-arm64.tar.gz >> SHA256SUMS
+            fi
+            if [[ "$MODE" == corrupt ]]; then echo different > web-dist.zip; fi
+          )
+        }
+        """
+        for mode, ok, attempts in (("window", True, 2), ("absent", False, 3),
+                                   ("omitted", False, 1), ("corrupt", False, 1)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                env = dict(os.environ, MODE=mode, RUNNER_TEMP=temp, TAG="v1", GITHUB_REPOSITORY="fixture")
+                result = subprocess.run(["bash", "-c", fixture + stage], cwd=temp, env=env,
+                                        text=True, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+                self.assertEqual(len((Path(temp) / "attempts").read_text().splitlines()), attempts)
 
     def create_dist(self, root: Path, sponsor_text: str = "") -> None:
         (root / "js").mkdir(parents=True)

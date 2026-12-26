@@ -108,19 +108,21 @@ jobs:
                   retained.append(line if line.endswith('\n') else line + '\n')
           for asset in sorted(pathlib.Path('dist').iterdir()):
               retained.append(hashlib.sha256(asset.read_bytes()).hexdigest() + '  ' + asset.name + '\n')
-          pathlib.Path('dist/SHA256SUMS').write_text(''.join(retained))
+          # The release builder writes the Skill rows before the DSH rows.
+          # A change of ordering alone must not replace the live manifest.
+          if sorted(lines) != sorted(retained):
+              pathlib.Path('dist/SHA256SUMS').write_text(''.join(retained))
           PYCODE
-          if gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'oneclickvirt-skill*' --dir "$RUNNER_TEMP/previous-skill"; then
-            unchanged=true
-            for asset in dist/*; do
-              cmp -s "$asset" "$RUNNER_TEMP/previous-skill/$(basename "$asset")" || unchanged=false
-            done
-            if [[ "$unchanged" == true ]]; then
-              echo 'Published Skill assets are already current.'
-              exit 0
-            fi
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern 'oneclickvirt-skill*' --dir "$RUNNER_TEMP/previous-skill" || echo 'Checking for missing Skill assets.'
+          changed=()
+          for asset in dist/*; do
+            cmp -s "$asset" "$RUNNER_TEMP/previous-skill/$(basename "$asset")" || changed+=("$asset")
+          done
+          if [[ "${#changed[@]}" == 0 ]]; then
+            echo 'Published Skill assets are already current.'
+            exit 0
           fi
-          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --clobber "${changed[@]}"
 
   verify-installation:
     needs: reconcile

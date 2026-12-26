@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -33,6 +34,29 @@ def tar_bytes(name, data, link=None):
 
 
 class DistributionTests(unittest.TestCase):
+    def test_reconciliation_preserves_release_manifest_when_only_row_order_differs(self):
+        workflow = (ROOT / ".github/workflows/publish-openclaw-skill.yml").read_text()
+        step = workflow.split("name: Publish or repair only Skill assets", 1)[1]
+        script = textwrap.dedent(step.split("<<'PYCODE'\n", 1)[1].split("\n          PYCODE", 1)[0])
+        dist = self.root / "dist"
+        dist.mkdir()
+        asset = dist / "oneclickvirt-skill.tar.gz"
+        asset.write_bytes(b"unchanged")
+        previous = self.root / "previous-skill"
+        previous.mkdir()
+        manifest = previous / "SHA256SUMS"
+        prefix = "a" * 64 + "  web-dist.zip\n"
+        suffix = "b" * 64 + "  dsh-plugin-oneclickvirt.tgz\n"
+        manifest.write_text(prefix + hashlib.sha256(asset.read_bytes()).hexdigest()
+                            + "  " + asset.name + "\n" + suffix)
+        env = dict(installer.os.environ, RUNNER_TEMP=str(self.root))
+        subprocess.run([sys.executable, "-c", script], cwd=self.root, env=env, check=True)
+        self.assertFalse((dist / "SHA256SUMS").exists())
+        asset.write_bytes(b"new")
+        subprocess.run([sys.executable, "-c", script], cwd=self.root, env=env, check=True)
+        self.assertEqual((dist / "SHA256SUMS").read_text(),
+                         prefix + suffix + hashlib.sha256(b"new").hexdigest() + "  " + asset.name + "\n")
+
     def test_metadata_authentication_never_reaches_assets_or_redirects(self):
         with patch.dict(installer.os.environ, {"GH_TOKEN": "fixture-token"}, clear=True):
             with patch.object(installer.urllib.request, "urlopen") as open_url:

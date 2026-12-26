@@ -8,6 +8,7 @@ concurrency:
 on:
   release:
     types: [published]
+  deployment_status: {}
   workflow_dispatch:
     inputs:
       base_url:
@@ -44,23 +45,45 @@ jobs:
             --version "$RELEASE_TAG"
 
   verify-deployment:
-    if: github.event_name == 'workflow_dispatch'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'deployment_status' &&
+       github.event.deployment_status.state == 'success' &&
+       (github.event.deployment.environment == 'beta' || github.event.deployment.environment == 'production'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
       - name: Verify deployed controller, assets and sponsors
         env:
           BASE_URL: ${{ github.event.inputs.base_url }}
           RELEASE_TAG: ${{ github.event.inputs.release_tag }}
+          DEPLOYED_SHA: ${{ github.event.deployment.sha }}
+          DEPLOYED_ENV: ${{ github.event.deployment.environment }}
+          DEPLOYED_URL: ${{ github.event.deployment_status.environment_url }}
+          PRODUCTION_URL: ${{ vars.ONECLICKVIRT_PRODUCTION_URL }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == deployment_status ]]; then
+            BASE_URL=https://beta.spiritlhl.net
+            if [[ "${DEPLOYED_ENV,,}" == production ]]; then
+              BASE_URL="${PRODUCTION_URL:?Missing ONECLICKVIRT_PRODUCTION_URL for production}"
+            fi
+            [[ -z "$DEPLOYED_URL" || "${DEPLOYED_URL%/}" == "${BASE_URL%/}" ]]
+            [[ "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]
+            RELEASE_TAG=$(git ls-remote --refs --tags origin 'refs/tags/v*' | awk -v sha="$DEPLOYED_SHA" \
+              '$1 == sha {print substr($2, 11)}' | grep -E '^v[0-9]{8}-[0-9]{6}$')
+          fi
           [[ "$RELEASE_TAG" =~ ^v[0-9]{8}-[0-9]{6}$ ]]
-          commit=$(git ls-remote origin "refs/tags/$RELEASE_TAG" | cut -f1)
-          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          git fetch --depth=1 --no-tags origin "refs/tags/$RELEASE_TAG"
+          commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          [[ -z "$DEPLOYED_SHA" || "$commit" == "$DEPLOYED_SHA" ]]
+          git show "$commit:web/src/view/home/index.vue" > "$RUNNER_TEMP/release-home.vue"
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern web-dist.zip --dir "$RUNNER_TEMP/release"
           python3 scripts/verify_release_consistency.py --online-url "$BASE_URL" --version "$RELEASE_TAG" \
-            --commit "$commit" --archive "$RUNNER_TEMP/release/web-dist.zip"
+            --commit "$commit" --archive "$RUNNER_TEMP/release/web-dist.zip" --source-home "$RUNNER_TEMP/release-home.vue"

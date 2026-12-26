@@ -99,11 +99,6 @@ jobs:
           variant: no-db
           dockerfile: Dockerfile.no-db
     steps:
-    - name: Load trusted network recovery helpers
-      shell: bash
-      run: |
-        set -euo pipefail
-        curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --retry 3 --retry-max-time 180 --retry-connrefused "https://raw.githubusercontent.com/oneclickvirt/oneclickvirt/main/.github/scripts/ci_network.sh" -o "$RUNNER_TEMP/ci-network.sh"
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -136,17 +131,44 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
         TAG: ${{ needs.check-workflow-success.outputs.tag }}
-      run: |
+      run: &stage_release_assets |
         set -euo pipefail
         mkdir -p server/assets/agent web/public/controller-agent
-        gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" \
-          --pattern 'oneclickvirt-agent-linux-*.tar.gz' --pattern SHA256SUMS --pattern web-dist.zip
-        (cd "$RUNNER_TEMP/release" && sha256sum --check --ignore-missing SHA256SUMS)
+        agents=(oneclickvirt-agent-linux-amd64.tar.gz oneclickvirt-agent-linux-arm64.tar.gz)
+        files=(web-dist.zip "${agents[@]}")
+        # GitHub may briefly omit an asset while it is being replaced. gh can
+        # still return success if any of the requested patterns matched.
+        for attempt in 1 2 3; do
+          stage=$(mktemp -d "$RUNNER_TEMP/release.XXXXXXXX")
+          if gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$stage" \
+            --pattern 'oneclickvirt-agent-linux-*.tar.gz' --pattern SHA256SUMS --pattern web-dist.zip; then
+            complete=true
+            for file in SHA256SUMS "${files[@]}"; do
+              [[ -s "$stage/$file" ]] || complete=false
+            done
+            if [[ "$complete" == true ]]; then
+              mv "$stage" "$RUNNER_TEMP/release"
+              break
+            fi
+          fi
+          if [[ "$attempt" == 3 ]]; then
+            echo "::error::Incomplete release assets for $TAG"
+            exit 1
+          fi
+          sleep "$((attempt * 3))"
+        done
+        # Never retry a checksum failure or accept a file missing from the manifest.
+        (
+          cd "$RUNNER_TEMP/release"
+          for file in "${files[@]}"; do
+            awk -v name="$file" 'NF == 2 && $2 == name { print $1 "  " name; n++ } END { exit n != 1 }' SHA256SUMS | sha256sum -c -
+          done
+        )
         python3 scripts/verify_release_consistency.py --archive "$RUNNER_TEMP/release/web-dist.zip" \
           --source-home web/src/view/home/index.vue --version "$TAG" --commit "$(git rev-parse HEAD)"
         mkdir .release-web
         unzip -q "$RUNNER_TEMP/release/web-dist.zip" -d .release-web
-        for file in oneclickvirt-agent-linux-amd64.tar.gz oneclickvirt-agent-linux-arm64.tar.gz; do
+        for file in "${agents[@]}"; do
           unzip -p "$RUNNER_TEMP/release/web-dist.zip" "controller-agent/$file" | cmp - "$RUNNER_TEMP/release/$file"
           cp "$RUNNER_TEMP/release/$file" server/assets/agent/
           cp "$RUNNER_TEMP/release/$file" web/public/controller-agent/
@@ -239,11 +261,6 @@ jobs:
           variant: no-db
           dockerfile: Dockerfile.no-db
     steps:
-    - name: Load trusted network recovery helpers
-      shell: bash
-      run: |
-        set -euo pipefail
-        curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --retry 3 --retry-max-time 180 --retry-connrefused "https://raw.githubusercontent.com/oneclickvirt/oneclickvirt/main/.github/scripts/ci_network.sh" -o "$RUNNER_TEMP/ci-network.sh"
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -276,23 +293,7 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
         TAG: ${{ needs.check-workflow-success.outputs.tag }}
-      run: |
-        set -euo pipefail
-        mkdir -p server/assets/agent web/public/controller-agent
-        gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" \
-          --pattern 'oneclickvirt-agent-linux-*.tar.gz' --pattern SHA256SUMS --pattern web-dist.zip
-        (cd "$RUNNER_TEMP/release" && sha256sum --check --ignore-missing SHA256SUMS)
-        python3 scripts/verify_release_consistency.py --archive "$RUNNER_TEMP/release/web-dist.zip" \
-          --source-home web/src/view/home/index.vue --version "$TAG" --commit "$(git rev-parse HEAD)"
-        mkdir .release-web
-        unzip -q "$RUNNER_TEMP/release/web-dist.zip" -d .release-web
-        for file in oneclickvirt-agent-linux-amd64.tar.gz oneclickvirt-agent-linux-arm64.tar.gz; do
-          unzip -p "$RUNNER_TEMP/release/web-dist.zip" "controller-agent/$file" | cmp - "$RUNNER_TEMP/release/$file"
-          cp "$RUNNER_TEMP/release/$file" server/assets/agent/
-          cp "$RUNNER_TEMP/release/$file" web/public/controller-agent/
-        done
-        cp scripts/install_agent.sh server/assets/agent/
-        cp scripts/install_agent.sh web/public/controller-agent/
+      run: *stage_release_assets
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       with:
