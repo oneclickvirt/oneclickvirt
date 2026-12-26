@@ -2686,7 +2686,56 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。",
+                "description": "使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。POST 仅支持 iDroid 的 api/touch、api/key、api/swipe JSON 操作。",
+                "tags": [
+                    "管理员实例"
+                ],
+                "summary": "代理 Web 控制台",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "实例 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "短期控制台 ticket",
+                        "name": "ticket",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "viewer 资源路径",
+                        "name": "path",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "viewer 内容",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "410": {
+                        "description": "ticket 已过期或已撤销",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。POST 仅支持 iDroid 的 api/touch、api/key、api/swipe JSON 操作。",
                 "tags": [
                     "管理员实例"
                 ],
@@ -15773,7 +15822,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 ` + "`" + `METHOD /api/...` + "`" + ` 或 ` + "`" + `/api/...` + "`" + ` 格式，留空表示继承用户全部 API 权限。",
+                "description": "用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 ` + "`" + `METHOD /api/...` + "`" + ` 或 ` + "`" + `/api/...` + "`" + ` 格式，路径按完整路径段前缀匹配，留空表示继承用户全部 API 权限。受限 Token 不能管理 Token。",
                 "consumes": [
                     "application/json"
                 ],
@@ -15871,6 +15920,70 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "删除失败",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    }
+                }
+            }
+        },
+        "/user/api-tokens/{id}/scopes": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "更新当前用户自有 API Token 的路由 allow-list。scopes 使用 ` + "`" + `METHOD /api/...` + "`" + ` 或 ` + "`" + `/api/...` + "`" + ` 格式，空数组表示恢复为不限制。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "API Token管理"
+                ],
+                "summary": "更新API Token权限范围",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Token ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "权限范围",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/auth.ApiTokenScopesUpdateRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "更新成功",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    },
+                    "404": {
+                        "description": "Token不存在",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    },
+                    "500": {
+                        "description": "更新失败",
                         "schema": {
                             "$ref": "#/definitions/common.Response"
                         }
@@ -17361,7 +17474,56 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。",
+                "description": "使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。POST 仅支持 iDroid 的 api/touch、api/key、api/swipe JSON 操作。",
+                "tags": [
+                    "用户管理"
+                ],
+                "summary": "代理 Web 控制台",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "实例 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "短期控制台 ticket",
+                        "name": "ticket",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "viewer 资源路径",
+                        "name": "path",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "viewer 内容",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "410": {
+                        "description": "ticket 已过期或已撤销",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。POST 仅支持 iDroid 的 api/touch、api/key、api/swipe JSON 操作。",
                 "tags": [
                     "用户管理"
                 ],
@@ -21872,6 +22034,17 @@ const docTemplate = `{
                 }
             }
         },
+        "auth.ApiTokenScopesUpdateRequest": {
+            "type": "object",
+            "properties": {
+                "scopes": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "auth.ForgotPasswordRequest": {
             "type": "object",
             "required": [
@@ -22157,6 +22330,9 @@ const docTemplate = `{
         "common.GuestProfile": {
             "type": "object",
             "properties": {
+                "createTimeoutSeconds": {
+                    "type": "integer"
+                },
                 "guestArchitectures": {
                     "type": "array",
                     "items": {
@@ -22170,6 +22346,15 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "minDiskMB": {
+                    "type": "integer"
+                },
+                "minHostCpu": {
+                    "type": "integer"
+                },
+                "minHostDiskMB": {
+                    "type": "integer"
+                },
+                "minHostMemoryMB": {
                     "type": "integer"
                 },
                 "minKernelVersion": {
@@ -22195,6 +22380,9 @@ const docTemplate = `{
                 },
                 "requiresKnownHost": {
                     "type": "boolean"
+                },
+                "unavailableReason": {
+                    "type": "string"
                 },
                 "variant": {
                     "type": "string"
@@ -22236,6 +22424,12 @@ const docTemplate = `{
                 },
                 "source": {
                     "type": "string"
+                },
+                "totalCpuCores": {
+                    "type": "integer"
+                },
+                "totalMemoryMB": {
+                    "type": "integer"
                 }
             }
         },

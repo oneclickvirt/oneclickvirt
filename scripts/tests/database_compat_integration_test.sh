@@ -67,6 +67,7 @@ SQL
     (cd "$ROOT_DIR/server" && go test -count=1 -race -shuffle=on -timeout=2m -tags=dbintegration -v ./utils/dbconnect -run '^TestLive')
     docker exec -e MYSQL_PWD=ocv-disposable-test-root "$ACTIVE_CONTAINER" "$client" -uroot \
         -e "CREATE DATABASE ocv_softdelete_integration; GRANT ALL ON ocv_softdelete_integration.* TO 'oneclickvirt'@'%';"
+    (cd "$ROOT_DIR/server" && go test -count=1 -race -shuffle=on -timeout=2m -tags=dbintegration -v ./utils -run '^TestLiveSoftDeleteUnique')
     (cd "$ROOT_DIR/server" && go test -count=1 -race -shuffle=on -timeout=2m -tags=dbintegration -v ./service/database -run '^TestLivePortsActiveUniqueIndexMigration$')
     # Use the same disposable engine for the task row-lock regression. The
     # ordinary Go suite cannot prove MySQL locking with its SQLite fixtures.

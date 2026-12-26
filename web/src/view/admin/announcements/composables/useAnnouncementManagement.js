@@ -181,7 +181,7 @@ export function useAnnouncementManagement() {
     
     try {
       await formRef.value.validate()
-    } catch (error) {
+    } catch {
       return
     }
 

@@ -387,7 +387,7 @@ const handleSave = async () => {
         levelMapping: levelMappingInt
       }
 
-      const response = await updateOAuth2Config(providerId.value, data)
+      await updateOAuth2Config(providerId.value, data)
       ElMessage.success(t('admin.config.oauth2SaveSuccess'))
       await loadConfig()
     } catch (error) {
@@ -411,7 +411,7 @@ const resetRegistrationCount = async () => {
       }
     )
 
-    const response = await resetOAuth2RegistrationCount(providerId.value)
+    await resetOAuth2RegistrationCount(providerId.value)
     ElMessage.success(t('admin.config.oauth2ResetCountSuccess'))
     await loadConfig()
   } catch (error) {

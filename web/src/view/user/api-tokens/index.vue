@@ -119,10 +119,17 @@
           </el-table-column>
           <el-table-column
             :label="t('common.actions')"
-            width="100"
+            width="180"
             fixed="right"
           >
             <template #default="{ row }">
+              <el-button
+                link
+                type="primary"
+                @click="openScopeEditor(row)"
+              >
+                {{ t('user.apiTokens.editScopes') }}
+              </el-button>
               <el-popconfirm
                 :title="t('user.apiTokens.deleteConfirm')"
                 @confirm="handleDelete(row.id)"
@@ -183,14 +190,23 @@
           :label="t('user.apiTokens.scopes')"
           prop="scopes"
         >
-          <el-input
+          <el-select
             v-model="createForm.scopes"
-            type="textarea"
-            :rows="3"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            :reserve-keyword="false"
             :placeholder="t('user.apiTokens.scopesPlaceholder')"
-            maxlength="512"
-            show-word-limit
-          />
+            style="width: 100%"
+          >
+            <el-option
+              v-for="option in scopeOptions"
+              :key="option.value"
+              :label="t(option.labelKey)"
+              :value="option.value"
+            />
+          </el-select>
           <div class="form-hint">
             {{ t('user.apiTokens.scopesHint') }}
           </div>
@@ -204,6 +220,49 @@
           type="primary"
           :loading="creating"
           @click="handleCreate"
+        >
+          {{ t('common.confirm') }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="showScopeDialog"
+      :title="t('user.apiTokens.editScopes')"
+      width="560px"
+    >
+      <el-form label-width="100px">
+        <el-form-item :label="t('user.apiTokens.scopes')">
+          <el-select
+            v-model="scopeForm"
+            multiple
+            filterable
+            allow-create
+            default-first-option
+            :reserve-keyword="false"
+            :placeholder="t('user.apiTokens.scopesPlaceholder')"
+            style="width: 100%"
+          >
+            <el-option
+              v-for="option in scopeOptions"
+              :key="option.value"
+              :label="t(option.labelKey)"
+              :value="option.value"
+            />
+          </el-select>
+          <div class="form-hint">
+            {{ t('user.apiTokens.scopesHint') }}
+          </div>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="showScopeDialog = false">
+          {{ t('common.cancel') }}
+        </el-button>
+        <el-button
+          type="primary"
+          :loading="updatingScopes"
+          @click="handleScopeUpdate"
         >
           {{ t('common.confirm') }}
         </el-button>
@@ -259,7 +318,8 @@ import { ref, onMounted } from 'vue'
 import { Delete, CopyDocument } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
-import { createApiToken, getApiTokenList, deleteApiToken } from '@/api/auth'
+import { createApiToken, getApiTokenList, deleteApiToken, updateApiTokenScopes } from '@/api/auth'
+import { apiTokenScopeOptions, normalizeApiTokenScopes, parseApiTokenScopeRestriction } from '@/utils/api-token-scopes'
 
 const { t } = useI18n()
 
@@ -268,13 +328,18 @@ const loading = ref(false)
 const creating = ref(false)
 const showCreateDialog = ref(false)
 const showTokenDialog = ref(false)
+const showScopeDialog = ref(false)
+const updatingScopes = ref(false)
+const editingTokenId = ref(null)
+const scopeForm = ref([])
+const scopeOptions = apiTokenScopeOptions
 const newToken = ref('')
 const createFormRef = ref(null)
 
 const createForm = ref({
   name: '',
   expireDays: 0,
-  scopes: ''
+  scopes: []
 })
 
 const createRules = {
@@ -301,7 +366,7 @@ const loadTokens = async () => {
 }
 
 const resetCreateForm = () => {
-  createForm.value = { name: '', expireDays: 0, scopes: '' }
+  createForm.value = { name: '', expireDays: 0, scopes: [] }
   createFormRef.value?.clearValidate()
 }
 
@@ -315,10 +380,7 @@ const handleCreate = async () => {
     const res = await createApiToken({
       name: createForm.value.name,
       expireDays: createForm.value.expireDays || 0,
-      scopes: createForm.value.scopes
-        .split(/[\n,]+/)
-        .map(scope => scope.trim())
-        .filter(Boolean)
+      scopes: normalizeApiTokenScopes(createForm.value.scopes)
     })
     const token = res.data?.token || res.data?.Token || ''
     newToken.value = token
@@ -329,6 +391,29 @@ const handleCreate = async () => {
     ElMessage.error(t('user.apiTokens.createFailed'))
   } finally {
     creating.value = false
+  }
+}
+
+const openScopeEditor = (token) => {
+  editingTokenId.value = token.id
+  scopeForm.value = parseApiTokenScopeRestriction(token.scopeRestriction)
+  showScopeDialog.value = true
+}
+
+const handleScopeUpdate = async () => {
+  if (!editingTokenId.value) return
+  updatingScopes.value = true
+  try {
+    await updateApiTokenScopes(editingTokenId.value, {
+      scopes: normalizeApiTokenScopes(scopeForm.value)
+    })
+    ElMessage.success(t('user.apiTokens.scopeUpdateSuccess'))
+    showScopeDialog.value = false
+    await loadTokens()
+  } catch {
+    ElMessage.error(t('user.apiTokens.scopeUpdateFailed'))
+  } finally {
+    updatingScopes.value = false
   }
 }
 

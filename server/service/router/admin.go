@@ -76,6 +76,7 @@ func InitAdminRouter(Router *gin.RouterGroup) {
 		NormalAdminGroup.GET("/instances/:id/console/spice-ws", admin.AdminInstanceConsoleSpiceWebSocket)
 		NormalAdminGroup.GET("/instances/:id/console/spice/*path", admin.AdminInstanceConsoleSpiceAsset)
 		NormalAdminGroup.GET("/instances/:id/console/web/:ticket/*path", admin.AdminInstanceConsoleWeb)
+		NormalAdminGroup.POST("/instances/:id/console/web/:ticket/*path", admin.AdminInstanceConsoleWeb)
 		NormalAdminGroup.GET("/instances/:id/sftp/list", admin.AdminInstanceSFTPList)
 		NormalAdminGroup.GET("/instances/:id/sftp/download", admin.AdminInstanceSFTPDownload)
 		NormalAdminGroup.POST("/instances/:id/sftp/upload", admin.AdminInstanceSFTPUpload)

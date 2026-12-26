@@ -7,14 +7,15 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"time"
+
+	consoleService "oneclickvirt/service/console"
 
 	"github.com/gin-gonic/gin"
 )
 
 const ConsoleSessionCookieName = "oneclickvirt_console_session"
 
-const consoleSessionLifetime = 5 * time.Minute
+const consoleSessionLifetime = consoleService.WebTicketTTL
 
 func requestAuthToken(c *gin.Context) string {
 	token := strings.TrimSpace(c.GetHeader("Authorization"))
@@ -28,7 +29,7 @@ func requestAuthToken(c *gin.Context) string {
 }
 
 func isConsoleSessionCookieRequest(c *gin.Context) bool {
-	if c.Request.Method != http.MethodGet {
+	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodPost {
 		return false
 	}
 	path := c.Request.URL.Path
@@ -45,6 +46,9 @@ func isConsoleSessionCookieRequest(c *gin.Context) bool {
 		}
 		if _, err := strconv.ParseUint(parts[0], 10, 32); err != nil {
 			return false
+		}
+		if c.Request.Method == http.MethodPost {
+			return len(parts) == 6 && parts[2] == "web" && parts[3] != "" && consoleService.IsViewerInput(c.Request.Method, "/"+strings.Join(parts[4:], "/"))
 		}
 		switch parts[2] {
 		case "ws", "spice-ws":
@@ -102,7 +106,7 @@ func consoleSessionCookiePath(c *gin.Context, instanceID uint) (string, bool) {
 
 // IssueConsoleSessionCookie grants only the browser resources of one instance
 // a short, HttpOnly session. It is accepted only for the selected console
-// WebSockets and SPICE assets; all normal APIs still require the header/query
+// WebSockets, SPICE assets and ticketed viewer routes. Other APIs require the header/query
 // token.
 func IssueConsoleSessionCookie(c *gin.Context, instanceID uint) {
 	token := requestAuthToken(c)

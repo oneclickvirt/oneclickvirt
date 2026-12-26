@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand"
-	"strings"
 	"sync"
 	"time"
 
@@ -504,15 +503,16 @@ func (h *AgentHub) readLoop(ac *AgentConn) {
 				ac.hostname = info.Hostname
 				ac.mu.Unlock()
 				now := time.Now()
+				caps := providerService.AgentCapabilities(info.Capabilities, now)
 				go h.withCurrent(ac, func() {
-					h.updateProviderAgentStatusWithCapabilities(ac.ProviderID, "online", &now, ac.remoteAddr, info.Hostname, info.Version, string(info.Capabilities))
+					h.updateProviderAgentStatusWithCapabilities(ac.ProviderID, "online", &now, ac.remoteAddr, info.Hostname, info.Version, caps)
 				})
 				// Old agents omit capabilities. Once the info frame proves the
 				// transport is live, fill the gap with the controller-side probe.
-				if len(info.Capabilities) == 0 || strings.TrimSpace(string(info.Capabilities)) == "null" {
+				if caps == "" {
 					go func(providerID uint) {
 						if prov, ok := providerService.GetProviderService().GetProviderByID(providerID); ok {
-							providerService.DetectAndUpdateHostCapabilities(providerID, prov)
+							providerService.ProbeLegacyAgent(providerID, prov)
 						}
 					}(ac.ProviderID)
 				}

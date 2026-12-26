@@ -10,9 +10,9 @@ type Domain struct {
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	// 关联
-	UserID     uint `json:"userId" gorm:"not null;index:idx_user_id"`
-	InstanceID uint `json:"instanceId" gorm:"not null;index:idx_instance_id"`
-	ProviderID uint `json:"providerId" gorm:"not null;index:idx_provider_id"`
+	UserID     uint `json:"userId" gorm:"not null;index:idx_domains_user_id"`
+	InstanceID uint `json:"instanceId" gorm:"not null;index:idx_domains_instance_id"`
+	ProviderID uint `json:"providerId" gorm:"not null;index:idx_domains_provider_id"`
 	// 域名信息
 	OwnershipVerified bool   `json:"ownershipVerified" gorm:"default:false"`
 	DomainName        string `json:"domainName" gorm:"uniqueIndex;not null;size:255"`

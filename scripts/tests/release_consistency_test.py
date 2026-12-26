@@ -30,12 +30,25 @@ class ReleaseConsistencyTests(unittest.TestCase):
             self.assertIn("ARG BUILD_COMMIT=docker", dockerfile)
             self.assertIn("BuildCommit=${BUILD_COMMIT}", dockerfile)
 
-        for relative in (
-            ".github/workflows/build_docker.yml",
-            ".github/workflows/arm-controller-tests.yml",
-        ):
-            workflow = (root / relative).read_text(encoding="utf-8")
-            self.assertIn("BUILD_COMMIT=${{ github.sha }}", workflow)
+        arm = (root / ".github/workflows/arm-controller-tests.yml").read_text()
+        self.assertIn("BUILD_COMMIT=${{ github.sha }}", arm)
+        workflow = (root / ".github/workflows/build_docker.yml").read_text()
+        self.assertEqual(workflow.count("BUILD_COMMIT=${{ needs.check-workflow-success.outputs.commit }}"), 2)
+        self.assertEqual(workflow.count("SERVER_VERSION=${{ needs.check-workflow-success.outputs.tag }}"), 2)
+        self.assertEqual(workflow.count("FRONTEND_SOURCE=release"), 2)
+        self.assertEqual(workflow.count('unzip -q "$RUNNER_TEMP/release/web-dist.zip" -d .release-web'), 2)
+        for relative in ("Dockerfile", "Dockerfile.no-db"):
+            dockerfile = (root / relative).read_text()
+            self.assertIn("ARG FRONTEND_SOURCE=build", dockerfile)
+            self.assertIn("FROM frontend-${FRONTEND_SOURCE} AS frontend-builder", dockerfile)
+            self.assertIn("COPY .release-web/ /app/web/dist/", dockerfile)
+            self.assertIn("COPY --from=frontend-builder /app/web/dist /var/www/html", dockerfile)
+        self.assertNotIn("/releases/latest", workflow)
+        self.assertIn("git ls-remote origin", workflow)
+        release = (root / ".github/workflows/build.yml").read_text()
+        self.assertEqual(release.count("ref: ${{ needs.prepare-release.outputs.commit }}"), 3)
+        for data in (release, workflow):
+            self.assertIn("name: release-source", data)
 
     def create_dist(self, root: Path, sponsor_text: str = "") -> None:
         (root / "js").mkdir(parents=True)
@@ -115,3 +128,14 @@ class ReleaseConsistencyTests(unittest.TestCase):
 
         with patch("verify_release_consistency.fetch", side_effect=fake_fetch):
             verify_online("https://example.invalid", "v20261226-010000")
+            with self.assertRaisesRegex(ValueError, "deployed commit"):
+                verify_online("https://example.invalid", None, "wrong-commit")
+            with self.assertRaisesRegex(ValueError, "published archive"):
+                verify_online("https://example.invalid", None, expected_manifest={})
+            responses["js/home.js"] = home + b"unexpected"
+            with self.assertRaisesRegex(ValueError, "asset hash mismatch"):
+                verify_online("https://example.invalid", None)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -25,7 +25,7 @@ type PmacctTrafficRecord struct {
 	// 时间维度（支持5分钟精度）
 	// year和month添加到复合索引中，提升月度查询性能
 	// 添加timestamp到复合索引以支持范围查询
-	Timestamp time.Time `json:"timestamp" gorm:"index:idx_instance_year_month_timestamp,priority:4;index:idx_timestamp;not null;uniqueIndex:uk_instance_timestamp,priority:2"`                                          // 精确时间戳（5分钟对齐）
+	Timestamp time.Time `json:"timestamp" gorm:"index:idx_instance_year_month_timestamp,priority:4;index:idx_pmacct_timestamp;not null;uniqueIndex:uk_instance_timestamp,priority:2"`                                   // 精确时间戳（5分钟对齐）
 	Year      int       `json:"year" gorm:"index:idx_instance_year_month,priority:2;index:idx_instance_year_month_timestamp,priority:2;index:idx_user_year_month,priority:2;index:idx_provider_year_month,priority:2"`  // 年份
 	Month     int       `json:"month" gorm:"index:idx_instance_year_month,priority:3;index:idx_instance_year_month_timestamp,priority:3;index:idx_user_year_month,priority:3;index:idx_provider_year_month,priority:3"` // 月份
 	Day       int       `json:"day"`                                                                                                                                                                                    // 日期
@@ -33,7 +33,7 @@ type PmacctTrafficRecord struct {
 	Minute    int       `json:"minute"`                                                                                                                                                                                 // 分钟（0, 5, 10, ..., 55）
 
 	// 元数据
-	RecordTime time.Time      `json:"record_time" gorm:"index:idx_record_time"` // 记录时间，用于清理过期数据
+	RecordTime time.Time      `json:"record_time" gorm:"index:idx_pmacct_record_time"` // 记录时间，用于清理过期数据
 	CreatedAt  time.Time      `json:"created_at"`
 	UpdatedAt  time.Time      `json:"updated_at"`
 	DeletedAt  gorm.DeletedAt `json:"deleted_at" gorm:"index" swaggerignore:"true"`

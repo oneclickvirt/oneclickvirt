@@ -159,9 +159,7 @@ func (c *LRUCaptchaCache) cleanupLoop() {
 	ticker := time.NewTicker(CaptchaCleanupInterval)
 	defer func() {
 		ticker.Stop()
-		if r := recover(); r != nil {
-			// 静默失败，不记录日志（避免循环依赖）
-		}
+		_ = recover() // 清理协程的异常不传播至调用方
 	}()
 
 	for {

@@ -402,6 +402,24 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 			return fmt.Errorf("获取系统镜像信息失败: %v", err)
 		}
 
+		// Check the replacement before removing a working guest.
+		image := resetCtx.SystemImage
+		if profile, ok := utils.GuestProfileForImage(image.OSType, image.InstanceType, image.Name, image.URL); ok {
+			var caps utils.HostCapabilities
+			if raw := resetCtx.Provider.Capabilities; raw != "" && json.Unmarshal([]byte(raw), &caps) != nil {
+				return fmt.Errorf("宿主能力数据无效，请等待节点重新上报")
+			}
+			if reason := utils.GuestUnavailableReason(profile, resetCtx.Provider.Type, caps, resetCtx.Provider.NodeMemoryTotal, resetCtx.Provider.NodeCPUCores); reason != "" {
+				return errors.New(reason)
+			}
+			if reason := utils.ValidateGuestProfile(profile, caps, resetCtx.Instance.Memory, resetCtx.Instance.Disk); reason != "" {
+				return errors.New(reason)
+			}
+			if resetCtx.Instance.CPU < profile.MinCPU {
+				return fmt.Errorf("重装此镜像至少需要 %d 核 CPU", profile.MinCPU)
+			}
+		}
+
 		// 更新实例镜像名称为用户选择的镜像（可能与原镜像不同）
 		resetCtx.Instance.Image = resetImageName
 		resetCtx.Instance.OSType = resetCtx.SystemImage.OSType
@@ -419,10 +437,10 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 		return err
 	}
 	if utils.NetworkTypeHasIPv6(resetCtx.Instance.NetworkType) && !ipv6PoolService.SupportsStaticIPv6(resetCtx.Provider.Type) {
-		return fmt.Errorf("Provider类型 %s 当前不支持实例IPv6网络配置，无法安全重建", resetCtx.Provider.Type)
+		return fmt.Errorf("provider 类型 %s 当前不支持实例 IPv6 网络配置，无法安全重建", resetCtx.Provider.Type)
 	}
 	if resetCtx.OldAllocatedIPv6 != "" && !ipv6PoolService.SupportsStaticIPv6(resetCtx.Provider.Type) {
-		return fmt.Errorf("Provider类型 %s 无法在重建时恢复控制面分配的静态IPv6地址", resetCtx.Provider.Type)
+		return fmt.Errorf("provider 类型 %s 无法在重建时恢复控制面分配的静态 IPv6 地址", resetCtx.Provider.Type)
 	}
 	if ipv6PoolService.RequiresRoutedStaticIPv6(resetCtx.Provider.Type) &&
 		(utils.NetworkTypeHasIPv6(resetCtx.Instance.NetworkType) || resetCtx.OldAllocatedIPv6 != "") {
@@ -762,6 +780,7 @@ func (s *TaskService) resetTask_CreateNewInstance(ctx context.Context, task *adm
 				"ipv6_port_mapping_method": resetCtx.Provider.IPv6PortMappingMethod,
 				"network_type":             resetCtx.Instance.NetworkType, // 继承原实例的网络类型（而非Provider默认类型）
 				"instance_id":              fmt.Sprintf("%d", resetCtx.NewInstanceID),
+				"connection_type":          resetCtx.Provider.ConnectionType,
 				"provider_id":              fmt.Sprintf("%d", resetCtx.Provider.ID),
 				"reset_from_instance_id":   fmt.Sprintf("%d", resetCtx.OldInstanceID),
 			},
@@ -839,7 +858,7 @@ func (s *TaskService) resetTask_CreateNewInstance(ctx context.Context, task *adm
 			return tx.Model(&providerModel.Instance{}).Where("id = ?", resetCtx.NewInstanceID).
 				Update("status", "failed").Error
 		})
-		return fmt.Errorf("Provider创建实例失败: %v", err)
+		return fmt.Errorf("provider 创建实例失败: %v", err)
 	}
 
 	// 等待实例启动：QEMU/KubeVirt虚拟机启动慢，需要更长等待

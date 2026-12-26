@@ -2,6 +2,7 @@ package images
 
 import (
 	"crypto/md5"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -335,7 +336,7 @@ func (s *ImageService) GetFilteredImages(providerID uint, instanceType string) (
 	// 获取Provider信息
 	var provider providerModel.Provider
 	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
-		return nil, fmt.Errorf("Provider不存在: %v", err)
+		return nil, fmt.Errorf("provider 不存在: %v", err)
 	}
 
 	// 验证Provider是否支持该实例类型
@@ -347,11 +348,31 @@ func (s *ImageService) GetFilteredImages(providerID uint, instanceType string) (
 	}
 
 	// 设置默认架构
-	architecture := provider.Architecture
+	architecture := utils.NormalizeArchitecture(provider.Architecture)
+	var caps utils.HostCapabilities
+	if provider.Capabilities != "" {
+		if err := json.Unmarshal([]byte(provider.Capabilities), &caps); err != nil {
+			return nil, fmt.Errorf("宿主能力数据无效，请等待节点重新上报")
+		}
+		if caps.Architecture != "" {
+			architecture = utils.NormalizeArchitecture(caps.Architecture)
+		}
+	}
 	if architecture == "" {
 		architecture = "amd64" // 默认amd64架构
 	}
 
 	// 根据Provider类型、实例类型和架构过滤镜像
-	return s.GetAvailableImages(provider.Type, instanceType, architecture)
+	images, err := s.GetAvailableImages(provider.Type, instanceType, architecture)
+	if err != nil {
+		return nil, err
+	}
+	available := images[:0]
+	for _, img := range images {
+		if p, ok := utils.GuestProfileForImage(img.OSType, img.InstanceType, img.Name, img.URL); ok && utils.GuestUnavailableReason(p, provider.Type, caps, provider.NodeMemoryTotal, provider.NodeCPUCores) != "" {
+			continue
+		}
+		available = append(available, img)
+	}
+	return available, nil
 }

@@ -124,7 +124,7 @@ import OtherTab from './components/OtherTab.vue'
 
 const {
   activeTab, config, instanceTypePermissions, loading,
-  saveConfig, resetConfig, t
+  saveConfig, resetConfig
 } = useConfigManagement()
 </script>
 

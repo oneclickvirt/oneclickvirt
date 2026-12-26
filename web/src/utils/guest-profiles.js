@@ -21,6 +21,7 @@ const hasHostProbe = (host) => {
   if (!host || typeof host !== 'object') return false
   return Boolean(
     host.source ||
+    Object.prototype.hasOwnProperty.call(host, 'totalCpuCores') ||
     host.observedAt ||
     host.kernelVersion ||
     host.architecture ||
@@ -107,6 +108,7 @@ export function isGuestImageSelectable(image, capabilities = {}, provider = {}) 
   const profiles = Array.isArray(capabilities?.guestProfiles) ? capabilities.guestProfiles : []
   if (!profiles.length) return true
   if (!profile) return true
+  if (profile.unavailableReason) return false
 
   const host = capabilities?.hostCapabilities
   if (profile.requiresKnownHost && (!hasHostProbe(host) || !host?.architecture)) return false

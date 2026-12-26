@@ -74,10 +74,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, defineComponent, h as vueH, resolveComponent as resolveVueComponent } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
-import { getUserKYC, queryAlipayKYCResult } from '@/api/features'
+import { getUserKYC, queryAlipayKYCResult, submitUserKYC, submitAlipayKYC } from '@/api/features'
 import { useFeatureStore } from '@/pinia/modules/feature'
 
 const { t } = useI18n()
@@ -125,13 +125,7 @@ async function handleQueryAlipay() {
 }
 
 onMounted(() => fetchKYC())
-</script>
 
-<script>
-import { defineComponent, ref as componentRef, h as vueH, resolveComponent as resolveVueComponent } from 'vue'
-import { ElMessage as ElementMessage } from 'element-plus'
-import { useI18n as useVueI18n } from 'vue-i18n'
-import { submitUserKYC as submitUserKYCRequest, submitAlipayKYC as submitAlipayKYCRequest } from '@/api/features'
 
 // 内联KYC表单组件
 const KycFormComponent = defineComponent({
@@ -141,31 +135,31 @@ const KycFormComponent = defineComponent({
   },
   emits: ['submitted'],
   setup(props, { emit }) {
-    const { t } = useVueI18n()
-    const submitting = componentRef(false)
-    const selectedMethod = componentRef(props.kycMethod === 'both' ? 'manual' : props.kycMethod)
-    const form = componentRef({ realName: '', idNumber: '' })
+    const { t } = useI18n()
+    const submitting = ref(false)
+    const selectedMethod = ref(props.kycMethod === 'both' ? 'manual' : props.kycMethod)
+    const form = ref({ realName: '', idNumber: '' })
 
     async function handleSubmit() {
       if (!form.value.realName || !form.value.idNumber) {
-        ElementMessage.warning(t('user.kyc.fillAllFields'))
+        ElMessage.warning(t('user.kyc.fillAllFields'))
         return
       }
       submitting.value = true
       try {
         if (selectedMethod.value === 'alipay') {
-          const res = await submitAlipayKYCRequest(form.value)
+          const res = await submitAlipayKYC(form.value)
           if (res.code === 200) {
-            ElementMessage.success(t('user.kyc.alipayRedirectTip'))
+            ElMessage.success(t('user.kyc.alipayRedirectTip'))
             if (res.data?.certifyUrl) {
               window.open(res.data.certifyUrl, '_blank')
             }
             emit('submitted')
           }
         } else {
-          const res = await submitUserKYCRequest(form.value)
+          const res = await submitUserKYC(form.value)
           if (res.code === 200) {
-            ElementMessage.success(t('user.kyc.submitSuccess'))
+            ElMessage.success(t('user.kyc.submitSuccess'))
             emit('submitted')
           }
         }
@@ -242,8 +236,6 @@ const KycFormComponent = defineComponent({
     }
   }
 })
-
-export default { components: { KycFormComponent } }
 </script>
 
 <style scoped>

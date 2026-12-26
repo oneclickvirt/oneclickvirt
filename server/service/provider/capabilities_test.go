@@ -1,8 +1,16 @@
 package provider
 
 import (
+	"context"
+	"encoding/json"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"oneclickvirt/global"
+	"oneclickvirt/provider"
+	"oneclickvirt/utils"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseHostCapabilitiesProbe(t *testing.T) {
@@ -27,5 +35,77 @@ func TestParseHostCapabilitiesProbe(t *testing.T) {
 func TestParseHostCapabilitiesProbeRejectsIncompleteOutput(t *testing.T) {
 	if _, ok := parseHostCapabilitiesProbe("ARCH=amd64\nKVM=1\n"); ok {
 		t.Fatal("incomplete probe output should be rejected")
+	}
+}
+
+type capabilityTestNode struct {
+	provider.Provider
+	during func()
+	probes int
+}
+
+func (node *capabilityTestNode) ExecuteSSHCommand(context.Context, string) (string, error) {
+	node.probes++
+	if node.during != nil {
+		node.during()
+	}
+	return "ARCH=x86_64\nCPU=8\nKERNEL=6.8\nKVM=1\nMEMORY=4194304\nDISK=12345678\n", nil
+}
+
+func TestAgentCapabilityFallbackAndConcurrentUpdate(t *testing.T) {
+	for _, raw := range []string{"", "null", "{}", `{"architecture":"arm64","kernelVersion":"5.15"}`} {
+		if AgentCapabilities([]byte(raw), time.Now()) != "" {
+			t.Fatalf("expected fallback for %s", raw)
+		}
+	}
+	now := time.Now()
+	caps := AgentCapabilities([]byte(`{"architecture":"aarch64","kernelVersion":"6.1","observedAt":"1","kvmReadableWritable":false,"privilegedContainers":false,"binderLinux":true,"seccompUnconfined":true,"availableDiskMB":51200,"totalMemoryMB":8192,"totalCpuCores":4}`), now)
+	var got utils.HostCapabilities
+	if json.Unmarshal([]byte(caps), &got) != nil || got.Architecture != "arm64" || got.Source != "agent" || got.ObservedAt != now.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("bad normalization: %s", caps)
+	}
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := db.DB()
+	defer sqlDB.Close()
+	old := global.GetDB()
+	global.SetDB(db)
+	defer global.SetDB(old)
+	if err := db.Exec("CREATE TABLE providers(id INTEGER PRIMARY KEY, connection_type TEXT, architecture TEXT, capabilities TEXT, deleted_at DATETIME, updated_at DATETIME); INSERT INTO providers(id,connection_type) VALUES(1,'agent')").Error; err != nil {
+		t.Fatal(err)
+	}
+	save := func() {
+		if err := db.Exec("UPDATE providers SET capabilities=?,architecture='arm64' WHERE id=1", caps).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func() utils.HostCapabilities {
+		var raw string
+		var c utils.HostCapabilities
+		if db.Raw("SELECT capabilities FROM providers WHERE id=1").Scan(&raw).Error != nil || json.Unmarshal([]byte(raw), &c) != nil {
+			t.Fatal("missing capabilities")
+		}
+		return c
+	}
+	node := &capabilityTestNode{}
+	DetectAndUpdateHostCapabilities(1, node)
+	if c := read(); c.Source != "remote-probe" || c.TotalMemoryMB != 4096 {
+		t.Fatalf("first probe: %+v", c)
+	}
+	save()
+	DetectAndUpdateHostCapabilities(1, node)
+	if node.probes != 1 {
+		t.Fatal("fresh agent frame was ignored")
+	}
+	ProbeLegacyAgent(1, node)
+	if c := read(); c.Architecture != "amd64" {
+		t.Fatal("downgraded agent failed to fall back")
+	}
+	node.during = save
+	DetectAndUpdateHostCapabilities(1, node)
+	if read().Source != "agent" {
+		t.Fatal("delayed response overwrote a new agent frame")
 	}
 }

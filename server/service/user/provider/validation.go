@@ -66,7 +66,7 @@ func (s *Service) validateProviderImageCompatibility(provider *providerModel.Pro
 	// Empty capabilities preserve compatibility for old agents, except iOS,
 	// which must never be offered without a confirmed native arm64 host.
 	if profile, ok := utils.GuestProfileForImage(image.OSType, image.InstanceType, image.Name, image.URL); ok {
-		if reason := utils.ValidateGuestProfile(profile, caps, 0, 0); reason != "" {
+		if reason := utils.GuestUnavailableReason(profile, provider.Type, caps, provider.NodeMemoryTotal, provider.NodeCPUCores); reason != "" {
 			return fmt.Errorf("%s", reason)
 		}
 	}

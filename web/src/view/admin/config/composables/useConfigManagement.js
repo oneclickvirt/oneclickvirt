@@ -1,5 +1,5 @@
 import { ref, onMounted } from 'vue'
-import { ElMessage, ElMessageBox, ElNotification } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { getAdminConfig, updateAdminConfig } from '@/api/config'
 import { getInstanceTypePermissions, updateInstanceTypePermissions } from '@/api/admin'
@@ -103,7 +103,7 @@ export function useConfigManagement() {
           }
         }
       }
-    } catch (error) {
+    } catch {
       ElMessage.error(t('admin.config.loadConfigFailed'))
     } finally {
       loading.value = false
@@ -123,7 +123,7 @@ export function useConfigManagement() {
           minLevelForResetVM: response.data.minLevelForResetVM || 2
         }
       }
-    } catch (error) {
+    } catch {
       ElMessage.error(t('admin.config.loadPermissionsFailed'))
     }
   }

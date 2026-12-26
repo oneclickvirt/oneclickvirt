@@ -160,3 +160,20 @@ test('Docker macOS image selection requires KVM and privileged container support
     hostCapabilities: { ...macosCapabilities.hostCapabilities, availableDiskMB: 50000 }
   }), false)
 })
+
+test('a controller rejection hides an otherwise valid guest', () => {
+  const caps = capabilities()
+  caps.guestProfiles[0].unavailableReason = 'insufficient host memory'
+  assert.deepEqual(filterGuestImages([image], caps), [])
+  delete caps.guestProfiles[0].unavailableReason
+  assert.deepEqual(filterGuestImages([image], caps), [image])
+})
+
+test('server unavailable reason blocks a low-resource KVM emulator host', () => {
+  const image = { osType: 'android', instanceType: 'container', architecture: 'amd64', name: 'android-emulator-emulator_14.0' }
+  const caps = {
+    guestProfiles: [{ osType: 'android', instanceType: 'container', variant: 'kvm-emulator', guestArchitectures: ['amd64'], minCpu: 4, minMemoryMB: 4096, minHostCpu: 4, minHostMemoryMB: 6144, needKvm: true, unavailableReason: 'host resources are below the emulator requirement' }],
+    hostCapabilities: { architecture: 'amd64', totalCpuCores: 2, totalMemoryMB: 4096, kvmReadableWritable: true }
+  }
+  assert.equal(isGuestImageSelectable(image, caps), false)
+})

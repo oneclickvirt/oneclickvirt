@@ -1,9 +1,12 @@
 package admin
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	consoleService "oneclickvirt/service/console"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -536,5 +539,108 @@ func TestWebConsoleTicketIsInstanceScopedAndRevocable(t *testing.T) {
 	RevokeWebConsoleTickets(42)
 	if _, ok := resolveWebConsoleTicket(ticket, 42, 7, false); ok {
 		t.Fatal("revoked Web Console ticket still resolved")
+	}
+}
+
+func TestViewerProxyIsolationAndIDroidRewriting(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, h := range []string{"Cookie", "Authorization", "Referer", "X-Api-Key", "X-Auth-Token"} {
+			if r.Header.Get(h) != "" {
+				t.Errorf("leaked %s", h)
+			}
+		}
+		if r.Header.Get("Origin") != "http://"+r.Host || r.URL.Path != "/viewer/" || r.URL.RawQuery != "quality=1" {
+			t.Error("incorrect upstream origin, path or query")
+		}
+		w.Header().Set("Location", "/admin")
+		w.Header().Set("Set-Cookie", "upstream=value")
+		w.Header().Set("Clear-Site-Data", "*")
+		w.Header().Set("ETag", "stale")
+		_, _ = w.Write([]byte(`<img src="/stream.mjpg"><script>fetch('/api/touch');fetch('/api/status')</script>`))
+	}))
+	defer upstream.Close()
+	base, _ := url.Parse(upstream.URL + "/viewer")
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Params = gin.Params{{Key: "path", Value: "/"}}
+	c.Request = httptest.NewRequestWithContext(t.Context(), "GET", "https://controller.test/prefix/?token=private&quality=1", nil)
+	c.Request.Header.Set("Origin", "https://controller.test")
+	for _, h := range []string{"Cookie", "Authorization", "Referer", "X-Api-Key", "X-Auth-Token"} {
+		c.Request.Header.Set(h, "private")
+	}
+	serveViewer(c, base, &http.Transport{}, true)
+	for _, h := range []string{"Location", "Set-Cookie", "Clear-Site-Data", "ETag"} {
+		if recorder.Header().Get(h) != "" {
+			t.Errorf("forwarded %s", h)
+		}
+	}
+	body := recorder.Body.String()
+	if recorder.Code != 200 || recorder.Header().Get("Content-Length") != strconv.Itoa(len(body)) || !strings.Contains(recorder.Header().Get("Cache-Control"), "no-store") {
+		t.Fatal("bad response headers")
+	}
+	for _, path := range []string{"./stream.mjpg", "./api/touch", "./api/status"} {
+		if !strings.Contains(body, path) {
+			t.Errorf("not rewritten: %s", body)
+		}
+	}
+}
+
+func TestWebTicketReissueAndStreamRevocation(t *testing.T) {
+	const id = 8042
+	defer RevokeWebConsoleTickets(id)
+	target := consoleTarget{protocol: consoleProtocolWeb, available: true, webTransport: "ssh"}
+	old := issueWebConsoleTicket(id, 5, false, target)
+	resolved, ok := resolveWebConsoleTicket(old, id, 5, false)
+	if !ok || resolved.webSSH == nil {
+		t.Fatal("no SSH lease")
+	}
+	ctx, release, ok := consoleService.BindWebStream(context.Background(), id, resolved.webIssuedAt, resolved.webExpiresAt)
+	if !ok {
+		t.Fatal("bind failed")
+	}
+	defer release()
+	consoleService.RevokeWebConsoleTickets(id)
+	if ctx.Err() == nil {
+		t.Fatal("stream remains live")
+	}
+	fresh := issueWebConsoleTicket(id, 5, false, target)
+	if _, ok := resolveWebConsoleTicket(fresh, id, 5, false); !ok {
+		t.Fatal("fresh ticket refused")
+	}
+	if _, ok := resolveWebConsoleTicket(old, id, 5, false); ok {
+		t.Fatal("old ticket restored")
+	}
+	if _, _, ok := consoleService.BindWebStream(context.Background(), id, time.Now(), time.Now().Add(-time.Second)); ok {
+		t.Fatal("expired stream bound")
+	}
+	consoleRepairMu.Lock()
+	entry := webConsoleTickets[fresh]
+	entry.expiresAt = time.Now().Add(-time.Second)
+	webConsoleTickets[fresh] = entry
+	consoleRepairMu.Unlock()
+	if _, ok := resolveWebConsoleTicket(fresh, id, 5, false); ok {
+		t.Fatal("expired ticket resolved")
+	}
+}
+
+type viewerTestTransport func(*http.Request) (*http.Response, error)
+
+func (f viewerTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestViewerRetryOnlyStaticAsset(t *testing.T) {
+	for _, tc := range []struct {
+		method, path, upgrade string
+		calls                 int
+	}{
+		{"GET", "/app/ui.js", "", 2}, {"POST", "/api/touch", "", 1}, {"GET", "/stream.mjpg", "", 1}, {"GET", "/app/ui.js", "websocket", 1},
+	} {
+		calls := 0
+		tr := viewerAssetTransport{viewerTestTransport(func(*http.Request) (*http.Response, error) { calls++; return nil, net.ErrClosed })}
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		r.Header.Set("Upgrade", tc.upgrade)
+		_, _ = tr.RoundTrip(r)
+		if calls != tc.calls {
+			t.Errorf("%s %s: got %d calls", tc.method, tc.path, calls)
+		}
 	}
 }

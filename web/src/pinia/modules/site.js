@@ -36,7 +36,7 @@ export const useSiteStore = defineStore('site', () => {
           siteName.value = res.data.site_name
         }
       }
-    } catch (e) {
+    } catch {
       // 静默失败，使用默认配置
     } finally {
       initialized.value = true

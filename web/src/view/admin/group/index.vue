@@ -35,11 +35,13 @@
           min-width="260"
         >
           <template #default="{ row }">
+            <!-- eslint-disable vue/no-v-html -->
             <div
               v-if="row.groupDescriptionHtml"
               class="description-preview"
-              v-html="row.groupDescriptionHtml"
+              v-html="sanitizeHtml(row.groupDescriptionHtml)"
             />
+            <!-- eslint-enable vue/no-v-html -->
             <el-text
               v-else
               type="info"
@@ -144,10 +146,12 @@
           v-if="descriptionPreview"
           label="预览"
         >
+          <!-- eslint-disable vue/no-v-html -->
           <div
             class="description-preview full"
             v-html="descriptionPreview"
           />
+          <!-- eslint-enable vue/no-v-html -->
         </el-form-item>
         <el-form-item label="包含节点">
           <el-table
@@ -231,7 +235,7 @@ import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import service from '@/utils/request'
-import { renderMarkdown } from '@/utils/markdown'
+import { renderMarkdown, sanitizeHtml } from '@/utils/markdown'
 import { useUserStore } from '@/pinia/modules/user'
 
 const { t } = useI18n()

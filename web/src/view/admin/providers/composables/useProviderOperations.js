@@ -310,7 +310,7 @@ export function useProviderOperations() {
   }
 
   // 自动配置API
-  const autoConfigureAPIHandler = async (provider, force = false) => {
+  const autoConfigureAPIHandler = async (provider) => {
     try {
       const checkResponse = await autoConfigureProvider({
         providerId: provider.id,

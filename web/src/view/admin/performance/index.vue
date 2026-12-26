@@ -417,7 +417,6 @@
 <script setup>
 import { 
   Monitor, 
-  Refresh, 
   Connection, 
   Memo, 
   DeleteFilled,
@@ -426,8 +425,6 @@ import {
 import { usePerformanceMetrics } from './composables/usePerformanceMetrics'
 
 const {
-  t,
-  loading,
   timeRange,
   metrics,
   dbStats,
@@ -436,7 +433,6 @@ const {
   memoryChartRef,
   gcChartRef,
   goroutineChartRef,
-  fetchMetrics,
   fetchHistory,
   formatDuration,
   getGoroutineStatus,

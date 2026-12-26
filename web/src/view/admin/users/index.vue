@@ -217,15 +217,12 @@ const {
   loadUsers, loadLevelOptions, handleSearch, resetFilters,
   handleSelectionChange, handleBatchDelete, handleBatchEnable, handleBatchDisable,
   handleBatchLevelCommand, handleSetUserLevel,
-  getLevelTagType, getUserTypeLabel, getUserTypeTagType,
   handleAddUser, editUser, cancelAddUser, submitAddUser,
   handleToggleUserStatus,
   handleResetPassword, confirmResetPassword, cancelResetPassword,
   handleLoginAsUser, copyPassword,
   handleSetExpiry, confirmSetExpiry,
-  formatDateTime, isExpired,
   handleSizeChange, handleCurrentChange,
-  t
 } = useUserManagement()
 
 onMounted(() => {

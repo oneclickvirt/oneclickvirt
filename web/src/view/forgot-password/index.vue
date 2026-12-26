@@ -234,7 +234,7 @@ const loadCaptchaConfig = async () => {
   try {
     const response = await getPublicConfig()
     captchaEnabled.value = response.data?.captchaEnabled ?? false
-  } catch (error) {
+  } catch {
     captchaEnabled.value = false
   }
 }

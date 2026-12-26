@@ -6,27 +6,63 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
   DOCKER_IMAGE: oneclickvirt/oneclickvirt
   GHCR_IMAGE: ghcr.io/${{ github.repository }}
-  SOURCE_REF: ${{ github.event.workflow_run.head_sha || github.event.inputs.source_ref || github.sha }}
 jobs:
   check-workflow-success:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      tag: ${{ steps.source.outputs.tag }}
+      date: ${{ steps.source.outputs.date }}
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     steps:
+    - name: Download release commit from the triggering run
+      if: github.event_name == 'workflow_run'
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: release-source
+        run-id: ${{ github.event.workflow_run.id }}
+        github-token: ${{ github.token }}
+        path: ${{ runner.temp }}/release-source
+    - name: Resolve immutable release source
+      id: ref
+      env:
+        REQUESTED_REF: ${{ inputs.source_ref }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        if [[ "$GITHUB_EVENT_NAME" == workflow_run ]]; then
+          REQUESTED_REF=$(cat "$RUNNER_TEMP/release-source/release-commit")
+          [[ "$REQUESTED_REF" =~ ^[a-f0-9]{40}$ ]]
+        elif [[ -z "$REQUESTED_REF" ]]; then
+          REQUESTED_REF=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+        fi
+        [[ "$REQUESTED_REF" =~ ^(v[0-9]{8}-[0-9]{6}|[a-f0-9]{40})$ ]]
+        echo "ref=$REQUESTED_REF" >> "$GITHUB_OUTPUT"
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ env.SOURCE_REF }}
-    - name: Check trigger type and status
+        ref: ${{ steps.ref.outputs.ref }}
+        fetch-depth: 2
+    - name: Check release tag and workflow ancestry
+      id: source
+      env:
+        TRIGGER_SHA: ${{ github.event.workflow_run.head_sha }}
       run: |
-        echo "Event name: ${{ github.event_name }}"
-        if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
-          echo "Manually triggered workflow"
-        else
-          echo "Triggered by workflow_run event"
-          echo "Previous workflow: ${{ github.event.workflow_run.name }}"
-          echo "Conclusion: ${{ github.event.workflow_run.conclusion }}"
+        set -euo pipefail
+        commit=$(git rev-parse HEAD)
+        tag=$(awk '/^const ServerVersion = / {gsub(/"/, "", $4); print $4}' server/constant/version.go)
+        [[ "$tag" =~ ^v[0-9]{8}-[0-9]{6}$ ]]
+        test "$(git ls-remote origin "refs/tags/$tag" | cut -f1)" = "$commit"
+        if [[ -n "$TRIGGER_SHA" && "$TRIGGER_SHA" != "$commit" ]]; then
+          test "$(git rev-parse HEAD^)" = "$TRIGGER_SHA"
         fi
+        echo "commit=$commit" >> "$GITHUB_OUTPUT"
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+        echo "date=${tag:1:8}" >> "$GITHUB_OUTPUT"
     - name: Validate no-db runtime configuration persistence
       run: |
         bash -n deploy/no-db-entrypoint.sh scripts/tests/no_db_entrypoint_test.sh
@@ -71,7 +107,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ env.SOURCE_REF }}
+        ref: ${{ needs.check-workflow-success.outputs.commit }}
     - name: Validate Docker context prerequisites
       run: |
         if [ ! -d server/docs ]; then
@@ -96,33 +132,27 @@ jobs:
         fi
         echo "value=${GO_VERSION}" >> "$GITHUB_OUTPUT"
         echo "Resolved Go version: ${GO_VERSION}"
-    - name: Get latest release tag
-      id: latest-tag
+    - name: Stage verified release assets
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ needs.check-workflow-success.outputs.tag }}
       run: |
-        source "$RUNNER_TEMP/ci-network.sh"
-        TAG=$(curl -fsSL "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
-          -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" | \
-          jq -r '.tag_name // "dev"')
-        echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-        echo "Latest release tag: ${TAG}"
-      shell: bash
-    - name: Stage optional agent assets
-      run: |
-        source "$RUNNER_TEMP/ci-network.sh"
-        mkdir -p server/assets/agent
-        cp scripts/install_agent.sh server/assets/agent/install_agent.sh
-
-        TAG="${{ steps.latest-tag.outputs.tag }}"
-        BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+        set -euo pipefail
+        mkdir -p server/assets/agent web/public/controller-agent
+        gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" \
+          --pattern 'oneclickvirt-agent-linux-*.tar.gz' --pattern SHA256SUMS --pattern web-dist.zip
+        (cd "$RUNNER_TEMP/release" && sha256sum --check --ignore-missing SHA256SUMS)
+        python3 scripts/verify_release_consistency.py --archive "$RUNNER_TEMP/release/web-dist.zip" \
+          --source-home web/src/view/home/index.vue --version "$TAG" --commit "$(git rev-parse HEAD)"
+        mkdir .release-web
+        unzip -q "$RUNNER_TEMP/release/web-dist.zip" -d .release-web
         for file in oneclickvirt-agent-linux-amd64.tar.gz oneclickvirt-agent-linux-arm64.tar.gz; do
-          if curl -fsSL "${BASE_URL}/${file}" -o "server/assets/agent/${file}"; then
-            echo "Staged ${file}"
-          else
-            echo "Warning: failed to stage ${file}; Docker build will fall back to runtime GitHub redirects"
-            rm -f "server/assets/agent/${file}"
-          fi
+          unzip -p "$RUNNER_TEMP/release/web-dist.zip" "controller-agent/$file" | cmp - "$RUNNER_TEMP/release/$file"
+          cp "$RUNNER_TEMP/release/$file" server/assets/agent/
+          cp "$RUNNER_TEMP/release/$file" web/public/controller-agent/
         done
-      shell: bash
+        cp scripts/install_agent.sh server/assets/agent/
+        cp scripts/install_agent.sh web/public/controller-agent/
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       with:
@@ -155,9 +185,10 @@ jobs:
         platforms: ${{ matrix.platform }}
         pull: true
         build-args: |
+          FRONTEND_SOURCE=release
           GO_VERSION=${{ steps.go-version.outputs.value }}
-          SERVER_VERSION=${{ steps.latest-tag.outputs.tag }}
-          BUILD_COMMIT=${{ env.SOURCE_REF }}
+          SERVER_VERSION=${{ needs.check-workflow-success.outputs.tag }}
+          BUILD_COMMIT=${{ needs.check-workflow-success.outputs.commit }}
         outputs: type=image,name=${{ env.DOCKER_IMAGE }},push-by-digest=true,name-canonical=true,push=true
         cache-from: |
           type=gha,scope=dockerhub-${{ matrix.variant }}-${{ matrix.arch }}
@@ -216,7 +247,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ env.SOURCE_REF }}
+        ref: ${{ needs.check-workflow-success.outputs.commit }}
     - name: Validate Docker context prerequisites
       run: |
         if [ ! -d server/docs ]; then
@@ -241,33 +272,27 @@ jobs:
         fi
         echo "value=${GO_VERSION}" >> "$GITHUB_OUTPUT"
         echo "Resolved Go version: ${GO_VERSION}"
-    - name: Get latest release tag
-      id: latest-tag
+    - name: Stage verified release assets
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ needs.check-workflow-success.outputs.tag }}
       run: |
-        source "$RUNNER_TEMP/ci-network.sh"
-        TAG=$(curl -fsSL "https://api.github.com/repos/${{ github.repository }}/releases/latest" \
-          -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" | \
-          jq -r '.tag_name // "dev"')
-        echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-        echo "Latest release tag: ${TAG}"
-      shell: bash
-    - name: Stage optional agent assets
-      run: |
-        source "$RUNNER_TEMP/ci-network.sh"
-        mkdir -p server/assets/agent
-        cp scripts/install_agent.sh server/assets/agent/install_agent.sh
-
-        TAG="${{ steps.latest-tag.outputs.tag }}"
-        BASE_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+        set -euo pipefail
+        mkdir -p server/assets/agent web/public/controller-agent
+        gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" \
+          --pattern 'oneclickvirt-agent-linux-*.tar.gz' --pattern SHA256SUMS --pattern web-dist.zip
+        (cd "$RUNNER_TEMP/release" && sha256sum --check --ignore-missing SHA256SUMS)
+        python3 scripts/verify_release_consistency.py --archive "$RUNNER_TEMP/release/web-dist.zip" \
+          --source-home web/src/view/home/index.vue --version "$TAG" --commit "$(git rev-parse HEAD)"
+        mkdir .release-web
+        unzip -q "$RUNNER_TEMP/release/web-dist.zip" -d .release-web
         for file in oneclickvirt-agent-linux-amd64.tar.gz oneclickvirt-agent-linux-arm64.tar.gz; do
-          if curl -fsSL "${BASE_URL}/${file}" -o "server/assets/agent/${file}"; then
-            echo "Staged ${file}"
-          else
-            echo "Warning: failed to stage ${file}; Docker build will fall back to runtime GitHub redirects"
-            rm -f "server/assets/agent/${file}"
-          fi
+          unzip -p "$RUNNER_TEMP/release/web-dist.zip" "controller-agent/$file" | cmp - "$RUNNER_TEMP/release/$file"
+          cp "$RUNNER_TEMP/release/$file" server/assets/agent/
+          cp "$RUNNER_TEMP/release/$file" web/public/controller-agent/
         done
-      shell: bash
+        cp scripts/install_agent.sh server/assets/agent/
+        cp scripts/install_agent.sh web/public/controller-agent/
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       with:
@@ -301,9 +326,10 @@ jobs:
         platforms: ${{ matrix.platform }}
         pull: true
         build-args: |
+          FRONTEND_SOURCE=release
           GO_VERSION=${{ steps.go-version.outputs.value }}
-          SERVER_VERSION=${{ steps.latest-tag.outputs.tag }}
-          BUILD_COMMIT=${{ env.SOURCE_REF }}
+          SERVER_VERSION=${{ needs.check-workflow-success.outputs.tag }}
+          BUILD_COMMIT=${{ needs.check-workflow-success.outputs.commit }}
         outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
         cache-from: |
           type=gha,scope=ghcr-${{ matrix.variant }}-${{ matrix.arch }}
@@ -325,7 +351,7 @@ jobs:
   merge-full-dockerhub:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: build-dockerhub
+    needs: [check-workflow-success, build-dockerhub]
     if: ${{ needs.build-dockerhub.result == 'success' }}
     permissions:
       contents: read
@@ -334,7 +360,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ env.SOURCE_REF }}
+        ref: ${{ needs.check-workflow-success.outputs.commit }}
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - name: Login to Docker Hub
@@ -343,9 +369,6 @@ jobs:
       with:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
-    - name: Get current date
-      id: date
-      run: echo "date=$(date +'%Y%m%d-%H%M%S')" >> "$GITHUB_OUTPUT"
     - name: Download Docker Hub digests
       id: download-dockerhub
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -361,8 +384,8 @@ jobs:
         images: ${{ env.DOCKER_IMAGE }}
         tags: |
           type=raw,value=latest
-          type=raw,value=v${{ steps.date.outputs.date }}
-          type=raw,value={{date 'YYYYMMDD'}}
+          type=raw,value=${{ needs.check-workflow-success.outputs.tag }}
+          type=raw,value=${{ needs.check-workflow-success.outputs.date }}
     - name: Create manifest list and push to Docker Hub
       if: steps.login-dockerhub.outcome == 'success' && steps.download-dockerhub.outcome == 'success'
       working-directory: /tmp/digests-dockerhub
@@ -384,7 +407,7 @@ jobs:
   merge-full-ghcr:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: build-ghcr
+    needs: [check-workflow-success, build-ghcr]
     if: ${{ needs.build-ghcr.result == 'success' }}
     permissions:
       contents: read
@@ -393,7 +416,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ env.SOURCE_REF }}
+        ref: ${{ needs.check-workflow-success.outputs.commit }}
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - name: Login to GitHub Container Registry
@@ -403,9 +426,6 @@ jobs:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    - name: Get current date
-      id: date
-      run: echo "date=$(date +'%Y%m%d-%H%M%S')" >> "$GITHUB_OUTPUT"
     - name: Download GHCR digests
       id: download-ghcr
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -421,8 +441,8 @@ jobs:
         images: ${{ env.GHCR_IMAGE }}
         tags: |
           type=raw,value=latest
-          type=raw,value=v${{ steps.date.outputs.date }}
-          type=raw,value={{date 'YYYYMMDD'}}
+          type=raw,value=${{ needs.check-workflow-success.outputs.tag }}
+          type=raw,value=${{ needs.check-workflow-success.outputs.date }}
     - name: Create manifest list and push to GHCR
       if: steps.login-ghcr.outcome == 'success' && steps.download-ghcr.outcome == 'success'
       working-directory: /tmp/digests-ghcr
@@ -435,7 +455,7 @@ jobs:
   merge-no-db-dockerhub:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: build-dockerhub
+    needs: [check-workflow-success, build-dockerhub]
     if: ${{ needs.build-dockerhub.result == 'success' }}
     permissions:
       contents: read
@@ -444,7 +464,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ env.SOURCE_REF }}
+        ref: ${{ needs.check-workflow-success.outputs.commit }}
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - name: Login to Docker Hub
@@ -453,9 +473,6 @@ jobs:
       with:
         username: ${{ secrets.DOCKERHUB_USERNAME }}
         password: ${{ secrets.DOCKERHUB_TOKEN }}
-    - name: Get current date
-      id: date
-      run: echo "date=$(date +'%Y%m%d-%H%M%S')" >> "$GITHUB_OUTPUT"
     - name: Download Docker Hub digests
       id: download-dockerhub
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -471,8 +488,8 @@ jobs:
         images: ${{ env.DOCKER_IMAGE }}
         tags: |
           type=raw,value=no-db
-          type=raw,value=no-db-v${{ steps.date.outputs.date }}
-          type=raw,value=no-db-{{date 'YYYYMMDD'}}
+          type=raw,value=no-db-${{ needs.check-workflow-success.outputs.tag }}
+          type=raw,value=no-db-${{ needs.check-workflow-success.outputs.date }}
     - name: Create manifest list and push to Docker Hub
       if: steps.login-dockerhub.outcome == 'success' && steps.download-dockerhub.outcome == 'success'
       working-directory: /tmp/digests-dockerhub
@@ -485,7 +502,7 @@ jobs:
   merge-no-db-ghcr:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    needs: build-ghcr
+    needs: [check-workflow-success, build-ghcr]
     if: ${{ needs.build-ghcr.result == 'success' }}
     permissions:
       contents: read
@@ -494,7 +511,7 @@ jobs:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
-        ref: ${{ env.SOURCE_REF }}
+        ref: ${{ needs.check-workflow-success.outputs.commit }}
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
     - name: Login to GitHub Container Registry
@@ -504,9 +521,6 @@ jobs:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ secrets.GITHUB_TOKEN }}
-    - name: Get current date
-      id: date
-      run: echo "date=$(date +'%Y%m%d-%H%M%S')" >> "$GITHUB_OUTPUT"
     - name: Download GHCR digests
       id: download-ghcr
       uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -522,8 +536,8 @@ jobs:
         images: ${{ env.GHCR_IMAGE }}
         tags: |
           type=raw,value=no-db
-          type=raw,value=no-db-v${{ steps.date.outputs.date }}
-          type=raw,value=no-db-{{date 'YYYYMMDD'}}
+          type=raw,value=no-db-${{ needs.check-workflow-success.outputs.tag }}
+          type=raw,value=no-db-${{ needs.check-workflow-success.outputs.date }}
     - name: Create manifest list and push to GHCR
       if: steps.login-ghcr.outcome == 'success' && steps.download-ghcr.outcome == 'success'
       working-directory: /tmp/digests-ghcr
@@ -537,25 +551,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs:
+    - check-workflow-success
     - merge-full-dockerhub
     - merge-full-ghcr
     - merge-no-db-dockerhub
     - merge-no-db-ghcr
-    if: always()
     steps:
     - name: Checkout oneclickvirt repo
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         # Documentation updates must start from the writable default branch.
-        # SOURCE_REF may be a release tag or detached commit used only for images.
         ref: main
         token: ${{ secrets.PAT_TOKEN }}
-    - name: Get current date
-      id: date
-      run: echo "date=$(date +'%Y%m%d')" >> "$GITHUB_OUTPUT"
     - name: Update local README_ZH.md
       run: |
-        DATE_TAG="${{ steps.date.outputs.date }}"
+        DATE_TAG="${{ needs.check-workflow-success.outputs.date }}"
 
         # Normalize legacy Docker Hub namespace before updating date tags.
         sed -i "s#spiritlhl/oneclickvirt#oneclickvirt/oneclickvirt#g" README_ZH.md
@@ -567,7 +577,7 @@ jobs:
         echo "Updated README_ZH.md with tag: ${DATE_TAG}"
     - name: Update local README.md
       run: |
-        DATE_TAG="${{ steps.date.outputs.date }}"
+        DATE_TAG="${{ needs.check-workflow-success.outputs.date }}"
 
         # Normalize legacy Docker Hub namespace before updating date tags.
         sed -i "s#spiritlhl/oneclickvirt#oneclickvirt/oneclickvirt#g" README.md
@@ -586,7 +596,7 @@ jobs:
           echo "No changes to commit in local repo"
         else
           git add README.md README_ZH.md
-          git commit -m "chore: update Docker image tags to ${{ steps.date.outputs.date }}"
+          git commit -m "chore: update Docker image tags to ${{ needs.check-workflow-success.outputs.date }}"
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then
               echo "Successfully pushed local documentation updates"
@@ -606,7 +616,7 @@ jobs:
         path: docs-repo
     - name: Update Chinese documentation
       run: |
-        DATE_TAG="${{ steps.date.outputs.date }}"
+        DATE_TAG="${{ needs.check-workflow-success.outputs.date }}"
         DOC_FILE="docs-repo/docs/guide/oneclickvirt/oneclickvirt_install.md"
 
         # Normalize legacy Docker Hub namespace before updating date tags.
@@ -619,7 +629,7 @@ jobs:
         echo "Updated Chinese documentation with tag: ${DATE_TAG}"
     - name: Update English documentation
       run: |
-        DATE_TAG="${{ steps.date.outputs.date }}"
+        DATE_TAG="${{ needs.check-workflow-success.outputs.date }}"
         DOC_FILE="docs-repo/docs/en/guide/oneclickvirt/oneclickvirt_install.md"
 
         # Normalize legacy Docker Hub namespace before updating date tags.
@@ -640,7 +650,7 @@ jobs:
           echo "No changes to commit in external docs"
         else
           git add .
-          git commit -m "chore: update Docker image tags to ${{ steps.date.outputs.date }}"
+          git commit -m "chore: update Docker image tags to ${{ needs.check-workflow-success.outputs.date }}"
           git push
           echo "Successfully pushed external documentation updates"
         fi
@@ -656,7 +666,7 @@ jobs:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: Commit or tag to build for a manual run
+        description: Full release SHA or version tag (defaults to latest release)
         required: false
-        default: main
+        default: ''
         type: string

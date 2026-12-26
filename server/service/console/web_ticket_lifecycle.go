@@ -1,6 +1,8 @@
 package console
 
 import (
+	"context"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -11,7 +13,15 @@ import (
 var webTicketLifecycle = struct {
 	sync.RWMutex
 	revoked map[uint]time.Time
-}{revoked: make(map[uint]time.Time)}
+	streams map[uint]map[context.Context]context.CancelFunc
+}{revoked: make(map[uint]time.Time), streams: make(map[uint]map[context.Context]context.CancelFunc)}
+
+const WebTicketTTL = 10 * time.Minute
+
+// Only these upstream operations can use the scoped console session cookie.
+func IsViewerInput(method, path string) bool {
+	return method == http.MethodPost && (path == "/api/touch" || path == "/api/swipe" || path == "/api/key")
+}
 
 // The API ticket itself expires after ten minutes. Keep a revocation marker a
 // little longer so a request that was issued immediately before deletion can
@@ -27,16 +37,28 @@ func pruneWebTicketRevocationsLocked(now time.Time) {
 	}
 }
 
-// ActivateWebConsoleTickets clears a previous revocation marker before a new
-// ticket is issued for a live instance.
-func ActivateWebConsoleTickets(instanceID uint) {
-	if instanceID == 0 {
-		return
-	}
+// BindWebStream rechecks revocation while registering the stream. Re-issuing
+// a ticket never clears an older revocation, including during a reset.
+func BindWebStream(parent context.Context, id uint, issuedAt, expiresAt time.Time) (context.Context, func(), bool) {
 	webTicketLifecycle.Lock()
-	pruneWebTicketRevocationsLocked(time.Now())
-	delete(webTicketLifecycle.revoked, instanceID)
-	webTicketLifecycle.Unlock()
+	defer webTicketLifecycle.Unlock()
+	if id == 0 || !time.Now().Before(expiresAt) || !issuedAt.After(webTicketLifecycle.revoked[id]) {
+		return nil, nil, false
+	}
+	ctx, cancel := context.WithDeadline(parent, expiresAt)
+	if webTicketLifecycle.streams[id] == nil {
+		webTicketLifecycle.streams[id] = make(map[context.Context]context.CancelFunc)
+	}
+	webTicketLifecycle.streams[id][ctx] = cancel
+	return ctx, func() {
+		cancel()
+		webTicketLifecycle.Lock()
+		defer webTicketLifecycle.Unlock()
+		delete(webTicketLifecycle.streams[id], ctx)
+		if len(webTicketLifecycle.streams[id]) == 0 {
+			delete(webTicketLifecycle.streams, id)
+		}
+	}, true
 }
 
 // RevokeWebConsoleTickets invalidates links issued before this call for the
@@ -48,6 +70,10 @@ func RevokeWebConsoleTickets(instanceID uint) {
 	webTicketLifecycle.Lock()
 	pruneWebTicketRevocationsLocked(time.Now())
 	webTicketLifecycle.revoked[instanceID] = time.Now()
+	for _, cancel := range webTicketLifecycle.streams[instanceID] {
+		cancel()
+	}
+	delete(webTicketLifecycle.streams, instanceID)
 	webTicketLifecycle.Unlock()
 }
 

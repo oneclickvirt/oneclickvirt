@@ -99,3 +99,11 @@ export function deleteApiToken(id) {
     method: 'delete'
   })
 }
+
+export function updateApiTokenScopes(id, data) {
+  return request({
+    url: `/v1/user/api-tokens/${id}/scopes`,
+    method: 'put',
+    data
+  })
+}

@@ -146,6 +146,11 @@ func (s *Service) CheckProviderHealthWithOptionsContext(ctx context.Context, pro
 		if dbErr := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).Where("id = ? AND status <> ?", localProviderID, "deleting").Updates(updates).Error; dbErr != nil {
 			return fmt.Errorf("保存Agent Provider状态失败: %w", dbErr)
 		}
+		if ok && conn != nil {
+			if prov, found := provider2.GetProviderService().GetProviderByID(localProviderID); found {
+				provider2.DetectAndUpdateHostCapabilities(localProviderID, prov)
+			}
+		}
 		return nil
 	}
 
@@ -407,6 +412,11 @@ func refreshRuntimeProviderAfterHealthCheck(ctx context.Context, providerID uint
 		shouldReload = true
 	}
 	if !shouldReload {
+		if !isAPIOnly && (isLocal || sshStatus == "online") {
+			if prov, ok := providerSvc.GetProviderByID(providerID); ok {
+				provider2.DetectAndUpdateHostCapabilities(providerID, prov)
+			}
+		}
 		return
 	}
 

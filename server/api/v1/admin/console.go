@@ -38,29 +38,34 @@ const (
 	consoleProtocolWeb         = "web"
 	consoleProtocolUnsupported = "unsupported"
 	consoleRepairStateTTL      = 30 * time.Minute
-	webConsoleTicketTTL        = 10 * time.Minute
+	webConsoleTicketTTL        = consoleService.WebTicketTTL
 )
 
 type consoleTarget struct {
-	protocol     string
-	host         string
-	port         int
-	webRoot      string
-	transport    string
-	available    bool
-	repairable   bool
-	repairStatus string
-	reason       string
-	nativeURL    string
-	webURL       string
-	webTransport string
-	terminal     bool
-	proxmoxVNC   bool
-	kubeVirtVNC  bool
-	runtimeID    string
-	runtimeNode  string
-	instanceID   uint
-	provider     providerModel.Provider
+	protocol       string
+	host           string
+	port           int
+	webRoot        string
+	transport      string
+	available      bool
+	repairable     bool
+	repairStatus   string
+	reason         string
+	nativeURL      string
+	webURL         string
+	webTransport   string
+	webIssuedAt    time.Time
+	webSSH         *viewerSSH
+	webAssets      chan struct{}
+	webAutoConnect bool
+	webExpiresAt   time.Time
+	terminal       bool
+	proxmoxVNC     bool
+	kubeVirtVNC    bool
+	runtimeID      string
+	runtimeNode    string
+	instanceID     uint
+	provider       providerModel.Provider
 }
 
 type webConsoleTicket struct {
@@ -92,7 +97,7 @@ var spicePathPattern = regexp.MustCompile(`spice_query_var\(\s*["']path["']\s*,\
 func loadConsoleRecords(instanceID, userID uint, admin bool) (providerModel.Instance, providerModel.Provider, error) {
 	var inst providerModel.Instance
 	query := global.GetDB().Select(
-		"id", "name", "provider_id", "status", "provider_vm_id", "discovered_data", "user_id", "is_frozen", "expires_at",
+		"id", "name", "os_type", "image", "provider_id", "status", "provider_vm_id", "discovered_data", "user_id", "is_frozen", "expires_at",
 		"private_ip", "public_ip", "ipv6_address", "public_ipv6", "ssh_host", "ssh_port",
 	)
 	if admin {
@@ -105,7 +110,7 @@ func loadConsoleRecords(instanceID, userID uint, admin bool) (providerModel.Inst
 	}
 	var p providerModel.Provider
 	if err := global.GetDB().Select(
-		"id", "type", "endpoint", "port_ip", "ssh_port", "username", "password", "ssh_key",
+		"id", "type", "endpoint", "port_ip", "ssh_port", "username", "password", "ssh_key", "ssh_key_passphrase",
 		"connection_type", "agent_status", "enable_vnc", "vnc_base_port", "vnc_host",
 		"host_name", "storage_pool", "storage_pool_path",
 	).First(&p, inst.ProviderID).Error; err != nil {
@@ -373,13 +378,13 @@ func consoleProviderTypeSupportsSPICE(providerType string) bool {
 func validateWebConsoleURL(raw string, inst providerModel.Instance, p providerModel.Provider) (string, string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || parsed.Scheme == "" || parsed.Hostname() == "" {
-		return "", "", fmt.Errorf("Web 控制台地址无效")
+		return "", "", fmt.Errorf("web 控制台地址无效")
 	}
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return "", "", fmt.Errorf("Web 控制台只允许 HTTP 或 HTTPS 地址")
+		return "", "", fmt.Errorf("web 控制台只允许 HTTP 或 HTTPS 地址")
 	}
 	if parsed.User != nil || parsed.Fragment != "" {
-		return "", "", fmt.Errorf("Web 控制台地址不能包含用户凭据或片段")
+		return "", "", fmt.Errorf("web 控制台地址不能包含用户凭据或片段")
 	}
 	transport := normalizeConsoleTransport(p, "")
 	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
@@ -397,7 +402,7 @@ func validateWebConsoleURL(raw string, inst providerModel.Instance, p providerMo
 		allowed = isConsoleLoopbackHost(host) || host == "localhost"
 	}
 	if !allowed {
-		return "", "", fmt.Errorf("Web 控制台地址必须指向节点自身或节点本地回环地址")
+		return "", "", fmt.Errorf("web 控制台地址必须指向节点自身或节点本地回环地址")
 	}
 	if parsed.Port() == "" {
 		if parsed.Scheme == "https" {
@@ -427,7 +432,11 @@ func issueWebConsoleTicket(instanceID, userID uint, admin bool, target consoleTa
 	}
 	token := hex.EncodeToString(bytes)
 	issuedAt := time.Now()
-	consoleService.ActivateWebConsoleTickets(instanceID)
+	target.webIssuedAt, target.webExpiresAt = issuedAt, issuedAt.Add(webConsoleTicketTTL)
+	target.webAssets = make(chan struct{}, 2)
+	if target.webTransport == "ssh" {
+		target.webSSH = &viewerSSH{}
+	}
 	// Tickets are process-local and can outlive the request that issued them.
 	// Do not retain provider credentials (password/SSH key) in the registry.
 	// proxyInstanceConsoleWeb reloads the provider after resolving a ticket.
@@ -436,7 +445,7 @@ func issueWebConsoleTicket(instanceID, userID uint, admin bool, target consoleTa
 	pruneWebConsoleTicketsLocked(issuedAt)
 	webConsoleTickets[token] = webConsoleTicket{
 		instanceID: instanceID, userID: userID, admin: admin,
-		target: target, expiresAt: issuedAt.Add(webConsoleTicketTTL), issuedAt: issuedAt,
+		target: target, expiresAt: target.webExpiresAt, issuedAt: issuedAt,
 	}
 	consoleRepairMu.Unlock()
 	return token
@@ -570,10 +579,9 @@ func resolveInstanceConsoleTargets(instanceID, userID uint, admin bool) ([]conso
 			target.reason = webErr.Error()
 		} else {
 			target.webURL = safeURL
-			target.webTransport = normalizeConsoleTransport(p, metadata.webTransport)
-			if target.webTransport == "" {
-				target.webTransport = transport
-			}
+			// Follow the current control channel, including after SSH/Agent migration.
+			target.webTransport = transport
+			target.webAutoConnect = strings.HasPrefix(strings.ToLower(inst.Image), "android-emulator-")
 			target.available = true
 		}
 		add(target)
@@ -765,13 +773,6 @@ func resolveInstanceConsoleTargetForProtocol(instanceID, userID uint, admin bool
 	return targets[0], nil
 }
 
-// resolveInstanceConsoleTarget keeps the legacy VNC proxy entrypoint source
-// compatible while routing it through the provider-neutral capability model.
-// Callers that need a specific protocol should use the protocol-aware helper.
-func resolveInstanceConsoleTarget(instanceID, userID uint, admin bool) (consoleTarget, error) {
-	return resolveInstanceConsoleTargetForProtocol(instanceID, userID, admin, consoleProtocolVNC)
-}
-
 func consoleTargetInfo(targets []consoleTarget) gin.H {
 	return consoleTargetInfoForScope(targets, 0, true)
 }
@@ -798,21 +799,27 @@ func consoleTargetInfoForScope(targets []consoleTarget, userID uint, admin bool)
 		if reason == "" && target.reason != "" {
 			reason = target.reason
 		}
-		webURL := ""
+		webURL, webExpiresAt := "", ""
 		if target.protocol == consoleProtocolWeb && target.available && strings.TrimSpace(target.webURL) != "" {
 			ticket := issueWebConsoleTicket(target.instanceID, userID, admin, target)
 			if ticket != "" {
+				if resolved, ok := resolveWebConsoleTicket(ticket, target.instanceID, userID, admin); ok {
+					webExpiresAt = resolved.webExpiresAt.UTC().Format(time.RFC3339Nano)
+				}
 				if admin {
 					webURL = fmt.Sprintf("/api/v1/admin/instances/%d/console/web/%s/", target.instanceID, ticket)
 				} else {
 					webURL = fmt.Sprintf("/api/v1/user/instances/%d/console/web/%s/", target.instanceID, ticket)
+				}
+				if target.webAutoConnect {
+					webURL += "#autoconnect=true&resize=scale"
 				}
 			}
 		}
 		capabilities = append(capabilities, gin.H{
 			"protocol": target.protocol, "available": target.available,
 			"repairable": target.repairable, "repairStatus": target.repairStatus,
-			"reason": target.reason, "nativeURL": target.nativeURL, "webURL": webURL, "terminal": target.terminal,
+			"reason": target.reason, "nativeURL": target.nativeURL, "webURL": webURL, "webExpiresAt": webExpiresAt, "terminal": target.terminal,
 		})
 	}
 	if !available {

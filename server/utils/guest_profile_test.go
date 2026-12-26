@@ -23,6 +23,7 @@ func TestGuestProfileIOSRequiresConfirmedArm64Host(t *testing.T) {
 		SeccompUnconfined: true,
 		KernelVersion:     "6.8.0-1014-azure",
 		AvailableDiskMB:   51200,
+		TotalCPUCores:     8,
 	}, 8192, 40960); reason != "" {
 		t.Fatalf("arm64 host should satisfy iDroid profile: %s", reason)
 	}
@@ -77,6 +78,7 @@ func TestGuestProfileIOSKernelVersionGate(t *testing.T) {
 		Architecture:      "arm64",
 		SeccompUnconfined: true,
 		AvailableDiskMB:   51200,
+		TotalCPUCores:     8,
 	}
 	for _, tc := range []struct {
 		name        string
@@ -173,5 +175,62 @@ func TestGuestProfileMacOSContainerRequiresDockerHostCapabilities(t *testing.T) 
 	}
 	if reason := ValidateGuestProfile(profile, validHost, 6144, 51199); reason == "" {
 		t.Fatal("Docker macOS must reject disk below 50 GB")
+	}
+}
+
+func TestGuestProviderMatrixAndTimeouts(t *testing.T) {
+	x86 := HostCapabilities{Architecture: "amd64", KernelVersion: "6.1", BinderLinux: true, PrivilegedContainers: true, KVMReadableWritable: true, SeccompUnconfined: true, AvailableDiskMB: 65536}
+	arm := x86
+	arm.Architecture = "aarch64"
+	for _, node := range []string{"pve", "proxmox", "qemu", "kubevirt", "docker", "orbstack", "podman", "containerd", "lxd", "incus"} {
+		for _, p := range GuestProfiles() {
+			if p.OSType == "linux" {
+				continue
+			}
+			caps := x86
+			if p.OSType == "ios" {
+				caps = arm
+			}
+			want := node == "docker" || node == "orbstack"
+			if p.InstanceType == "vm" {
+				want = node == "proxmox" || node == "pve" || (p.OSType == "windows" && (node == "lxd" || node == "incus" || node == "qemu" || node == "kubevirt"))
+			}
+			reason := GuestUnavailableReason(p, node, caps, 8192, 8)
+			if (reason == "") != want {
+				t.Errorf("%s %s %s: %q", node, p.OSType, p.InstanceType, reason)
+			}
+			if got := GetCreateTaskTimeoutForImage(node, p.InstanceType, p.OSType, ""); got != p.CreateTimeoutSeconds || got <= 0 {
+				t.Errorf("unexpected timeout %d for %s", got, p.OSType)
+			}
+		}
+	}
+	ios, _ := GuestProfileFor("ios", "container")
+	for _, mem := range []int64{0, 8191} {
+		if GuestUnavailableReason(ios, "docker", arm, mem, 8) == "" {
+			t.Fatal("iDroid requires confirmed memory")
+		}
+	}
+	arm.TotalMemoryMB = 8192
+	if reason := GuestUnavailableReason(ios, "docker", arm, 0, 8); reason != "" {
+		t.Fatal(reason)
+	}
+}
+
+func TestGuestProfileRejectsUnderProvisionedAndroidEmulatorHost(t *testing.T) {
+	profile, ok := GuestProfileForImage("android", "container", "android-emulator-emulator_14.0", "docker://budtmo/docker-android:emulator_14.0")
+	if !ok {
+		t.Fatal("emulator profile missing")
+	}
+	if profile.MinCPU != 4 || profile.MinHostCPU != 4 || profile.MinHostMemoryMB != 6144 {
+		t.Fatalf("unsafe emulator minima: %+v", profile)
+	}
+	caps := HostCapabilities{Architecture: "amd64", KVMReadableWritable: true, TotalCPUCores: 2, TotalMemoryMB: 4096, AvailableDiskMB: 65536}
+	if reason := GuestUnavailableReason(profile, "docker", caps, 4096, 2); reason == "" {
+		t.Fatal("2 CPU/4 GiB host must hide the Android 14 emulator")
+	}
+	caps.TotalCPUCores = 4
+	caps.TotalMemoryMB = 6144
+	if reason := GuestUnavailableReason(profile, "docker", caps, 6144, 4); reason != "" {
+		t.Fatalf("a qualified host was rejected: %s", reason)
 	}
 }

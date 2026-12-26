@@ -103,7 +103,7 @@ const props = defineProps({
   agentConnected: { type: Boolean, default: false }
 })
 
-const emit = defineEmits(['close'])
+defineEmits(['close'])
 
 const terminalRef = ref(null)
 const sftpPanelRef = ref(null)

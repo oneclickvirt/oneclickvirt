@@ -3,7 +3,8 @@
 ARG GO_VERSION=1.26.12
 ARG SERVER_VERSION=dev
 ARG BUILD_COMMIT=docker
-FROM node:24-slim AS frontend-builder
+ARG FRONTEND_SOURCE=build
+FROM node:24-slim AS frontend-build
 ARG TARGETARCH
 ARG SERVER_VERSION
 ARG BUILD_COMMIT
@@ -23,6 +24,13 @@ RUN npm run build && \
       --version "${SERVER_VERSION}" \
       --write-manifest
 
+
+# Release jobs extract the verified web-dist.zip into this build context.
+# Local builds keep building Vue from source. BuildKit skips the unused stage.
+FROM scratch AS frontend-release
+COPY .release-web/ /app/web/dist/
+
+FROM frontend-${FRONTEND_SOURCE} AS frontend-builder
 
 FROM golang:${GO_VERSION}-alpine AS backend-builder
 ARG TARGETARCH

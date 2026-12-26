@@ -541,7 +541,7 @@
 </template>
 
 <script setup>
-import { Plus, Connection, Setting } from '@element-plus/icons-vue'
+import { Plus } from '@element-plus/icons-vue'
 import useOAuth2 from './useOAuth2'
 
 const {
@@ -549,7 +549,7 @@ const {
   dialogVisible, dialogTitle, isEdit, submitting, activeTab, formRef, oauth2Enabled,
   mappingDialogVisible, selectedPreset, newMapping,
   formData, formRules,
-  goToConfig, loadProviders,
+  goToConfig,
   handlePresetChange, handleAdd, handleEdit, handleSubmit,
   handleDelete, handleResetCount,
   addLevelMapping, confirmAddMapping, removeLevelMapping

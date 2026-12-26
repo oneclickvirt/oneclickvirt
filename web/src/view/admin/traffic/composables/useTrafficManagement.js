@@ -65,7 +65,7 @@ export function useTrafficManagement() {
       } else if (!silent) {
         ElMessage.error(`${t('admin.traffic.loadOverviewFailed')}: ${response.msg}`)
       }
-    } catch (error) {
+    } catch {
       if (!silent) ElMessage.error(t('admin.traffic.loadOverviewError'))
     } finally {
       overviewLoading.value = false
@@ -88,7 +88,7 @@ export function useTrafficManagement() {
       } else if (!silent) {
         ElMessage.error(`${t('admin.traffic.loadRankingFailed')}: ${response.msg}`)
       }
-    } catch (error) {
+    } catch {
       if (!silent) ElMessage.error(t('admin.traffic.loadRankingError'))
     } finally {
       rankingLoading.value = false
@@ -141,7 +141,7 @@ export function useTrafficManagement() {
       const response = await getUserTrafficStats(userId)
       if ((response.code === 200)) { selectedUserTraffic.value = response.data }
       else if (!silent) { ElMessage.error(`${t('admin.traffic.loadUserDetailsFailed')}: ${response.msg}`); userTrafficDialogVisible.value = false }
-    } catch (error) {
+    } catch {
       if (!silent) { ElMessage.error(t('admin.traffic.loadUserDetailsError')); userTrafficDialogVisible.value = false }
     } finally { userTrafficLoading.value = false }
   }
@@ -200,7 +200,7 @@ export function useTrafficManagement() {
         const userIndex = trafficRanking.value.findIndex(u => u.user_id === selectedUser.value.user_id)
         if (userIndex !== -1) trafficRanking.value[userIndex].is_limited = limitAction.value === 'limit'
       } else { ElMessage.error(`${t('message.operationFailed')}: ${response.msg}`) }
-    } catch (error) { ElMessage.error(t('admin.traffic.operationError')) }
+    } catch { ElMessage.error(t('admin.traffic.operationError')) }
     finally { limitSubmitting.value = false }
   }
 
@@ -211,7 +211,7 @@ export function useTrafficManagement() {
       const response = await batchSyncUserTraffic({ user_ids: [userId] })
       if ((response.code === 200)) { ElMessage.success(t('admin.traffic.syncTriggered')); void refreshTrafficAfterSync(userId) }
       else { ElMessage.error(`${t('admin.traffic.syncFailed')}: ${response.msg}`) }
-    } catch (error) { ElMessage.error(t('admin.traffic.syncError')) }
+    } catch { ElMessage.error(t('admin.traffic.syncError')) }
     finally { const index = syncingUsers.value.indexOf(userId); if (index > -1) syncingUsers.value.splice(index, 1) }
   }
 
@@ -222,7 +222,7 @@ export function useTrafficManagement() {
       const response = await batchSyncUserTraffic({ user_ids: [selectedUserTraffic.value.user_id] })
       if ((response.code === 200)) { ElMessage.success(t('admin.traffic.syncTriggered')); void refreshTrafficAfterSync(selectedUserTraffic.value.user_id) }
       else { ElMessage.error(`${t('admin.traffic.syncFailed')}: ${response.msg}`) }
-    } catch (error) { ElMessage.error(t('admin.traffic.syncError')) }
+    } catch { ElMessage.error(t('admin.traffic.syncError')) }
     finally { syncingUserDetail.value = false }
   }
 
@@ -233,7 +233,7 @@ export function useTrafficManagement() {
       const response = await syncAllTraffic()
       if ((response.code === 200)) { ElMessage.success(t('admin.traffic.syncAllTriggered')); void refreshTrafficAfterSync() }
       else { ElMessage.error(`${t('admin.traffic.syncFailed')}: ${response.msg}`) }
-    } catch (error) { ElMessage.error(t('admin.traffic.syncError')) }
+    } catch { ElMessage.error(t('admin.traffic.syncError')) }
     finally { syncingAllTraffic.value = false }
   }
 

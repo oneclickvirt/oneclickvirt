@@ -141,9 +141,7 @@
 
 <script setup>
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
 import { buildDefaultLevelLimit, getLevelTagType, getSortedLevelKeys } from '@/utils/levels'
-const { t } = useI18n()
 
 const props = defineProps({
   modelValue: {

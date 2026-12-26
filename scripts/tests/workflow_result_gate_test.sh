@@ -40,11 +40,13 @@ if awk '
     fail "Docker workflow allows GHCR login failures to produce a green publish"
 fi
 
+grep -Fq 'run-id: ${{ github.event.workflow_run.id }}' "$DOCKER_WORKFLOW" || fail "Missing source of the triggering release"
+! grep -Fq '/releases/latest' "$DOCKER_WORKFLOW" || fail "Docker matrix cannot use a moving release tag"
 # The Docker image must use the exact controller release commit, including
 # when its build is dispatched manually after a tag-triggered release.
 grep -Fq 'workflow_run.head_sha' "$DOCKER_WORKFLOW" || fail "Docker build does not follow the release commit SHA"
-[[ "$(grep -Fc 'ref: ${{ env.SOURCE_REF }}' "$DOCKER_WORKFLOW")" -eq 7 ]] || fail "Docker source checkouts are not pinned to SOURCE_REF"
-grep -Fq 'BUILD_COMMIT=${{ env.SOURCE_REF }}' "$DOCKER_WORKFLOW" || fail "Docker image build metadata does not use SOURCE_REF"
+[[ "$(grep -Fc 'ref: ${{ needs.check-workflow-success.outputs.commit }}' "$DOCKER_WORKFLOW")" -eq 6 ]] || fail "Docker source checkouts are not pinned to SOURCE_REF"
+grep -Fq 'BUILD_COMMIT=${{ needs.check-workflow-success.outputs.commit }}' "$DOCKER_WORKFLOW" || fail "Docker image build metadata does not use SOURCE_REF"
 grep -Fq 'source_ref:' "$DOCKER_WORKFLOW" || fail "manual Docker builds cannot select the release source SHA"
 awk '
     /name: Checkout oneclickvirt repo/ { in_checkout=1; next }

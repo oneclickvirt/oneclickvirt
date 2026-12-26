@@ -10,6 +10,7 @@ controller binary was upgraded while nginx continued serving an older
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 from pathlib import Path
@@ -75,7 +76,6 @@ def verify_dist(root: Path, source_home: Path | None = None) -> dict[str, object
             raise ValueError(f"index.html references missing asset: {relative}")
         assets[relative] = sha256(asset.read_bytes())
 
-    bundle_text = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in text_files(root))
     # LinuxDO remains a valid OAuth2 field name in the administration code. It
     # is forbidden only in the homepage sponsor section, so inspect the home
     # chunk and keep the rest of the application text as a separate check.
@@ -164,10 +164,17 @@ def fetch(url: str) -> bytes:
     raise ValueError(f"request retry budget exhausted for {url}")
 
 
-def verify_online(base_url: str, expected_version: str | None) -> None:
+def verify_online(base_url: str, expected_version: str | None, expected_commit: str | None = None,
+                  expected_manifest: dict | None = None) -> None:
     base = base_url.rstrip("/") + "/"
     index = fetch(urljoin(base, "index.html"))
     manifest_data = json.loads(fetch(urljoin(base, "release-manifest.json")))
+    if expected_commit and manifest_data.get("commit") != expected_commit:
+        raise ValueError("deployed commit differs from the release commit")
+    if expected_manifest is not None and manifest_data != expected_manifest:
+        raise ValueError("deployed manifest differs from the published archive")
+    if manifest_data.get("sponsors") != list(EXPECTED_SPONSORS):
+        raise ValueError("deployed manifest sponsor list is unexpected")
     if expected_version and manifest_data.get("serverVersion") != expected_version:
         raise ValueError(f"manifest version {manifest_data.get('serverVersion')!r} != {expected_version!r}")
     # Proxies such as Cloudflare may inject their own script into HTML. Compare
@@ -185,23 +192,32 @@ def verify_online(base_url: str, expected_version: str | None) -> None:
     ]
     if missing_refs:
         raise ValueError(f"deployed index references assets outside its release manifest: {missing_refs}")
-    homepage_text = index_text
-    for relative, expected_hash in assets.items():
+    if not refs or not any(ref.endswith(".js") and relative_asset_path(ref) in assets for ref in refs):
+        raise ValueError("deployed index has no application script")
+
+    def check_asset(relative: str) -> str:
+        expected_hash = assets[relative]
+        if relative_asset_path(relative) != relative or ".." in Path(relative).parts or "\\" in relative:
+            raise ValueError(f"invalid manifest asset path: {relative}")
         if relative == "index.html":
-            continue
+            return ""
         # Cloudflare Polish can return byte-different but visually equivalent
         # raster files while keeping the original content-hashed URL. Hash
         # executable, style and textual resources strictly, and leave raster
         # image identity to the immutable release manifest and web-dist zip.
         if Path(relative).suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico"}:
-            continue
+            return ""
         data = fetch(urljoin(base, relative))
         if expected_hash != sha256(data):
             raise ValueError(f"deployed asset hash mismatch: {relative}")
         if relative.endswith((".js", ".css", ".html", ".json", ".svg", ".txt")):
             decoded = data.decode("utf-8", errors="replace")
             if "home" in Path(relative).name.lower():
-                homepage_text += "\n" + decoded
+                return decoded
+        return ""
+
+    with ThreadPoolExecutor(max_workers=6) as workers:
+        homepage_text = index_text + "\n" + "\n".join(workers.map(check_asset, assets))
     verify_sponsors(homepage_text, "deployed homepage")
     version_response = json.loads(fetch(urljoin(base, "api/v1/public/version")))
     server_version = str(version_response.get("data", {}).get("server_version", "")).split(" ", 1)[0]
@@ -221,7 +237,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.online_url:
-            verify_online(args.online_url, args.version or None)
+            expected = None
+            if args.archive:
+                verify_archive(args.archive, args.commit or None, args.version or None, args.source_home)
+                with zipfile.ZipFile(args.archive) as package:
+                    expected = json.loads(package.read("release-manifest.json"))
+            verify_online(args.online_url, args.version or None, args.commit or None, expected)
             print(f"release consistency verified at {args.online_url}")
             return 0
         if args.archive is not None:

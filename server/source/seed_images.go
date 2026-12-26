@@ -368,6 +368,14 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 				zap.String("variant", currentVariant))
 		}
 
+		// OrbStack uses the same Docker CLI for these special runtimes, but
+		// has its own provider_type in the image catalog.
+		if imageInfo.ProviderType == "docker" && strings.HasPrefix(imageInfo.URL, "docker://") {
+			orb := baseImage
+			orb.ProviderType = "orbstack"
+			appendSystemImageIfNew(&desiredImages, desiredKeys, orb)
+		}
+
 		// Redroid publishes one OCI manifest for both amd64 and arm64. Keep
 		// separate image records so provider architecture validation and image
 		// lookup remain explicit instead of relying on Docker's implicit
@@ -378,6 +386,9 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 			imageInfo.Architecture == "amd64" {
 			armImage := baseImage
 			armImage.Architecture = "arm64"
+			orb := armImage
+			orb.ProviderType = "orbstack"
+			appendSystemImageIfNew(&desiredImages, desiredKeys, orb)
 			if appendSystemImageIfNew(&desiredImages, desiredKeys, armImage) {
 				global.APP_LOG.Debug("准备导入 Redroid arm64 镜像",
 					zap.String("name", armImage.Name),

@@ -1,6 +1,7 @@
 package initialize
 
 import (
+	"fmt"
 	"oneclickvirt/global"
 	adminModel "oneclickvirt/model/admin"
 	authModel "oneclickvirt/model/auth"
@@ -68,7 +69,10 @@ func Gorm() *gorm.DB {
 
 	// 只有在数据库连接成功时才进行表结构迁移
 	global.APP_LOG.Info("开始数据库表结构自动迁移")
-	RegisterTables(db)
+	if err := RegisterTables(db); err != nil {
+		global.APP_LOG.Error("数据库表结构迁移失败，主控进入待初始化状态", zap.Error(err))
+		return nil
+	}
 	global.APP_LOG.Info("数据库表结构迁移完成")
 
 	// 检测数据库方言，配置 ON DUPLICATE KEY UPDATE 兼容层
@@ -105,7 +109,10 @@ func validateDatabaseConnection(db *gorm.DB) error {
 }
 
 // RegisterTables 注册数据库表专用
-func RegisterTables(db *gorm.DB) {
+func RegisterTables(db *gorm.DB) error {
+	if db == nil {
+		return gorm.ErrInvalidDB
+	}
 	dbService := database.GetDatabaseService()
 
 	err := db.AutoMigrate(
@@ -197,16 +204,16 @@ func RegisterTables(db *gorm.DB) {
 		&authModel.ApiToken{}, // API访问令牌表
 	)
 	if err != nil {
-		global.APP_LOG.Error("register table failed", zap.Error(err))
-		return
+		return fmt.Errorf("register tables: %w", err)
+	}
+	if err := cleanupLegacyGenericIndexes(db); err != nil {
+		return fmt.Errorf("清理旧通用索引: %w", err)
 	}
 	if err := checkinModel.EnsureDailyCheckinUniqueness(db); err != nil {
-		global.APP_LOG.Error("签到每日唯一约束迁移失败", zap.Error(err))
-		return
+		return fmt.Errorf("签到每日唯一约束迁移: %w", err)
 	}
 	if err := utils.EnsureSoftDeleteUniqueIndexes(db); err != nil {
-		global.APP_LOG.Error("软删除唯一索引迁移失败", zap.Error(err))
-		return
+		return fmt.Errorf("软删除唯一索引迁移: %w", err)
 	}
 	ensureAuditLogTextCharset(db)
 	backfillInstanceDesiredStates(db)
@@ -222,6 +229,63 @@ func RegisterTables(db *gorm.DB) {
 	if err := firewallSvc.EnsureDefaultRules(); err != nil {
 		global.APP_LOG.Warn("初始化默认屏蔽规则失败（可忽略）", zap.Error(err))
 	}
+	return nil
+}
+
+// cleanupLegacyGenericIndexes removes historical generic index names after
+// their model tags have been made table-specific. SQLite shares one index-name
+// namespace across the database, so model-level names such as idx_status could
+// otherwise block startup before all tables are migrated.
+func cleanupLegacyGenericIndexes(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	legacyIndexes := []struct {
+		table string
+		name  string
+	}{
+		{"instances", "idx_deleted_at"},
+		{"instances", "idx_expires_at"},
+		{"instances", "idx_frozen"},
+		{"instances", "idx_provider_id"},
+		{"instances", "idx_provider_status"},
+		{"instances", "idx_status"},
+		{"instances", "idx_user_id"},
+		{"instances", "idx_user_status"},
+		{"providers", "idx_frozen"},
+		{"providers", "idx_status"},
+		{"providers", "idx_type"},
+		{"ports", "idx_provider_id"},
+		{"users", "idx_expires_at"},
+		{"users", "idx_status"},
+		{"api_tokens", "idx_status"},
+		{"api_tokens", "idx_type"},
+		{"api_tokens", "idx_user_id"},
+		{"checkin_records", "idx_instance_id"},
+		{"checkin_records", "idx_provider_id"},
+		{"checkin_records", "idx_user_id"},
+		{"instance_traffic_histories", "idx_deleted_at"},
+		{"instance_traffic_histories", "idx_provider_id"},
+		{"instance_traffic_histories", "idx_record_time"},
+		{"instance_traffic_histories", "idx_user_id"},
+		{"pmacct_traffic_records", "idx_record_time"},
+		{"pmacct_traffic_records", "idx_timestamp"},
+		{"performance_metrics", "idx_timestamp"},
+		{"domains", "idx_instance_id"},
+		{"domains", "idx_provider_id"},
+		{"domains", "idx_user_id"},
+		{"tasks", "idx_provider_status"},
+		{"tasks", "idx_user_status"},
+	}
+	for _, legacy := range legacyIndexes {
+		if !db.Migrator().HasTable(legacy.table) || !db.Migrator().HasIndex(legacy.table, legacy.name) {
+			continue
+		}
+		if err := db.Migrator().DropIndex(legacy.table, legacy.name); err != nil {
+			return fmt.Errorf("drop legacy index %s.%s: %w", legacy.table, legacy.name, err)
+		}
+	}
+	return nil
 }
 
 // backfillInstanceDesiredStates gives pre-existing rows a conservative

@@ -16,7 +16,7 @@ type User struct {
 	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`                           // 软删除时间
 
 	// 基本信息
-	// username 与 deleted_at 组成唯一键，避免软删除用户占用用户名
+	// 活跃用户名通过迁移创建的唯一索引约束，软删除后可复用
 	Username string `json:"username" gorm:"not null;size:64"`      // 用户名（唯一，用于登录）
 	Password string `json:"-" gorm:"not null;size:128"`            // 密码哈希（不返回给前端）
 	Nickname string `json:"nickname" gorm:"size:64"`               // 用户昵称（显示名称）
@@ -26,9 +26,9 @@ type User struct {
 	QQ       string `json:"qq" gorm:"size:32"`                     // QQ号码
 
 	// 状态和权限
-	Status   int    `json:"status" gorm:"default:1;index:idx_status"` // 用户状态：0=禁用（不可登录），1=正常
-	Level    int    `json:"level" gorm:"default:1;index:idx_level"`   // 用户等级，用于权限控制
-	UserType string `json:"userType" gorm:"default:user;size:16"`     // 用户类型：user, normal_admin, admin, super_admin等
+	Status   int    `json:"status" gorm:"default:1;index:idx_users_status"` // 用户状态：0=禁用（不可登录），1=正常
+	Level    int    `json:"level" gorm:"default:1;index:idx_level"`         // 用户等级，用于权限控制
+	UserType string `json:"userType" gorm:"default:user;size:16"`           // 用户类型：user, normal_admin, admin, super_admin等
 
 	// 实名认证
 	RealNameVerified bool `json:"realNameVerified" gorm:"default:false"` // 是否已实名认证
@@ -55,8 +55,8 @@ type User struct {
 	LastLoginAt *time.Time `json:"lastLoginAt"`               // 最后登录时间
 
 	// 过期管理
-	ExpiresAt      *time.Time `json:"expiresAt" gorm:"index:idx_expires_at"` // 用户过期时间，过期后自动禁用（Status设为0）
-	IsManualExpiry bool       `json:"isManualExpiry" gorm:"default:false"`   // 是否手动设置了过期时间（手动设置优先级高于全局配置）
+	ExpiresAt      *time.Time `json:"expiresAt" gorm:"index:idx_users_expires_at"` // 用户过期时间，过期后自动禁用（Status设为0）
+	IsManualExpiry bool       `json:"isManualExpiry" gorm:"default:false"`         // 是否手动设置了过期时间（手动设置优先级高于全局配置）
 
 	// Token 有效性
 	TokensInvalidatedAt *time.Time `json:"-" gorm:"index"` // 此时间点之前签发的所有 Token 均无效（封号/改密码时设置）

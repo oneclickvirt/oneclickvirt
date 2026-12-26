@@ -103,3 +103,15 @@ func TestRequestAuthTokenUsesScopedConsoleCookieOnlyForConsoleResources(t *testi
 		t.Fatalf("consoleSessionCookieToken() = %q, want empty for unrelated endpoint", got)
 	}
 }
+
+func TestViewerInputCookieScope(t *testing.T) {
+	for _, role := range []string{"admin", "user"} {
+		prefix := "/api/v1/" + role + "/instances/42/console/web/"
+		for _, suffix := range []string{"t/api/touch", "t/api/swipe", "t/api/key", "t/api/status", "/api/key", "t/api/key/", "t/../api/key"} {
+			want := suffix == "t/api/touch" || suffix == "t/api/swipe" || suffix == "t/api/key"
+			if got := isConsoleSessionCookieRequest(newConsoleSessionContext("POST", prefix+suffix)); got != want {
+				t.Errorf("%s: %v", suffix, got)
+			}
+		}
+	}
+}

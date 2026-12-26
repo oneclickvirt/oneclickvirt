@@ -50,10 +50,10 @@
         
         <!-- 动态生成的菜单项 -->
         <sidebar-item
-          v-for="route in userRoutes"
-          :key="route.path"
-          :item="route"
-          :base-path="route.path"
+          v-for="itemRoute in userRoutes"
+          :key="itemRoute.path"
+          :item="itemRoute"
+          :base-path="itemRoute.path"
           :is-collapse="isCollapse && !isMobile"
         />
       </el-menu>

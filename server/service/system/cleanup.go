@@ -20,6 +20,7 @@ import (
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // InstanceCleanupService 实例清理服务
@@ -281,54 +282,62 @@ func (s *InstanceCleanupService) cleanupSingleFailedInstance(instance *providerM
 
 // CleanupExpiredInstances 清理过期实例
 func (s *InstanceCleanupService) CleanupExpiredInstances() error {
-	now := time.Now()
-
-	var expiredInstances []providerModel.Instance
-	if err := global.GetDB().Where("expires_at < ? AND status NOT IN ?",
-		now, []string{"deleted", "deleting"}).Find(&expiredInstances).Error; err != nil {
-		global.APP_LOG.Error("查询过期实例失败", zap.Error(err))
-		return err
-	}
-
-	if len(expiredInstances) == 0 {
-		global.APP_LOG.Debug("没有需要清理的过期实例")
-		return nil
-	}
-
-	global.APP_LOG.Info("开始清理过期实例", zap.Int("count", len(expiredInstances)))
-
-	// 批量预加载provider信息
-	var providerIDs []uint
-	providerIDSet := make(map[uint]bool)
-	for _, instance := range expiredInstances {
-		if instance.ProviderID > 0 && !providerIDSet[instance.ProviderID] {
-			providerIDs = append(providerIDs, instance.ProviderID)
-			providerIDSet[instance.ProviderID] = true
+	const batchSize = 200
+	var lastID uint
+	processedCount := 0
+	for {
+		now := time.Now()
+		var expiredInstances []providerModel.Instance
+		if err := global.GetDB().Where("id > ? AND expires_at <= ? AND is_frozen = ? AND status NOT IN ?",
+			lastID, now, false, []string{"deleted", "deleting"}).
+			Order("id ASC").Limit(batchSize).Find(&expiredInstances).Error; err != nil {
+			global.APP_LOG.Error("查询过期实例失败", zap.Error(err))
+			return err
 		}
-	}
+		if len(expiredInstances) == 0 {
+			break
+		}
 
-	providerMap := make(map[uint]providerModel.Provider)
-	if len(providerIDs) > 0 {
-		var providers []providerModel.Provider
-		if err := global.GetDB().Where("id IN ?", providerIDs).Find(&providers).Error; err == nil {
+		providerIDs := make([]uint, 0, len(expiredInstances))
+		providerIDSet := make(map[uint]bool, len(expiredInstances))
+		for _, instance := range expiredInstances {
+			if instance.ProviderID > 0 && !providerIDSet[instance.ProviderID] {
+				providerIDs = append(providerIDs, instance.ProviderID)
+				providerIDSet[instance.ProviderID] = true
+			}
+		}
+
+		providerMap := make(map[uint]providerModel.Provider, len(providerIDs))
+		if len(providerIDs) > 0 {
+			var providers []providerModel.Provider
+			if err := global.GetDB().Where("id IN ?", providerIDs).Find(&providers).Error; err != nil {
+				return fmt.Errorf("查询过期实例策略失败: %w", err)
+			}
 			for _, provider := range providers {
 				providerMap[provider.ID] = provider
 			}
 		}
-	}
 
-	// 逐个清理过期实例
-	for _, instance := range expiredInstances {
-		if err := s.cleanupSingleExpiredInstance(&instance, providerMap); err != nil {
-			global.APP_LOG.Warn("清理过期实例时发生错误",
-				zap.Uint("instanceId", instance.ID),
-				zap.String("instanceName", instance.Name),
-				zap.Error(err))
-			// 继续清理其他实例
+		for _, instance := range expiredInstances {
+			if err := s.cleanupSingleExpiredInstance(&instance, providerMap); err != nil {
+				global.APP_LOG.Warn("清理过期实例时发生错误",
+					zap.Uint("instanceId", instance.ID),
+					zap.String("instanceName", instance.Name),
+					zap.Error(err))
+			}
+			lastID = instance.ID
+			processedCount++
+		}
+		if len(expiredInstances) < batchSize {
+			break
 		}
 	}
 
-	global.APP_LOG.Info("过期实例清理完成", zap.Int("processedCount", len(expiredInstances)))
+	if processedCount == 0 {
+		global.APP_LOG.Debug("没有需要清理的过期实例")
+		return nil
+	}
+	global.APP_LOG.Info("过期实例清理完成", zap.Int("processedCount", processedCount))
 	return nil
 }
 
@@ -353,68 +362,66 @@ func (s *InstanceCleanupService) cleanupSingleExpiredInstance(instance *provider
 			zap.Error(domainErr))
 	}
 
-	// 第一步：在事务外清理 pmacct 数据（可能包含SSH命令，不应在事务内）
-	trafficMonitorManager := traffic_monitor.GetManager()
-	deleteCtx, deleteCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer deleteCancel()
-	if err := trafficMonitorManager.DetachMonitor(deleteCtx, instance.ID); err != nil {
-		global.APP_LOG.Warn("清理过期实例pmacct数据失败",
-			zap.Uint("instanceId", instance.ID),
-			zap.Error(err))
-		// 不返回错误，继续清理数据库记录
-	}
-
-	// 第二步：在短事务内完成数据库操作
+	var deletedInstance providerModel.Instance
+	deleted := false
 	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
-		// 1. 标记实例为删除中
-		if err := tx.Model(instance).Updates(map[string]interface{}{
-			"status":     "deleting",
-			"updated_at": time.Now(),
-		}).Error; err != nil {
+		var current providerModel.Instance
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND expires_at IS NOT NULL AND expires_at <= ? AND is_frozen = ? AND status NOT IN ?",
+				instance.ID, time.Now(), false, []string{"deleted", "deleting"}).
+			First(&current).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return nil
+			}
 			return err
 		}
+		deletedInstance = current
 
-		// 2. 清理实例相关资源
 		global.APP_LOG.Debug("清理过期实例资源",
-			zap.Uint("instanceId", instance.ID))
+			zap.Uint("instanceId", current.ID))
 
-		// 删除实例的端口映射（在事务内）
 		portMappingService := resources.PortMappingService{}
-		if err := portMappingService.DeleteInstancePortMappingsInTx(tx, instance.ID); err != nil {
+		if err := portMappingService.DeleteInstancePortMappingsInTx(tx, current.ID); err != nil {
 			global.APP_LOG.Warn("删除过期实例端口映射失败",
-				zap.Uint("instanceId", instance.ID),
+				zap.Uint("instanceId", current.ID),
 				zap.Error(err))
-			// 不返回错误，继续其他清理操作
 		} else {
 			global.APP_LOG.Debug("成功删除过期实例端口映射",
-				zap.Uint("instanceId", instance.ID))
+				zap.Uint("instanceId", current.ID))
 		}
 
-		// 保存需要用于日志的字段
-		instanceID := instance.ID
-		instanceName := instance.Name
-		instanceExpiresAt := instance.ExpiresAt
-
-		// 2. 删除实例域名绑定记录
-		if err := domainSvc.DeleteInstanceDomainsInTx(tx, instanceID); err != nil {
+		if err := domainSvc.DeleteInstanceDomainsInTx(tx, current.ID); err != nil {
 			return err
 		}
 
-		// 3. 软删除实例记录（使用GORM的软删除）
-		if err := tx.Delete(instance).Error; err != nil {
+		if err := tx.Delete(&current).Error; err != nil {
 			return err
 		}
+		deleted = true
 
 		global.APP_LOG.Debug("成功清理过期实例",
-			zap.Uint("instanceId", instanceID),
-			zap.String("instanceName", instanceName),
-			zap.Timep("expiredAt", instanceExpiresAt))
+			zap.Uint("instanceId", current.ID),
+			zap.String("instanceName", current.Name),
+			zap.Timep("expiredAt", current.ExpiresAt))
 
 		return nil
 	}); err != nil {
 		return err
 	}
+	if !deleted {
+		return nil
+	}
 
+	// Remote work stays outside the database transaction. A concurrent expiry
+	// pass cannot delete the row twice because the record is now soft-deleted.
+	trafficMonitorManager := traffic_monitor.GetManager()
+	deleteCtx, deleteCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer deleteCancel()
+	if err := trafficMonitorManager.DetachMonitor(deleteCtx, deletedInstance.ID); err != nil {
+		global.APP_LOG.Warn("清理过期实例pmacct数据失败",
+			zap.Uint("instanceId", deletedInstance.ID),
+			zap.Error(err))
+	}
 	domainSvc.RemoveDomainProxies(instanceDomains)
 	return nil
 }
@@ -422,7 +429,8 @@ func (s *InstanceCleanupService) cleanupSingleExpiredInstance(instance *provider
 func (s *InstanceCleanupService) freezeExpiredInstance(instance *providerModel.Instance) error {
 	now := time.Now()
 	return global.GetDB().Model(&providerModel.Instance{}).
-		Where("id = ?", instance.ID).
+		Where("id = ? AND expires_at IS NOT NULL AND expires_at <= ? AND is_frozen = ? AND status NOT IN ?",
+			instance.ID, now, false, []string{"deleted", "deleting"}).
 		Updates(map[string]interface{}{
 			"is_frozen":     true,
 			"frozen_at":     now,
@@ -433,15 +441,21 @@ func (s *InstanceCleanupService) freezeExpiredInstance(instance *providerModel.I
 
 func (s *InstanceCleanupService) stopExpiredInstance(instance *providerModel.Instance) error {
 	now := time.Now()
+	queueTask := false
 	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
-		nextStatus := constant.InstanceStatusStopped
-		needsStopTask := instance.Status == constant.InstanceStatusRunning
-		if needsStopTask {
-			nextStatus = constant.InstanceStatusStopping
+		var current providerModel.Instance
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND expires_at IS NOT NULL AND expires_at <= ? AND is_frozen = ? AND status NOT IN ?",
+				instance.ID, now, false, []string{"deleted", "deleting"}).
+			First(&current).Error; err != nil {
+			if err == gorm.ErrRecordNotFound {
+				return nil
+			}
+			return err
 		}
+		needsStopTask := current.Status == constant.InstanceStatusRunning || current.Status == constant.InstanceStatusStopping
 
 		updates := map[string]interface{}{
-			"status":            nextStatus,
 			"is_frozen":         true,
 			"frozen_at":         now,
 			"frozen_reason":     "expired",
@@ -453,9 +467,12 @@ func (s *InstanceCleanupService) stopExpiredInstance(instance *providerModel.Ins
 			updates["expiry_stopped"] = true
 			updates["expiry_stopped_at"] = now
 		}
+		if current.Status == constant.InstanceStatusRunning {
+			updates["status"] = constant.InstanceStatusStopping
+		}
 
 		if err := tx.Model(&providerModel.Instance{}).
-			Where("id = ?", instance.ID).
+			Where("id = ?", current.ID).
 			Updates(updates).Error; err != nil {
 			return err
 		}
@@ -465,37 +482,41 @@ func (s *InstanceCleanupService) stopExpiredInstance(instance *providerModel.Ins
 		}
 
 		var existing adminModel.Task
-		if err := taskgate.EnsureAccepting(); err != nil {
-			return err
-		}
-
 		err := tx.Where("instance_id = ? AND task_type = ? AND status IN ?",
-			instance.ID, "stop", []string{"pending", "running", "processing"}).
+			current.ID, "stop", []string{"pending", "running", "processing", "cancelling"}).
 			First(&existing).Error
 		if err == nil {
+			queueTask = existing.Status == "pending"
 			return nil
 		}
 		if err != nil && err != gorm.ErrRecordNotFound {
 			return err
 		}
 
-		taskData := fmt.Sprintf(`{"instanceId":%d,"providerId":%d,"expiredPolicy":"stop"}`, instance.ID, instance.ProviderID)
+		if err := taskgate.EnsureAcceptingInTx(tx); err != nil {
+			return err
+		}
+		taskData := fmt.Sprintf(`{"instanceId":%d,"providerId":%d,"expiredPolicy":"stop"}`, current.ID, current.ProviderID)
 		task := &adminModel.Task{
 			TaskType:         "stop",
 			Status:           "pending",
 			Progress:         0,
 			StatusMessage:    "实例已到期，按节点策略自动关机",
 			TaskData:         taskData,
-			UserID:           instance.UserID,
-			ProviderID:       &instance.ProviderID,
-			InstanceID:       &instance.ID,
+			UserID:           current.UserID,
+			ProviderID:       &current.ProviderID,
+			InstanceID:       &current.ID,
 			TimeoutDuration:  600,
 			IsForceStoppable: true,
 			CanForceStop:     false,
 		}
-		return tx.Create(task).Error
+		if err := tx.Create(task).Error; err != nil {
+			return err
+		}
+		queueTask = true
+		return nil
 	})
-	if err == nil && global.APP_SCHEDULER != nil {
+	if err == nil && queueTask && global.APP_SCHEDULER != nil {
 		global.APP_SCHEDULER.TriggerTaskProcessing()
 	}
 	return err
@@ -507,7 +528,8 @@ func (s *InstanceCleanupService) extendExpiredInstance(instance *providerModel.I
 	}
 	nextExpiry := time.Now().AddDate(0, 0, extendDays)
 	return global.GetDB().Model(&providerModel.Instance{}).
-		Where("id = ?", instance.ID).
+		Where("id = ? AND expires_at IS NOT NULL AND expires_at <= ? AND is_frozen = ? AND status NOT IN ?",
+			instance.ID, time.Now(), false, []string{"deleted", "deleting"}).
 		Updates(map[string]interface{}{
 			"expires_at":    nextExpiry,
 			"is_frozen":     false,

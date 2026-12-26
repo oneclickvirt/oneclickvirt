@@ -94,26 +94,26 @@ type Provider struct {
 
 	// 基本信息
 	// name已有uniqueIndex，type添加索引
-	Name             string `json:"name" gorm:"uniqueIndex;not null;size:64"`    // Provider名称（唯一）
-	Description      string `json:"description" gorm:"type:text"`                // Provider描述（管理员备注）
-	Type             string `json:"type" gorm:"not null;size:32;index:idx_type"` // Provider类型：docker, podman, containerd, orbstack, lxd, incus, proxmox, qemu, kubevirt, vmware
-	Endpoint         string `json:"endpoint" gorm:"size:255"`                    // SSH连接端点地址
-	PortIP           string `json:"portIP" gorm:"size:255"`                      // 端口映射使用的公网IP（非必填，若为空则使用Endpoint）
-	SSHPort          int    `json:"sshPort" gorm:"default:22"`                   // SSH连接端口
-	Username         string `json:"username" gorm:"size:128"`                    // SSH连接用户名
-	Password         string `json:"-" gorm:"size:255"`                           // SSH连接密码（不返回给前端）
-	SSHKey           string `json:"-" gorm:"type:text"`                          // SSH私钥（不返回给前端，优先于密码使用）
-	SSHKeyPassphrase string `json:"-" gorm:"type:text"`                          // SSH私钥口令（不返回给前端）
-	Token            string `json:"-" gorm:"size:255"`                           // API访问令牌（不返回给前端）
-	Config           string `json:"config" gorm:"type:text"`                     // 额外配置信息（JSON格式）
+	Name             string `json:"name" gorm:"uniqueIndex;not null;size:64"`              // Provider名称（唯一）
+	Description      string `json:"description" gorm:"type:text"`                          // Provider描述（管理员备注）
+	Type             string `json:"type" gorm:"not null;size:32;index:idx_providers_type"` // Provider类型：docker, podman, containerd, orbstack, lxd, incus, proxmox, qemu, kubevirt, vmware
+	Endpoint         string `json:"endpoint" gorm:"size:255"`                              // SSH连接端点地址
+	PortIP           string `json:"portIP" gorm:"size:255"`                                // 端口映射使用的公网IP（非必填，若为空则使用Endpoint）
+	SSHPort          int    `json:"sshPort" gorm:"default:22"`                             // SSH连接端口
+	Username         string `json:"username" gorm:"size:128"`                              // SSH连接用户名
+	Password         string `json:"-" gorm:"size:255"`                                     // SSH连接密码（不返回给前端）
+	SSHKey           string `json:"-" gorm:"type:text"`                                    // SSH私钥（不返回给前端，优先于密码使用）
+	SSHKeyPassphrase string `json:"-" gorm:"type:text"`                                    // SSH私钥口令（不返回给前端）
+	Token            string `json:"-" gorm:"size:255"`                                     // API访问令牌（不返回给前端）
+	Config           string `json:"config" gorm:"type:text"`                               // 额外配置信息（JSON格式）
 
 	// 状态和地理信息
-	Status      string `json:"status" gorm:"default:active;size:16;index:idx_status"` // Provider状态：active, inactive
-	Region      string `json:"region" gorm:"size:64;index:idx_region"`                // 地区
-	Country     string `json:"country" gorm:"size:64"`                                // 国家
-	CountryCode string `json:"countryCode" gorm:"size:8"`                             // 国家代码
-	City        string `json:"city" gorm:"size:64"`                                   // 城市（可选）
-	Version     string `json:"version" gorm:"size:32;default:''"`                     // 虚拟化平台版本（如Proxmox版本）
+	Status      string `json:"status" gorm:"default:active;size:16;index:idx_providers_status"` // Provider状态：active, inactive
+	Region      string `json:"region" gorm:"size:64;index:idx_region"`                          // 地区
+	Country     string `json:"country" gorm:"size:64"`                                          // 国家
+	CountryCode string `json:"countryCode" gorm:"size:8"`                                       // 国家代码
+	City        string `json:"city" gorm:"size:64"`                                             // 城市（可选）
+	Version     string `json:"version" gorm:"size:32;default:''"`                               // 虚拟化平台版本（如Proxmox版本）
 
 	// 功能支持
 	ContainerEnabled      bool   `json:"container_enabled" gorm:"default:true"` // 是否支持容器实例
@@ -127,14 +127,14 @@ type Provider struct {
 	IPv6PortMappingMethod string `json:"ipv6PortMappingMethod" gorm:"size:16;default:device_proxy"` // IPv6端口映射方式：device_proxy, iptables, native
 
 	// 配额管理
-	UsedQuota      int        `json:"usedQuota" gorm:"default:0"`                     // 已使用配额（兼容旧数据，运行时按活跃实例派生）
-	TotalQuota     int        `json:"totalQuota" gorm:"default:0"`                    // 总配额（传统字段，兼容性保留）
-	Architecture   string     `json:"architecture" gorm:"size:16;default:amd64"`      // CPU架构：amd64, arm64, s390x等
-	ExpiresAt      *time.Time `json:"expiresAt" gorm:"index;column:expires_at"`       // Provider过期时间
-	IsFrozen       bool       `json:"isFrozen" gorm:"default:false;index:idx_frozen"` // 是否被冻结（冻结后无法使用，除了删除操作）
-	IsManualExpiry bool       `json:"isManualExpiry" gorm:"default:false"`            // 是否手动设置了过期时间
-	FrozenReason   string     `json:"frozenReason" gorm:"size:255"`                   // 冻结原因
-	FrozenAt       *time.Time `json:"frozenAt"`                                       // 冻结时间
+	UsedQuota      int        `json:"usedQuota" gorm:"default:0"`                               // 已使用配额（兼容旧数据，运行时按活跃实例派生）
+	TotalQuota     int        `json:"totalQuota" gorm:"default:0"`                              // 总配额（传统字段，兼容性保留）
+	Architecture   string     `json:"architecture" gorm:"size:16;default:amd64"`                // CPU架构：amd64, arm64, s390x等
+	ExpiresAt      *time.Time `json:"expiresAt" gorm:"index;column:expires_at"`                 // Provider过期时间
+	IsFrozen       bool       `json:"isFrozen" gorm:"default:false;index:idx_providers_frozen"` // 是否被冻结（冻结后无法使用，除了删除操作）
+	IsManualExpiry bool       `json:"isManualExpiry" gorm:"default:false"`                      // 是否手动设置了过期时间
+	FrozenReason   string     `json:"frozenReason" gorm:"size:255"`                             // 冻结原因
+	FrozenAt       *time.Time `json:"frozenAt"`                                                 // 冻结时间
 
 	// 存储配置（所有Provider类型通用）
 	StoragePool     string `json:"storagePool" gorm:"size:64;default:local"`   // 存储池名称，用于存储虚拟机磁盘和容器
@@ -465,18 +465,18 @@ type Instance struct {
 	UUID      string         `json:"uuid" gorm:"uniqueIndex;not null;size:36"` // 实例唯一标识符
 	CreatedAt time.Time      `json:"createdAt"`                                // 实例创建时间
 	UpdatedAt time.Time      `json:"updatedAt"`                                // 实例信息更新时间
-	DeletedAt gorm.DeletedAt `json:"-" gorm:"index:idx_deleted_at"`            // 软删除时间（参与复合唯一，避免软删除实例名称占坑）
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"index:idx_instances_deleted_at"`  // 软删除时间（参与复合唯一，避免软删除实例名称占坑）
 
 	// 基本信息
 	// 添加覆盖索引，包含常用查询字段
-	Name         string `json:"name" gorm:"not null;size:128"`                                                         // 实例名称（与provider_id组合唯一）
-	Alias        string `json:"alias" gorm:"size:128;not null;default:'';<-:create"`                                   // 面板备注别名；不参与宿主机操作和名称检索
-	Provider     string `json:"provider" gorm:"not null;size:64;index:idx_provider_name"`                              // Provider名称
-	ProviderID   uint   `json:"providerId" gorm:"index:idx_provider_id;index:idx_provider_status,priority:1;not null"` // 关联的Provider ID（与name组合唯一）
-	Status       string `json:"status" gorm:"size:32;index:idx_status;index:idx_provider_status,priority:2"`           // 实例状态：creating, running, stopped, failed等
-	DesiredState string `json:"desiredState" gorm:"column:desired_state;size:16;default:stopped"`                      // 持久化运行意图：running / stopped；用于节点恢复时避免误启动手工停机实例
-	Image        string `json:"image" gorm:"size:512"`                                                                 // 使用的镜像名称（多容器场景可包含多个镜像）
-	InstanceType string `json:"instance_type" gorm:"size:16;default:container;index:idx_instance_type"`                // 实例类型：container, vm
+	Name         string `json:"name" gorm:"not null;size:128"`                                                                             // 实例名称（与provider_id组合唯一）
+	Alias        string `json:"alias" gorm:"size:128;not null;default:'';<-:create"`                                                       // 面板备注别名；不参与宿主机操作和名称检索
+	Provider     string `json:"provider" gorm:"not null;size:64;index:idx_provider_name"`                                                  // Provider名称
+	ProviderID   uint   `json:"providerId" gorm:"index:idx_instances_provider_id;index:idx_instances_provider_status,priority:1;not null"` // 关联的Provider ID（与name组合唯一）
+	Status       string `json:"status" gorm:"size:32;index:idx_instances_status;index:idx_instances_provider_status,priority:2"`           // 实例状态：creating, running, stopped, failed等
+	DesiredState string `json:"desiredState" gorm:"column:desired_state;size:16;default:stopped"`                                          // 持久化运行意图：running / stopped；用于节点恢复时避免误启动手工停机实例
+	Image        string `json:"image" gorm:"size:512"`                                                                                     // 使用的镜像名称（多容器场景可包含多个镜像）
+	InstanceType string `json:"instance_type" gorm:"size:16;default:container;index:idx_instance_type"`                                    // 实例类型：container, vm
 
 	// ContainerCreateToken matches the immutable runtime label for managed OCI guests.
 	// Imported and older instances have no token.
@@ -524,13 +524,13 @@ type Instance struct {
 	ProviderVMID       string     `json:"providerVmId" gorm:"column:provider_vm_id;size:512"` // 虚拟化平台的可操作实例ID（VMID、容器ID、VMX路径或远端实例名）
 
 	// 生命周期和冻结管理
-	ExpiresAt       *time.Time `json:"expiresAt" gorm:"index:idx_expires_at;column:expires_at"` // 实例到期时间（默认与节点同步，手动设置优先级更高）
-	IsFrozen        bool       `json:"isFrozen" gorm:"default:false;index:idx_frozen"`          // 是否被冻结（冻结后无法操作，除了删除）
-	IsManualExpiry  bool       `json:"isManualExpiry" gorm:"default:false"`                     // 是否手动设置了过期时间（手动设置的优先级高于节点）
-	FrozenReason    string     `json:"frozenReason" gorm:"size:255"`                            // 冻结原因：expired(到期), node_frozen(节点冻结), manual(手动冻结)
-	FrozenAt        *time.Time `json:"frozenAt"`                                                // 冻结时间
-	ExpiryStopped   bool       `json:"expiryStopped" gorm:"default:false"`                      // 是否由过期策略自动停机，续期后可自动恢复
-	ExpiryStoppedAt *time.Time `json:"expiryStoppedAt"`                                         // 过期策略自动停机时间
+	ExpiresAt       *time.Time `json:"expiresAt" gorm:"index:idx_instances_expires_at;column:expires_at"` // 实例到期时间（默认与节点同步，手动设置优先级更高）
+	IsFrozen        bool       `json:"isFrozen" gorm:"default:false;index:idx_instances_frozen"`          // 是否被冻结（冻结后无法操作，除了删除）
+	IsManualExpiry  bool       `json:"isManualExpiry" gorm:"default:false"`                               // 是否手动设置了过期时间（手动设置的优先级高于节点）
+	FrozenReason    string     `json:"frozenReason" gorm:"size:255"`                                      // 冻结原因：expired(到期), node_frozen(节点冻结), manual(手动冻结)
+	FrozenAt        *time.Time `json:"frozenAt"`                                                          // 冻结时间
+	ExpiryStopped   bool       `json:"expiryStopped" gorm:"default:false"`                                // 是否由过期策略自动停机，续期后可自动恢复
+	ExpiryStoppedAt *time.Time `json:"expiryStoppedAt"`                                                   // 过期策略自动停机时间
 
 	// GPU/NPU直通配置（从兑换码/导入时继承，用于展示和运维参考）
 	GpuEnabled   bool   `json:"gpuEnabled" gorm:"default:false"` // 是否启用GPU直通
@@ -540,7 +540,7 @@ type Instance struct {
 
 	// 关联关系
 	// 添加UserID索引以支持按用户查询
-	UserID uint `json:"userId" gorm:"index:idx_user_id;index:idx_user_status,priority:1"` // 所属用户ID
+	UserID uint `json:"userId" gorm:"index:idx_instances_user_id;index:idx_instances_user_status,priority:1"` // 所属用户ID
 
 	// 实例导入相关字段
 	IsImported         bool       `json:"isImported" gorm:"default:false;index:idx_imported"` // 是否为导入的实例（从已有provider发现）
@@ -601,7 +601,7 @@ type Port struct {
 	// 端口映射信息
 	// 为常用查询添加复合索引
 	InstanceID   uint   `json:"instanceId" gorm:"index:idx_instance_ssh,priority:1;index:idx_instance_status,priority:1"` // 关联的实例ID
-	ProviderID   uint   `json:"providerId" gorm:"index:idx_provider_id"`                                                  // 关联的Provider ID
+	ProviderID   uint   `json:"providerId" gorm:"index:idx_ports_provider_id"`                                            // 关联的Provider ID
 	HostPort     int    `json:"hostPort" gorm:"not null"`                                                                 // 宿主机端口（起始端口）
 	HostPortEnd  int    `json:"hostPortEnd" gorm:"default:0"`                                                             // 宿主机端口结束（0表示单端口）
 	GuestPort    int    `json:"guestPort" gorm:"not null"`                                                                // 容器/虚拟机内部端口（起始端口）

@@ -167,9 +167,7 @@ func (l *LogRateLimiter) CleanupOldEntries() {
 // cleanupLoop 后台清理循环，定期清理过期条目
 func (l *LogRateLimiter) cleanupLoop() {
 	defer func() {
-		if r := recover(); r != nil {
-			// 静默失败，避免影响主程序
-		}
+		_ = recover() // 清理协程的异常不传播至调用方
 	}()
 
 	ticker := time.NewTicker(10 * time.Minute) // 每10分钟清理一次

@@ -1,6 +1,7 @@
 package docker
 
 import (
+	"strings"
 	"testing"
 
 	"oneclickvirt/provider"
@@ -28,5 +29,15 @@ func TestDetectDockerAndroidEmulatorDoesNotMatchRedroid(t *testing.T) {
 	})
 	if !ok || image.Kind != "android" || image.Image != "redroid/redroid:12.0.0-latest" {
 		t.Fatalf("unexpected Redroid image mapping: %#v, found=%v", image, ok)
+	}
+}
+
+func TestRedroidLoopbackADB(t *testing.T) {
+	d := NewDockerProvider().(*DockerProvider)
+	for port, binding := range map[int]string{0: "127.0.0.1::5555/tcp", 12000: "127.0.0.1:12000:5555/tcp"} {
+		cmd := d.redroidCommand(provider.InstanceConfig{Name: "phone"}, &dockerSpecialRuntimeImage{Image: "redroid/redroid:12.0.0-latest"}, "", port)
+		if strings.Count(cmd, " -p ") != 1 || !strings.Contains(cmd, binding) || !strings.Contains(cmd, "androidboot.use_memfd=1") {
+			t.Fatalf("unexpected launch: %s", cmd)
+		}
 	}
 }

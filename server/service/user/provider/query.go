@@ -548,15 +548,23 @@ func (s *Service) GetProviderCapabilities(userID uint, providerID uint) (map[str
 		"availableVMSlots":        availableVMSlots,
 		"maxContainerInstances":   provider.MaxContainerInstances,
 		"maxVMInstances":          provider.MaxVMInstances,
-		"guestProfiles":           utils.GuestProfiles(),
 	}
+	var hostCapabilities utils.HostCapabilities
 	if provider.Capabilities != "" {
-		var hostCapabilities utils.HostCapabilities
 		if err := json.Unmarshal([]byte(provider.Capabilities), &hostCapabilities); err == nil {
 			capabilities["hostCapabilities"] = hostCapabilities
 		}
 	}
 
+	profiles := utils.GuestProfiles()
+	for index, profile := range profiles {
+		if (profile.InstanceType == "vm" && !provider.VirtualMachineEnabled) || (profile.InstanceType == "container" && !provider.ContainerEnabled) {
+			profiles[index].UnavailableReason = "节点未开放此实例类型"
+		} else {
+			profiles[index].UnavailableReason = utils.GuestUnavailableReason(profile, provider.Type, hostCapabilities, provider.NodeMemoryTotal, provider.NodeCPUCores)
+		}
+	}
+	capabilities["guestProfiles"] = profiles
 	return capabilities, nil
 }
 

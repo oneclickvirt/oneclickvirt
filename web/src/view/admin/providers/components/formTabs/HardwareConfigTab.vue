@@ -325,7 +325,7 @@ async function handleDetectGPUs() {
         npuCount: npuList.length
       }))
     }
-  } catch (e) {
+  } catch {
     ElMessage.error(t('admin.providers.gpuDetectFailed'))
   } finally {
     detectingGpus.value = false

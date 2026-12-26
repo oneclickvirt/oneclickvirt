@@ -12,9 +12,7 @@ import (
 )
 
 // DatabaseService 数据库服务抽象层
-type DatabaseService struct {
-	mutex sync.RWMutex
-}
+type DatabaseService struct{}
 
 var (
 	dbService     *DatabaseService

@@ -122,7 +122,7 @@ func AdminInstanceConsoleSpiceAsset(c *gin.Context) {
 
 // AdminInstanceConsoleWeb proxies the short-lived embedded Web viewer.
 // @Summary 代理 Web 控制台
-// @Description 使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。
+// @Description 使用单实例短期 ticket 代理 Android scrcpy 或 iDroid viewer，不暴露节点内部端口。POST 仅支持 iDroid 的 api/touch、api/key、api/swipe JSON 操作。
 // @Tags 管理员实例
 // @Security BearerAuth
 // @Param id path uint true "实例 ID"
@@ -131,6 +131,7 @@ func AdminInstanceConsoleSpiceAsset(c *gin.Context) {
 // @Success 200 {string} string "viewer 内容"
 // @Failure 410 {object} common.Response "ticket 已过期或已撤销"
 // @Router /admin/instances/{id}/console/web/{ticket}/{path} [get]
+// @Router /admin/instances/{id}/console/web/{ticket}/{path} [post]
 func AdminInstanceConsoleWeb(c *gin.Context) {
 	instanceID, err := adminConsoleInstanceID(c)
 	if err != nil {

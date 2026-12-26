@@ -234,7 +234,10 @@ func handleDatabaseConnectionRestored(db *gorm.DB) {
 	}
 	global.APP_LOG.Info("数据库连接已恢复，开始恢复系统运行服务")
 	global.SetDB(db)
-	RegisterTables(db)
+	if err := RegisterTables(db); err != nil {
+		global.APP_LOG.Error("数据库恢复后迁移失败，服务保持未初始化", zap.Error(err))
+		return
+	}
 	if _, err := system.InitializePersistentJWTSecret(db); err != nil {
 		global.APP_LOG.Error("数据库恢复后JWT密钥初始化失败", zap.Error(err))
 	}
@@ -475,7 +478,11 @@ func InitializePostSystemInit() {
 
 	// Step 7: 注册数据库表 + 重新初始化配置管理器
 	global.APP_INIT_PROGRESS.StartStep(7)
-	RegisterTables(global.GetDB())
+	if err := RegisterTables(global.GetDB()); err != nil {
+		global.APP_LOG.Error("系统初始化后的数据库迁移失败", zap.Error(err))
+		global.APP_INIT_PROGRESS.FailStep(7, "数据库迁移失败")
+		return
+	}
 	ReInitializeConfigManager()
 	global.APP_LOG.Debug("数据库连接、表注册和配置管理器重新初始化完成")
 	global.APP_INIT_PROGRESS.CompleteStep(7)

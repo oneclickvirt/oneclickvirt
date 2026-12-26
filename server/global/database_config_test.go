@@ -4,6 +4,7 @@ import (
 	"sync"
 	"testing"
 
+	"gorm.io/gorm"
 	"oneclickvirt/config"
 )
 
@@ -27,5 +28,35 @@ func TestOldDatabaseDetectionCannotOverwriteNewConfig(t *testing.T) {
 	wg.Wait()
 	if GetAppConfig().System.Addr != 9100 {
 		t.Fatal("lost concurrent config update")
+	}
+}
+
+func TestConcurrentRuntimePublication(t *testing.T) {
+	db, secret := GetDB(), GetJWTSecret()
+	t.Cleanup(func() { SetDB(db); SetJWTSecret(secret) })
+	var group sync.WaitGroup
+	for i := range 8 {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			h := &gorm.DB{}
+			for j := range 500 {
+				if (i+j)%2 == 0 {
+					SetDB(h)
+					SetJWTSecret("new")
+				} else {
+					SetDB(nil)
+					SetJWTSecret("")
+				}
+				_ = GetDB()
+				_ = GetJWTSecret()
+			}
+		}()
+	}
+	group.Wait()
+	SetDB(nil)
+	SetJWTSecret("")
+	if GetDB() != nil || GetJWTSecret() != "" {
+		t.Fatal("reset retained an old runtime value")
 	}
 }

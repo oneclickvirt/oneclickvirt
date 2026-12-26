@@ -8,6 +8,8 @@ import (
 // GuestProfile describes the host capabilities required by a guest image.
 // Zero-valued host capabilities represent an older agent or an unknown probe.
 type GuestProfile struct {
+	CreateTimeoutSeconds  int      `json:"createTimeoutSeconds,omitempty"`
+	UnavailableReason     string   `json:"unavailableReason,omitempty"`
 	OSType                string   `json:"osType"`
 	InstanceType          string   `json:"instanceType"`
 	Variant               string   `json:"variant,omitempty"`
@@ -17,6 +19,9 @@ type GuestProfile struct {
 	NeedPrivileged        bool     `json:"needPrivileged"`
 	NeedSeccompUnconfined bool     `json:"needSeccompUnconfined"`
 	MinCPU                int      `json:"minCpu"`
+	MinHostCPU            int      `json:"minHostCpu,omitempty"`
+	MinHostMemoryMB       int64    `json:"minHostMemoryMB,omitempty"`
+	MinHostDiskMB         int64    `json:"minHostDiskMB,omitempty"`
 	MinMemoryMB           int64    `json:"minMemoryMB"`
 	MinDiskMB             int64    `json:"minDiskMB"`
 	MinKernelVersion      string   `json:"minKernelVersion,omitempty"`
@@ -28,12 +33,14 @@ type GuestProfile struct {
 // controller. Fields were added as optional protocol data for old agents.
 type HostCapabilities struct {
 	Architecture         string `json:"architecture,omitempty"`
+	TotalCPUCores        int    `json:"totalCpuCores,omitempty"`
 	KernelVersion        string `json:"kernelVersion,omitempty"`
 	KVMReadableWritable  bool   `json:"kvmReadableWritable,omitempty"`
 	BinderLinux          bool   `json:"binderLinux,omitempty"`
 	AshmemLinux          bool   `json:"ashmemLinux,omitempty"`
 	PrivilegedContainers bool   `json:"privilegedContainers,omitempty"`
 	SeccompUnconfined    bool   `json:"seccompUnconfined,omitempty"`
+	TotalMemoryMB        int64  `json:"totalMemoryMB,omitempty"`
 	AvailableDiskMB      int64  `json:"availableDiskMB,omitempty"`
 	Source               string `json:"source,omitempty"`
 	ObservedAt           string `json:"observedAt,omitempty"`
@@ -45,14 +52,14 @@ func GuestProfiles() []GuestProfile {
 	return []GuestProfile{
 		{OSType: "linux", InstanceType: "container", GuestArchitectures: []string{"amd64", "arm64", "s390x"}},
 		{OSType: "linux", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64", "s390x"}, NeedKVM: true},
-		{OSType: "windows", InstanceType: "container", GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, NeedPrivileged: true},
-		{OSType: "windows", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 32768},
-		{OSType: "android", InstanceType: "container", Variant: "redroid", GuestArchitectures: []string{"amd64", "arm64"}, NeedBinder: true, NeedPrivileged: true, WebConsole: true},
-		{OSType: "android", InstanceType: "container", Variant: "kvm-emulator", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 16384, WebConsole: true},
-		{OSType: "android", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 16384, WebConsole: true},
-		{OSType: "macos", InstanceType: "container", GuestArchitectures: []string{"amd64"}, NeedKVM: true, NeedPrivileged: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200},
-		{OSType: "macos", InstanceType: "vm", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200},
-		{OSType: "ios", InstanceType: "container", GuestArchitectures: []string{"arm64"}, NeedSeccompUnconfined: true, MinMemoryMB: 8192, MinDiskMB: 40960, MinKernelVersion: "5.13", RequiresKnownHost: true, WebConsole: true},
+		{OSType: "windows", InstanceType: "container", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, NeedPrivileged: true},
+		{OSType: "windows", InstanceType: "vm", CreateTimeoutSeconds: 8 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 32768},
+		{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "redroid", MinMemoryMB: 2048, MinDiskMB: 15360, GuestArchitectures: []string{"amd64", "arm64"}, NeedBinder: true, NeedPrivileged: true, WebConsole: true},
+		{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "kvm-emulator", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 4, MinMemoryMB: 4096, MinDiskMB: 16384, MinHostCPU: 4, MinHostMemoryMB: 6144, WebConsole: true},
+		{OSType: "android", InstanceType: "vm", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 16384, WebConsole: true},
+		{OSType: "macos", InstanceType: "container", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64"}, NeedKVM: true, NeedPrivileged: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200, MinHostCPU: 6, MinHostMemoryMB: 6144, MinHostDiskMB: 51200},
+		{OSType: "macos", InstanceType: "vm", CreateTimeoutSeconds: 8 * 3600, GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200, MinHostCPU: 6, MinHostMemoryMB: 6144, MinHostDiskMB: 51200},
+		{OSType: "ios", InstanceType: "container", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"arm64"}, NeedSeccompUnconfined: true, MinMemoryMB: 8192, MinDiskMB: 40960, MinHostMemoryMB: 8192, MinHostDiskMB: 40960, MinKernelVersion: "5.13", RequiresKnownHost: true, WebConsole: true},
 	}
 }
 
@@ -80,6 +87,50 @@ func GuestProfileForImage(osType, instanceType, imageName, imageURL string) (Gue
 		}
 	}
 	return GuestProfile{}, false
+}
+
+// GuestUnavailableReason is shared by provider discovery and creation.
+// A qcow2 VM is distinct from a blank machine with an installer ISO.
+func GuestUnavailableReason(profile GuestProfile, providerType string, caps HostCapabilities, hostMemoryMB int64, hostCPUCores int) string {
+	providerType = NormalizeSystemImageProviderType(providerType)
+	switch profile.OSType {
+	case "android", "ios", "macos", "windows":
+		if profile.InstanceType == "container" && providerType != "docker" && providerType != "orbstack" {
+			return "该容器运行时需要 Docker 或 OrbStack 节点"
+		}
+		if profile.InstanceType == "vm" {
+			switch providerType {
+			case "proxmox", "lxd", "incus", "qemu", "kubevirt":
+			default:
+				return "当前节点不支持此系统的虚拟机"
+			}
+		}
+		if profile.InstanceType == "vm" && (profile.OSType == "macos" || profile.OSType == "android") && providerType != "proxmox" {
+			return "该系统安装镜像需要 Proxmox VE 节点"
+		}
+	}
+	if caps.TotalMemoryMB > 0 {
+		hostMemoryMB = caps.TotalMemoryMB
+	}
+	if caps.TotalCPUCores > 0 {
+		hostCPUCores = caps.TotalCPUCores
+	}
+	if profile.MinHostCPU > 0 && hostCPUCores > 0 && hostCPUCores < profile.MinHostCPU {
+		return "宿主 CPU 核数低于该系统运行要求"
+	}
+	if profile.MinHostMemoryMB > 0 && hostMemoryMB > 0 && hostMemoryMB < profile.MinHostMemoryMB {
+		return "宿主内存低于该系统运行要求"
+	}
+	if profile.InstanceType == "container" && profile.MinHostDiskMB > 0 && caps.AvailableDiskMB > 0 && caps.AvailableDiskMB < profile.MinHostDiskMB {
+		return "宿主可用磁盘空间低于该系统运行要求"
+	}
+	if profile.RequiresKnownHost && hostMemoryMB <= 0 {
+		return "未能确认宿主内存，请等待节点重新上报"
+	}
+	if profile.RequiresKnownHost && hostMemoryMB < profile.MinMemoryMB {
+		return "宿主内存低于该系统最低要求"
+	}
+	return ValidateGuestProfile(profile, caps, 0, 0)
 }
 
 func NormalizeArchitecture(value string) string {
@@ -147,6 +198,9 @@ func ValidateGuestProfile(profile GuestProfile, caps HostCapabilities, memoryMB,
 	// and are checked by the Provider resource accounting instead.
 	if profile.InstanceType == "container" && profile.RequiresKnownHost && caps.AvailableDiskMB <= 0 {
 		return "未能确认宿主可用磁盘空间，无法验证该系统的磁盘要求"
+	}
+	if diskMB < profile.MinDiskMB {
+		diskMB = profile.MinDiskMB
 	}
 	if profile.InstanceType == "container" && diskMB > 0 && caps.AvailableDiskMB > 0 && diskMB > caps.AvailableDiskMB {
 		return "宿主可用磁盘空间不足：需要 " + strconv.FormatInt(diskMB, 10) + " MB，可用 " + strconv.FormatInt(caps.AvailableDiskMB, 10) + " MB"

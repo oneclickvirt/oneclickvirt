@@ -118,7 +118,7 @@ export default function useRedemptionCodes() {
       if (detectedGpus.value.length > 0) {
         selectedGpuIndices.value = detectedGpus.value.map((_, i) => i)
       }
-    } catch (_) {
+    } catch {
       ElMessage.warning(t('admin.redemptionCodes.gpuFetchFailed'))
     } finally {
       gpuDetecting.value = false
@@ -302,7 +302,7 @@ export default function useRedemptionCodes() {
     try {
       const res = await getProviderList({ page: 1, pageSize: 999 })
       allProviders.value = res.data?.list || res.data?.data || []
-    } catch (_) {
+    } catch {
       // ignore
     }
   }
@@ -402,7 +402,7 @@ export default function useRedemptionCodes() {
       const caps = res.data || {}
       providerCaps.containerEnabled = caps.containerEnabled || false
       providerCaps.vmEnabled = caps.vmEnabled || false
-    } catch (_) {
+    } catch {
       // ignore
     }
 
@@ -424,7 +424,7 @@ export default function useRedemptionCodes() {
         if (detectedGpus.value.length > 0) {
           selectedGpuIndices.value = detectedGpus.value.map((_, i) => i)
         }
-      } catch (_) {
+      } catch {
         // ignore silently
       } finally {
         gpuDetecting.value = false
@@ -474,7 +474,7 @@ export default function useRedemptionCodes() {
       if (memorySpecs.value.length) createForm.memoryId = memorySpecs.value[0].id
       if (diskSpecs.value.length) createForm.diskId = diskSpecs.value[0].id
       if (bandwidthSpecs.value.length) createForm.bandwidthId = bandwidthSpecs.value[0].id
-    } catch (_) {
+    } catch {
       // ignore
     }
   }

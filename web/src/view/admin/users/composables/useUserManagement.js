@@ -1,6 +1,5 @@
 import { ref, reactive } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { copyToClipboard } from '@/utils/clipboard'
 import { useI18n } from 'vue-i18n'
 import { 
   getUserList, 
@@ -139,7 +138,7 @@ export function useUserManagement() {
       const response = await getUserList(params)
       users.value = response.data.list || []
       total.value = response.data.total || 0
-    } catch (error) {
+    } catch {
       ElMessage.error(t('admin.users.loadUsersFailed'))
     } finally {
       loading.value = false
@@ -156,7 +155,7 @@ export function useUserManagement() {
           addUserForm.level = levels[0]
         }
       }
-    } catch (error) {
+    } catch {
       availableLevels.value = [1, 2, 3, 4, 5]
     }
   }
@@ -367,7 +366,7 @@ export function useUserManagement() {
       isEditing.value = false
       await loadUsers()
       cancelAddUser()
-    } catch (error) {
+    } catch {
       ElMessage.error(isEditing.value ? t('admin.users.updateFailed') : t('message.createFailed'))
     } finally {
       addUserLoading.value = false
@@ -501,7 +500,7 @@ export function useUserManagement() {
       ElMessage.success(t('admin.users.setExpirySuccess'))
       showSetExpiryDialog.value = false
       await loadUsers()
-    } catch (error) {
+    } catch {
       ElMessage.error(t('admin.users.setExpiryFailed'))
     } finally {
       freezeLoading.value = false

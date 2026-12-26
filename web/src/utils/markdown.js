@@ -18,12 +18,12 @@ function isSafeUrl(value, allowImage = false) {
     if (['http:', 'https:'].includes(url.protocol)) return true
     if (allowImage && url.protocol === 'data:') return /^data:image\/(png|jpeg|jpg|gif|webp);base64,/i.test(trimmed)
     return false
-  } catch (_) {
+  } catch {
     return false
   }
 }
 
-function sanitizeHtml(html) {
+export function sanitizeHtml(html) {
   if (!html) return ''
   const tpl = document.createElement('template')
   tpl.innerHTML = html

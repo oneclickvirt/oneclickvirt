@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"strconv"
 
 	"oneclickvirt/global"
@@ -17,7 +18,7 @@ import (
 
 // CreateApiToken 用户创建自己的API Token
 // @Summary 创建API Token
-// @Description 用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 `METHOD /api/...` 或 `/api/...` 格式，留空表示继承用户全部 API 权限。
+// @Description 用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 `METHOD /api/...` 或 `/api/...` 格式，路径按完整路径段前缀匹配，留空表示继承用户全部 API 权限。受限 Token 不能管理 Token。
 // @Tags API Token管理
 // @Accept json
 // @Produce json
@@ -45,6 +46,10 @@ func CreateApiToken(c *gin.Context) {
 		return
 	}
 
+	if err := auth2.ValidateTokenScopes(authCtx.UserType, req.Scopes); err != nil {
+		common.ResponseWithError(c, common.NewError(common.CodeValidationError, err.Error()))
+		return
+	}
 	service := auth2.ApiTokenService{}
 	result, err := service.CreateToken(authCtx.UserID, authCtx.Username, authCtx.UserType, req)
 	if err != nil {
@@ -127,6 +132,53 @@ func DeleteApiToken(c *gin.Context) {
 	}
 
 	common.ResponseSuccess(c, nil, "API Token已删除")
+}
+
+// UpdateApiTokenScopes updates the allow-list of one owned token.
+// @Summary 更新API Token权限范围
+// @Description 更新当前用户自有 API Token 的路由 allow-list。scopes 使用 `METHOD /api/...` 或 `/api/...` 格式，空数组表示恢复为不限制。
+// @Tags API Token管理
+// @Accept json
+// @Produce json
+// @Security BearerAuth
+// @Param id path int true "Token ID"
+// @Param request body auth.ApiTokenScopesUpdateRequest true "权限范围"
+// @Success 200 {object} common.Response "更新成功"
+// @Failure 400 {object} common.Response "参数错误"
+// @Failure 404 {object} common.Response "Token不存在"
+// @Failure 500 {object} common.Response "更新失败"
+// @Router /user/api-tokens/{id}/scopes [put]
+func UpdateApiTokenScopes(c *gin.Context) {
+	authCtx, ok := middleware.GetAuthContext(c)
+	if !ok {
+		common.ResponseWithError(c, common.NewError(common.CodeUnauthorized, "用户未认证"))
+		return
+	}
+	tokenID, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		common.ResponseWithError(c, common.NewError(common.CodeValidationError, "无效的Token ID"))
+		return
+	}
+	var req auth.ApiTokenScopesUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil || req.Scopes == nil {
+		common.ResponseWithError(c, common.NewError(common.CodeValidationError, "必须提供 scopes 数组"))
+		return
+	}
+	if err := auth2.ValidateTokenScopes(authCtx.UserType, *req.Scopes); err != nil {
+		common.ResponseWithError(c, common.NewError(common.CodeValidationError, err.Error()))
+		return
+	}
+	service := auth2.ApiTokenService{}
+	if err := service.UpdateTokenScopes(authCtx.UserID, uint(tokenID), *req.Scopes); err != nil {
+		if errors.Is(err, auth2.ErrApiTokenNotFound) {
+			common.ResponseWithError(c, common.NewError(common.CodeNotFound, err.Error()))
+			return
+		}
+		global.APP_LOG.Error("更新API Token权限范围失败", zap.Error(err))
+		common.ResponseWithError(c, common.NewError(common.CodeInternalError, "更新API Token权限范围失败"))
+		return
+	}
+	common.ResponseSuccess(c, nil, "API Token权限范围已更新")
 }
 
 // ── 管理员API Token管理 ──────────────────────────────────────────────

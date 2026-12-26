@@ -34,6 +34,7 @@ server/storage/*
 server/storage/logs/*
 server/storage/uploads/*
 server/storage/exports/*
+server/exports/*.json
 server/storage/configs/*
 server/storage/certs/*
 server/storage/cache/*

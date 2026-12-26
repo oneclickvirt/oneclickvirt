@@ -77,14 +77,14 @@ func isDockerIptablesChainError(output string) bool {
 // sshDeleteInstance 删除实例 - 增强版，多重删除策略
 func (d *DockerProvider) sshDeleteInstance(ctx context.Context, id string) (deleteErr error) {
 	cleanupName := id
-	if d.runtime.ProviderType == "docker" {
+	if d.runtime.ProviderType == "docker" || d.runtime.ProviderType == "orbstack" {
 		output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, fmt.Sprintf("%s inspect -f '{{.Name}}' %s 2>/dev/null", d.runtime.CLI, shellSingleQuote(id)))
 		if err == nil && strings.TrimSpace(output) != "" {
 			cleanupName = strings.TrimPrefix(strings.TrimSpace(output), "/")
 		}
 	}
 	defer func() {
-		if deleteErr == nil && d.runtime.ProviderType == "docker" {
+		if deleteErr == nil && (d.runtime.ProviderType == "docker" || d.runtime.ProviderType == "orbstack") {
 			// iDroid uses a named, controller-owned data volume for its
 			// firmware and rootfs. Remove only volumes carrying the exact
 			// parent-instance label after the guest container is gone. This

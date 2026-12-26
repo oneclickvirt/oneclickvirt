@@ -58,6 +58,7 @@ func InitUserRouter(Router *gin.RouterGroup) {
 		UserGroup.GET("/user/instances/:id/console/spice-ws", user.UserInstanceConsoleSpiceWebSocket)
 		UserGroup.GET("/user/instances/:id/console/spice/*path", user.UserInstanceConsoleSpiceAsset)
 		UserGroup.GET("/user/instances/:id/console/web/:ticket/*path", user.UserInstanceConsoleWeb)
+		UserGroup.POST("/user/instances/:id/console/web/:ticket/*path", user.UserInstanceConsoleWeb)
 		UserGroup.GET("/user/instances/:id/exec", user.ExecWebSocket) // WebSocket Container Exec
 		UserGroup.GET("/user/instances/:id/sftp/list", user.UserSFTPList)
 		UserGroup.GET("/user/instances/:id/sftp/download", user.UserSFTPDownload)
@@ -126,6 +127,7 @@ func InitUserRouter(Router *gin.RouterGroup) {
 		// API Token管理
 		UserGroup.POST("/user/api-tokens", auth.CreateApiToken)
 		UserGroup.GET("/user/api-tokens", auth.GetApiTokenList)
+		UserGroup.PUT("/user/api-tokens/:id/scopes", auth.UpdateApiTokenScopes)
 		UserGroup.DELETE("/user/api-tokens/:id", auth.DeleteApiToken)
 	}
 }

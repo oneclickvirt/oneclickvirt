@@ -26,7 +26,7 @@ func TestAgentInfoPersistsWithinHeartbeatThrottleWindow(t *testing.T) {
 	if err := db.Exec(`CREATE TABLE providers (
 		id integer primary key, deleted_at datetime, updated_at datetime,
 		connection_type text, endpoint text, agent_status text, agent_last_seen datetime,
-		agent_remote_ip text, agent_hostname text, agent_version text
+		agent_remote_ip text, agent_hostname text, agent_version text, capabilities text, architecture text
 	)`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -69,9 +69,14 @@ func TestAgentInfoPersistsWithinHeartbeatThrottleWindow(t *testing.T) {
 	if provider.AgentVersion != "0.5.0" || provider.AgentHostname != "node-renamed" {
 		t.Fatal("changed Agent metadata was not persisted immediately")
 	}
+	caps := `{"architecture":"arm64","source":"agent","kernelVersion":"6.2"}`
+	hub.updateProviderAgentStatusWithCapabilities(1, "online", &now, remote, "node-renamed", "0.5.0", caps)
 	hub.updateProviderAgentStatus(1, "offline", nil, "", "")
 	if err := db.First(&provider, 1).Error; err != nil {
 		t.Fatal(err)
+	}
+	if provider.Capabilities != caps || provider.Architecture != "arm64" {
+		t.Fatal("agent architecture or capabilities were dropped")
 	}
 	if provider.AgentStatus != "offline" || provider.AgentVersion != "0.5.0" {
 		t.Fatal("offline transition was throttled or erased known Agent metadata")

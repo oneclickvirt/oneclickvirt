@@ -33,9 +33,9 @@ type CheckinRecord struct {
 	ID        uint      `json:"id" gorm:"primarykey"`
 	CreatedAt time.Time `json:"createdAt"`
 	// 关联
-	UserID        uint   `json:"userId" gorm:"not null;index:idx_user_id"`
-	InstanceID    uint   `json:"instanceId" gorm:"not null;index:idx_instance_id"`
-	ProviderID    uint   `json:"providerId" gorm:"not null;index:idx_provider_id"`
+	UserID        uint   `json:"userId" gorm:"not null;index:idx_checkin_records_user_id"`
+	InstanceID    uint   `json:"instanceId" gorm:"not null;index:idx_checkin_records_instance_id"`
+	ProviderID    uint   `json:"providerId" gorm:"not null;index:idx_checkin_records_provider_id"`
 	CheckinDate   string `json:"checkinDate" gorm:"size:10;not null;default:'';index:idx_checkin_date"`
 	CheckinDayKey string `json:"-" gorm:"size:80;not null;default:''"`
 	// 签到方式

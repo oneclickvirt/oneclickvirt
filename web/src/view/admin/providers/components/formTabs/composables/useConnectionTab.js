@@ -5,7 +5,7 @@ import { detectLocalProvider } from '@/api/admin/providers'
 import { copyToClipboard as copyToClipboardUtil } from '@/utils/clipboard'
 import { extractAgentWsURL, agentWsProbeURL, replaceAgentWsProtocol, startAgentWsProbe } from './agentWsProbeCore'
 
-export function useConnectionTab(props, emit) {
+export function useConnectionTab(props) {
   const { t } = useI18n()
   const localCommand = ref('')
   const useCDN = ref(true)

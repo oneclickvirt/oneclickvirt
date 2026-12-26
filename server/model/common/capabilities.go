@@ -3,6 +3,8 @@ package common
 // GuestProfile documents the server-generated guest requirements returned by
 // provider capability APIs.
 type GuestProfile struct {
+	CreateTimeoutSeconds  int      `json:"createTimeoutSeconds,omitempty"`
+	UnavailableReason     string   `json:"unavailableReason,omitempty"`
 	OSType                string   `json:"osType"`
 	InstanceType          string   `json:"instanceType"`
 	Variant               string   `json:"variant,omitempty"`
@@ -12,6 +14,9 @@ type GuestProfile struct {
 	NeedPrivileged        bool     `json:"needPrivileged"`
 	NeedSeccompUnconfined bool     `json:"needSeccompUnconfined"`
 	MinCPU                int      `json:"minCpu"`
+	MinHostCPU            int      `json:"minHostCpu,omitempty"`
+	MinHostMemoryMB       int64    `json:"minHostMemoryMB,omitempty"`
+	MinHostDiskMB         int64    `json:"minHostDiskMB,omitempty"`
 	MinMemoryMB           int64    `json:"minMemoryMB"`
 	MinDiskMB             int64    `json:"minDiskMB"`
 	MinKernelVersion      string   `json:"minKernelVersion,omitempty"`
@@ -24,12 +29,14 @@ type GuestProfile struct {
 // unknown.
 type HostCapabilities struct {
 	Architecture         string `json:"architecture,omitempty"`
+	TotalCPUCores        int    `json:"totalCpuCores,omitempty"`
 	KernelVersion        string `json:"kernelVersion,omitempty"`
 	KVMReadableWritable  bool   `json:"kvmReadableWritable,omitempty"`
 	BinderLinux          bool   `json:"binderLinux,omitempty"`
 	AshmemLinux          bool   `json:"ashmemLinux,omitempty"`
 	PrivilegedContainers bool   `json:"privilegedContainers,omitempty"`
 	SeccompUnconfined    bool   `json:"seccompUnconfined,omitempty"`
+	TotalMemoryMB        int64  `json:"totalMemoryMB,omitempty"`
 	AvailableDiskMB      int64  `json:"availableDiskMB,omitempty"`
 	Source               string `json:"source,omitempty"`
 	ObservedAt           string `json:"observedAt,omitempty"`

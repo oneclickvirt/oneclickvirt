@@ -39,6 +39,73 @@ func TestEnsureSoftDeleteUniqueIndexesSQLite(t *testing.T) {
 	}
 }
 
+func TestEnsureSoftDeleteUniqueIndexesRefusesActiveDuplicatesWithoutDroppingLegacyIndex(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:soft-delete-unique-duplicates-test?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TABLE roles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, deleted_at DATETIME)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX idx_role_name_deleted ON roles (name, deleted_at)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO roles (name, deleted_at) VALUES ('duplicate-role', NULL), ('duplicate-role', NULL)`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureSoftDeleteUniqueIndexes(db); err == nil {
+		t.Fatal("migration should refuse to choose between active duplicate rows")
+	}
+	if !db.Migrator().HasIndex("roles", "idx_role_name_deleted") {
+		t.Fatal("migration dropped the legacy index after detecting active duplicates")
+	}
+	if db.Migrator().HasIndex("roles", "ux_roles_name_active") {
+		t.Fatal("migration created a new unique index despite active duplicates")
+	}
+	var rows int64
+	if err := db.Table("roles").Count(&rows).Error; err != nil || rows != 2 {
+		t.Fatalf("migration changed duplicate row history: count=%d err=%v", rows, err)
+	}
+}
+
+func TestEnsureSoftDeleteUniqueIndexesPreflightsAllTablesBeforeSchemaChanges(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:soft-delete-unique-preflight-test?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, deleted_at DATETIME)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX idx_user_username_deleted ON users (username, deleted_at)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TABLE roles (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, deleted_at DATETIME)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX idx_role_name_deleted ON roles (name, deleted_at)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO roles (name, deleted_at) VALUES ('duplicate-role', NULL), ('duplicate-role', NULL)`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureSoftDeleteUniqueIndexes(db); err == nil {
+		t.Fatal("migration should refuse to choose between active duplicate rows")
+	}
+	for table, index := range map[string]string{
+		"users": "idx_user_username_deleted",
+		"roles": "idx_role_name_deleted",
+	} {
+		if !db.Migrator().HasIndex(table, index) {
+			t.Fatalf("preflight dropped legacy index %s.%s", table, index)
+		}
+	}
+	if db.Migrator().HasIndex("users", "ux_users_username_active") {
+		t.Fatal("preflight created an active unique index on an earlier table")
+	}
+}
+
 func TestEnsureSoftDeleteUniqueIndexesSQLiteCoversEverySpec(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:soft-delete-unique-all-test?mode=memory&cache=shared"), &gorm.Config{})
 	if err != nil {

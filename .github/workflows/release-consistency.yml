@@ -55,4 +55,12 @@ jobs:
         env:
           BASE_URL: ${{ github.event.inputs.base_url }}
           RELEASE_TAG: ${{ github.event.inputs.release_tag }}
-        run: python3 scripts/verify_release_consistency.py --online-url "$BASE_URL" --version "$RELEASE_TAG"
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]{8}-[0-9]{6}$ ]]
+          commit=$(git ls-remote origin "refs/tags/$RELEASE_TAG" | cut -f1)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern web-dist.zip --dir "$RUNNER_TEMP/release"
+          python3 scripts/verify_release_consistency.py --online-url "$BASE_URL" --version "$RELEASE_TAG" \
+            --commit "$commit" --archive "$RUNNER_TEMP/release/web-dist.zip"

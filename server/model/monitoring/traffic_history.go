@@ -10,8 +10,8 @@ import (
 type InstanceTrafficHistory struct {
 	ID         uint `json:"id" gorm:"primaryKey"`
 	InstanceID uint `json:"instance_id" gorm:"index:idx_instance_time,priority:1;uniqueIndex:uk_instance_period,priority:1;not null"` // 实例ID
-	ProviderID uint `json:"provider_id" gorm:"index:idx_provider_id;not null"`                                                        // Provider ID
-	UserID     uint `json:"user_id" gorm:"index:idx_user_id;not null"`                                                                // 用户ID
+	ProviderID uint `json:"provider_id" gorm:"index:idx_instance_traffic_provider_id;not null"`                                       // Provider ID
+	UserID     uint `json:"user_id" gorm:"index:idx_instance_traffic_user_id;not null"`                                               // 用户ID
 
 	// 流量数据 (单位: MB)
 	TrafficIn  float64 `json:"traffic_in"`  // 入站流量
@@ -26,10 +26,10 @@ type InstanceTrafficHistory struct {
 	Day   int `json:"day" gorm:"index:idx_instance_time,priority:4;uniqueIndex:uk_instance_period,priority:4;not null"`   // 日
 	Hour  int `json:"hour" gorm:"index:idx_instance_time,priority:5;uniqueIndex:uk_instance_period,priority:5;not null"`  // 小时(0-23)，0表示日度汇总
 
-	RecordTime time.Time      `json:"record_time" gorm:"index:idx_record_time"` // 记录时间
+	RecordTime time.Time      `json:"record_time" gorm:"index:idx_instance_traffic_record_time"` // 记录时间
 	CreatedAt  time.Time      `json:"created_at"`
 	UpdatedAt  time.Time      `json:"updated_at"`
-	DeletedAt  gorm.DeletedAt `json:"deleted_at" gorm:"index:idx_deleted_at" swaggerignore:"true"`
+	DeletedAt  gorm.DeletedAt `json:"deleted_at" gorm:"index:idx_instance_traffic_deleted_at" swaggerignore:"true"`
 }
 
 // TableName 指定表名

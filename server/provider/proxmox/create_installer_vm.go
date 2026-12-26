@@ -79,14 +79,21 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 			cpuType = "qemu64"
 		}
 	}
+	macOSCPUArgs := ""
 	if macOSInstaller {
-		// macOS requires an Intel-compatible CPU model. The OpenCore EFI
-		// bundled in the installer is booted through the OVMF/q35 path below.
-		cpuType = "cputype=Penryn"
+		vendor, _ := p.sshClient.Execute("grep -m1 -E 'vendor_id[[:space:]]*:[[:space:]]*AuthenticAMD' /proc/cpuinfo || true")
+		if strings.TrimSpace(vendor) != "" {
+			macOSCPUArgs = "-cpu Penryn,kvm=on,vendor=GenuineIntel,+kvm_pv_unhalt,+kvm_pv_eoi,+hypervisor,+invtsc,+ssse3,+sse4.2,+popcnt,+avx,+avx2,+aes,+fma,+bmi1,+bmi2,+xsave,+xsaveopt,check"
+		} else {
+			macOSCPUArgs = "-cpu host,kvm=on,vendor=GenuineIntel,+kvm_pv_unhalt,+kvm_pv_eoi,+hypervisor,+invtsc"
+		}
+		if err := p.prepareOpenCore(vmid, useCDN); err != nil {
+			return err
+		}
 	}
 
 	updateProgress(30, "准备安装镜像...")
-	isoPath, isoFileName, err := p.prepareInstallerISO(imageURL, config.Image, useCDN)
+	_, isoFileName, err := p.prepareInstallerISO(imageURL, config.Image, useCDN)
 	if err != nil {
 		return err
 	}
@@ -125,13 +132,16 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		return err
 	}
 	net0Config := fmt.Sprintf("e1000,bridge=%s,firewall=0", p.getBridgeName("nat"))
-	createCmd := fmt.Sprintf(
-		"qm create %d --onboot 1 --agent 0 --cores %s --sockets 1 --cpu %s --memory %s --net0 %s --ostype %s --name %s %s",
-		vmid, cpuFormatted, cpuType, memoryFormatted, shellSingleQuote(net0Config), shellSingleQuote(ostype), shellSingleQuote(config.Name), kvmFlag,
-	)
 	if macOSInstaller {
-		createCmd += fmt.Sprintf(" --machine q35 --bios ovmf --scsihw virtio-scsi-pci --vga virtio --efidisk0 %s",
-			shellSingleQuote(fmt.Sprintf("%s:1,efitype=4m,pre-enrolled-keys=0", storage)))
+		net0Config = fmt.Sprintf("vmxnet3,bridge=%s,firewall=0", p.getBridgeName("nat"))
+	}
+	cpuOption := fmt.Sprintf("--cpu %s", shellSingleQuote(cpuType))
+	if macOSInstaller {
+		cpuOption = ""
+	}
+	createCmd := fmt.Sprintf("qm create %d --onboot 1 --agent 0 --cores %s --sockets 1 %s --memory %s --net0 %s --ostype %s --name %s %s", vmid, cpuFormatted, cpuOption, memoryFormatted, shellSingleQuote(net0Config), shellSingleQuote(ostype), shellSingleQuote(config.Name), kvmFlag)
+	if macOSInstaller {
+		createCmd += macOSMachineFlags(storage, macOSCPUArgs)
 	}
 	if _, err := p.sshClient.Execute(createCmd); err != nil {
 		return fmt.Errorf("创建安装型虚拟机失败: %v", err)
@@ -142,12 +152,18 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --sata0 %s", vmid, shellSingleQuote(diskArg))); err != nil {
 		return fmt.Errorf("创建空白系统盘失败: %v", err)
 	}
-	cdromArg := fmt.Sprintf("local:iso/%s,media=cdrom", isoFileName)
-	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --ide2 %s", vmid, shellSingleQuote(cdromArg))); err != nil {
-		return fmt.Errorf("挂载安装ISO失败: %v", err)
+	if macOSInstaller {
+		if _, err := p.sshClient.Execute(macOSInstallerMediaCommand(vmid, isoFileName)); err != nil {
+			return fmt.Errorf("挂载 macOS OpenCore 和安装 ISO 失败: %w", err)
+		}
+	} else {
+		cdromArg := fmt.Sprintf("local:iso/%s,media=cdrom", isoFileName)
+		if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --ide2 %s", vmid, shellSingleQuote(cdromArg))); err != nil {
+			return fmt.Errorf("挂载安装ISO失败: %w", err)
+		}
 	}
-	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --boot order=ide2", vmid)); err != nil {
-		return fmt.Errorf("设置安装盘启动失败: %v", err)
+	if _, err := p.sshClient.Execute(installerBootCommand(vmid, macOSInstaller)); err != nil {
+		return fmt.Errorf("设置安装盘启动失败: %w", err)
 	}
 
 	updateProgress(80, "启动安装型虚拟机...")
@@ -166,7 +182,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 			global.APP_LOG.Info("Proxmox安装型虚拟机创建成功",
 				zap.Int("vmid", vmid),
 				zap.String("imageURL", utils.TruncateString(imageURL, 100)),
-				zap.String("isoPath", isoPath))
+				zap.String("isoPath", "/var/lib/vz/template/iso/"+isoFileName))
 			return nil
 		}
 		time.Sleep(checkInterval)
@@ -177,6 +193,51 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		return fmt.Errorf("等待安装型虚拟机 %d 启动超时（最后状态查询失败: %v）", vmid, statusErr)
 	}
 	return fmt.Errorf("等待安装型虚拟机 %d 启动超时（最后状态: %s）", vmid, strings.TrimSpace(statusOutput))
+}
+
+const (
+	openCoreURL    = "https://raw.githubusercontent.com/oneclickvirt/macos/de24a5c4735d5d83c217041060059f926209997c/EFI/opencore.iso"
+	openCoreDigest = "9577a0ec7d74259896b08ada858c462a13000017fb05c69542d33fe05a042f65"
+	openCorePath   = "/var/lib/vz/template/iso/ocv-opencore-9577a0ec.iso"
+)
+
+const macOSAppleSMCOSK = "ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc"
+
+func macOSInstallerMediaCommand(vmid int, installerISO string) string {
+	openCore := "local:iso/ocv-opencore-9577a0ec.iso,media=cdrom,cache=unsafe"
+	installer := "local:iso/" + installerISO + ",media=cdrom,cache=unsafe"
+	return fmt.Sprintf("qm set %d --ide0 %s --ide1 %s", vmid, shellSingleQuote(openCore), shellSingleQuote(installer))
+}
+
+func macOSMachineFlags(storage, cpuArgs string) string {
+	args := fmt.Sprintf("-device isa-applesmc,osk=%q -smbios type=2 -device usb-kbd,bus=ehci.0,port=2 -device usb-mouse,bus=ehci.0,port=3 -global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off %s", macOSAppleSMCOSK, cpuArgs)
+	return fmt.Sprintf(" --machine q35 --bios ovmf --scsihw virtio-scsi-pci --vga vmware --balloon 0 --tablet 1 --efidisk0 %s --args %s", shellSingleQuote(storage+":1,efitype=4m,pre-enrolled-keys=0"), shellSingleQuote(args))
+}
+
+func installerBootCommand(vmid int, mac bool) string {
+	order := "ide2;sata0"
+	if mac {
+		order = "ide0;ide1;sata0"
+	}
+	return fmt.Sprintf("qm set %d --boot %s", vmid, shellSingleQuote("order="+order))
+}
+
+func (p *ProxmoxProvider) prepareOpenCore(vmid int, useCDN bool) error {
+	check := func(file string) string {
+		return fmt.Sprintf("printf '%%s  %%s\n' %s %s | sha256sum -c -", shellSingleQuote(openCoreDigest), shellSingleQuote(file))
+	}
+	if _, err := p.sshClient.Execute("mkdir -p /var/lib/vz/template/iso && " + check(openCorePath)); err == nil {
+		return nil
+	}
+	staged := fmt.Sprintf("%s.%d.part", openCorePath, vmid)
+	defer p.sshClient.Execute("rm -f -- " + shellSingleQuote(staged) + " " + shellSingleQuote(staged+".tmp"))
+	if _, err := p.downloadRemoteFileWithFallback(p.getDownloadURL(openCoreURL, useCDN), openCoreURL, staged+".tmp", staged, 15*time.Minute); err != nil {
+		return fmt.Errorf("下载 OpenCore 启动盘失败: %w", err)
+	}
+	if _, err := p.sshClient.Execute(check(staged) + " && mv -- " + shellSingleQuote(staged) + " " + shellSingleQuote(openCorePath)); err != nil {
+		return fmt.Errorf("OpenCore 启动盘校验或安装失败: %w", err)
+	}
+	return nil
 }
 
 func (p *ProxmoxProvider) prepareInstallerISO(imageURL, imageName string, useCDN bool) (string, string, error) {

@@ -219,7 +219,7 @@ import { ElMessage } from 'element-plus'
 import { getUserLimits } from '@/api/user'
 import { getAnnouncements } from '@/api/public'
 import { useUserStore } from '@/pinia/modules/user'
-import { formatMemorySize, formatDiskSize, formatBandwidthSpeed } from '@/utils/unit-formatter'
+import { formatMemorySize, formatDiskSize } from '@/utils/unit-formatter'
 import TrafficOverview from '@/components/TrafficOverview.vue'
 import TrafficHistoryChart from '@/components/TrafficHistoryChart.vue'
 
@@ -300,11 +300,6 @@ const getLevelText = () => {
   return t('user.dashboard.normalUser')
 }
 
-// 获取等级描述
-const getLevelDescription = () => {
-  return t('user.dashboard.enjoyIt')
-}
-
 // 获取使用百分比
 const getUsagePercentage = (used, total) => {
   if (!total) return 0
@@ -327,11 +322,6 @@ const formatMemory = (memory) => {
 // 格式化存储显示
 const formatStorage = (disk) => {
   return formatDiskSize(disk)
-}
-
-// 格式化带宽显示
-const formatBandwidth = (bandwidth) => {
-  return formatBandwidthSpeed(bandwidth)
 }
 
 // 格式化流量显示

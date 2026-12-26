@@ -3,12 +3,14 @@ package agent
 // status.go — Agent 运行时健康追踪、状态持久化、Provider 恢复与节点资源同步。
 
 import (
+	"encoding/json"
 	"net"
 	"strings"
 	"time"
 
 	"oneclickvirt/global"
 	providerModel "oneclickvirt/model/provider"
+	"oneclickvirt/utils"
 
 	"go.uber.org/zap"
 )
@@ -154,7 +156,11 @@ func (h *AgentHub) updateProviderAgentStatusWithCapabilities(providerID uint, st
 		updates["agent_version"] = version
 	}
 	if capabilities != "" {
-		updates["capabilities"] = capabilities
+		var host utils.HostCapabilities
+		if json.Unmarshal([]byte(capabilities), &host) == nil && host.Architecture != "" {
+			updates["capabilities"] = capabilities
+			updates["architecture"] = host.Architecture
+		}
 	}
 	if err := global.GetDB().Model(&providerModel.Provider{}).
 		Where("id = ?", providerID).

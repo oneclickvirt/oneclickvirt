@@ -45,7 +45,14 @@ fn detect_host_capabilities() -> serde_json::Value {
         .open("/dev/kvm")
         .is_ok();
     let binder_linux = std::path::Path::new("/sys/module/binder_linux").exists()
-        || std::path::Path::new("/sys/module/binder").exists();
+        || std::path::Path::new("/sys/module/binder").exists()
+        || std::fs::read_to_string("/proc/filesystems")
+            .is_ok_and(|s| s.split_whitespace().any(|v| v == "binder"))
+        || (unsafe { libc::geteuid() } == 0
+            && std::process::Command::new("modprobe")
+                .args(["-n", "binder_linux"])
+                .output()
+                .is_ok_and(|out| out.status.success()));
     let ashmem_linux = std::path::Path::new("/sys/module/ashmem_linux").exists()
         || std::path::Path::new("/sys/module/ashmem").exists();
     let privileged_containers = unsafe { libc::geteuid() } == 0;
@@ -73,6 +80,22 @@ fn detect_host_capabilities() -> serde_json::Value {
     .any(|path| std::path::Path::new(path).exists());
     let seccomp_unconfined = seccomp_mode == 0
         || (seccomp_mode != u32::MAX && privileged_containers && runtime_socket_available);
+    let total_cpu_cores = std::thread::available_parallelism()
+        .map(|cores| cores.get())
+        .unwrap_or_default();
+    let total_memory_mb = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| {
+            text.lines().find_map(|line| {
+                line.strip_prefix("MemTotal:")?
+                    .split_whitespace()
+                    .next()?
+                    .parse::<u64>()
+                    .ok()
+            })
+        })
+        .unwrap_or_default()
+        / 1024;
     let available_disk_mb = std::ffi::CString::new("/")
         .ok()
         .and_then(|root| unsafe {
@@ -96,6 +119,8 @@ fn detect_host_capabilities() -> serde_json::Value {
         "ashmemLinux": ashmem_linux,
         "privilegedContainers": privileged_containers,
         "seccompUnconfined": seccomp_unconfined,
+        "totalMemoryMB": total_memory_mb,
+        "totalCpuCores": total_cpu_cores,
         "availableDiskMB": available_disk_mb,
         "source": "agent",
         "observedAt": observed_at,

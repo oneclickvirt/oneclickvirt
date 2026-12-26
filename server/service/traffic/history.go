@@ -1,12 +1,10 @@
 package traffic
 
 import (
-	"fmt"
 	"time"
 
 	"oneclickvirt/global"
 	monitoringModel "oneclickvirt/model/monitoring"
-	providerModel "oneclickvirt/model/provider"
 	"oneclickvirt/model/system"
 	"oneclickvirt/utils/dbcompat"
 
@@ -311,71 +309,4 @@ func (h *HistoryService) CleanupOldHistory() error {
 
 	global.APP_LOG.Info("清理历史流量数据完成", zap.String("保留时长", "72小时"))
 	return nil
-}
-
-// BatchRecordInstanceHistory 批量记录实例流量历史
-func (h *HistoryService) BatchRecordInstanceHistory(instances []providerModel.Instance, trafficDataMap map[uint]*system.PmacctData) error {
-	now := time.Now()
-	year := now.Year()
-	month := int(now.Month())
-	day := now.Day()
-	hour := now.Hour()
-
-	// 批量插入
-	var histories []monitoringModel.InstanceTrafficHistory
-	for _, instance := range instances {
-		data, exists := trafficDataMap[instance.ID]
-		if !exists {
-			continue
-		}
-
-		histories = append(histories, monitoringModel.InstanceTrafficHistory{
-			InstanceID: instance.ID,
-			ProviderID: instance.ProviderID,
-			UserID:     instance.UserID,
-			TrafficIn:  float64(data.RxMB),
-			TrafficOut: float64(data.TxMB),
-			TotalUsed:  float64(data.RxMB + data.TxMB),
-			Year:       year,
-			Month:      month,
-			Day:        day,
-			Hour:       hour,
-			RecordTime: now,
-		})
-	}
-
-	if len(histories) == 0 {
-		return nil
-	}
-
-	// 使用批量插入，提高性能
-	return global.GetDB().Transaction(func(tx *gorm.DB) error {
-		for _, history := range histories {
-			// 检查是否存在
-			var existing monitoringModel.InstanceTrafficHistory
-			err := tx.Where(
-				"instance_id = ? AND year = ? AND month = ? AND day = ? AND hour = ?",
-				history.InstanceID, history.Year, history.Month, history.Day, history.Hour,
-			).First(&existing).Error
-
-			if err == nil {
-				// 更新现有记录
-				existing.ProviderID = history.ProviderID
-				existing.UserID = history.UserID
-				existing.TrafficIn = history.TrafficIn
-				existing.TrafficOut = history.TrafficOut
-				existing.TotalUsed = history.TotalUsed
-				existing.RecordTime = history.RecordTime
-				if err := tx.Save(&existing).Error; err != nil {
-					return fmt.Errorf("批量更新实例流量历史失败: %w", err)
-				}
-			} else {
-				// 插入新记录
-				if err := tx.Create(&history).Error; err != nil {
-					return fmt.Errorf("批量插入实例流量历史失败: %w", err)
-				}
-			}
-		}
-		return nil
-	})
 }

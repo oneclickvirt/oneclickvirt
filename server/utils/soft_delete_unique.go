@@ -26,7 +26,7 @@ var softDeleteUniqueSpecs = []softDeleteUniqueSpec{
 	{table: "block_rules", old: "idx_block_rule_name_deleted", name: "ux_block_rules_name_active", columns: []string{"name"}},
 	{table: "kyc_records", old: "idx_kyc_user_deleted", name: "ux_kyc_records_user_active", columns: []string{"user_id"}},
 	{table: "kyc_records", old: "idx_kyc_id_hash_deleted", name: "ux_kyc_records_id_hash_active", columns: []string{"id_number_hash"}},
-	{table: "oauth2_providers", old: "idx_oauth2_provider_name_deleted", name: "ux_oauth2_providers_name_active", columns: []string{"name"}},
+	{table: "o_auth2_providers", old: "idx_oauth2_provider_name_deleted", name: "ux_o_auth2_providers_name_active", columns: []string{"name"}},
 	{table: "instance_snapshots", old: "idx_snapshot_instance_name_deleted", name: "ux_instance_snapshots_instance_name_active", columns: []string{"instance_id", "name"}},
 	{table: "agent_monitors", old: "uk_instance", name: "ux_agent_monitors_instance_active", columns: []string{"instance_id"}},
 	{table: "monitoring_configs", old: "uk_provider", name: "ux_monitoring_configs_provider_active", columns: []string{"provider_id"}},
@@ -43,6 +43,18 @@ func EnsureSoftDeleteUniqueIndexes(db *gorm.DB) error {
 	if dialect != "sqlite" && dialect != "mysql" && dialect != "mariadb" {
 		return nil
 	}
+	// Preflight the entire migration before changing any schema. MySQL and
+	// MariaDB DDL is not transactional, so checking one table at a time while
+	// dropping old indexes could leave earlier tables migrated if a later table
+	// contains duplicate active data.
+	for _, spec := range softDeleteUniqueSpecs {
+		if !db.Migrator().HasTable(spec.table) {
+			continue
+		}
+		if err := ensureNoActiveDuplicate(db, spec); err != nil {
+			return err
+		}
+	}
 	if dialect == "mysql" || dialect == "mariadb" {
 		if err := ensureMySQLActiveUniqueColumn(db); err != nil {
 			return err
@@ -54,9 +66,6 @@ func EnsureSoftDeleteUniqueIndexes(db *gorm.DB) error {
 		// Missing tables will be handled on the next pass after AutoMigrate.
 		if !db.Migrator().HasTable(spec.table) {
 			continue
-		}
-		if err := ensureNoActiveDuplicate(db, spec); err != nil {
-			return err
 		}
 		if db.Migrator().HasIndex(spec.table, spec.old) {
 			if err := db.Migrator().DropIndex(spec.table, spec.old); err != nil {
@@ -106,8 +115,13 @@ func uniqueTables() []string {
 }
 
 func ensureNoActiveDuplicate(db *gorm.DB, spec softDeleteUniqueSpec) error {
-	columns := strings.Join(spec.columns, ", ")
-	query := fmt.Sprintf("SELECT %s, COUNT(*) AS duplicate_count FROM %s WHERE deleted_at IS NULL GROUP BY %s HAVING COUNT(*) > 1 LIMIT 1", columns, spec.table, columns)
+	columns := make([]string, len(spec.columns))
+	for index, column := range spec.columns {
+		columns[index] = quoteSoftDeleteIdentifier(column)
+	}
+	columnList := strings.Join(columns, ", ")
+	table := quoteSoftDeleteIdentifier(spec.table)
+	query := fmt.Sprintf("SELECT %s, COUNT(*) AS duplicate_count FROM %s WHERE %s IS NULL GROUP BY %s HAVING COUNT(*) > 1 LIMIT 1", columnList, table, quoteSoftDeleteIdentifier("deleted_at"), columnList)
 	rows, err := db.Raw(query).Rows()
 	if err != nil {
 		return fmt.Errorf("检查 %s 活跃重复数据失败: %w", spec.table, err)
@@ -123,8 +137,11 @@ func createSQLitePartialUnique(db *gorm.DB, spec softDeleteUniqueSpec) error {
 	if db.Migrator().HasIndex(spec.table, spec.name) {
 		return nil
 	}
-	columns := strings.Join(spec.columns, ", ")
-	query := fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s ON %s (%s) WHERE deleted_at IS NULL", spec.name, spec.table, columns)
+	columns := make([]string, len(spec.columns))
+	for index, column := range spec.columns {
+		columns[index] = quoteSoftDeleteIdentifier(column)
+	}
+	query := fmt.Sprintf("CREATE UNIQUE INDEX IF NOT EXISTS %s ON %s (%s) WHERE %s IS NULL", quoteSoftDeleteIdentifier(spec.name), quoteSoftDeleteIdentifier(spec.table), strings.Join(columns, ", "), quoteSoftDeleteIdentifier("deleted_at"))
 	if err := db.Exec(query).Error; err != nil {
 		return fmt.Errorf("创建 SQLite 活跃唯一索引 %s 失败: %w", spec.name, err)
 	}
@@ -135,10 +152,18 @@ func createMySQLActiveUnique(db *gorm.DB, spec softDeleteUniqueSpec) error {
 	if db.Migrator().HasIndex(spec.table, spec.name) {
 		return nil
 	}
-	columns := strings.Join(append(spec.columns, "active_unique_row"), ", ")
-	query := fmt.Sprintf("CREATE UNIQUE INDEX %s ON `%s` (%s)", spec.name, spec.table, columns)
+	columns := make([]string, 0, len(spec.columns)+1)
+	for _, column := range spec.columns {
+		columns = append(columns, quoteSoftDeleteIdentifier(column))
+	}
+	columns = append(columns, quoteSoftDeleteIdentifier("active_unique_row"))
+	query := fmt.Sprintf("CREATE UNIQUE INDEX %s ON %s (%s)", quoteSoftDeleteIdentifier(spec.name), quoteSoftDeleteIdentifier(spec.table), strings.Join(columns, ", "))
 	if err := db.Exec(query).Error; err != nil {
 		return fmt.Errorf("创建 MySQL 活跃唯一索引 %s 失败: %w", spec.name, err)
 	}
 	return nil
+}
+
+func quoteSoftDeleteIdentifier(value string) string {
+	return "`" + strings.ReplaceAll(value, "`", "``") + "`"
 }

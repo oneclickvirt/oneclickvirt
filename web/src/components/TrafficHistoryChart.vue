@@ -85,12 +85,10 @@
 
 <script setup>
 import { ref, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { Refresh } from '@element-plus/icons-vue'
 import * as echarts from 'echarts'
 import 'echarts/theme/v5.js'
 import request from '@/utils/request'
 import { getUserTrafficHistory, getInstanceTrafficHistory } from '@/api/user'
-import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import { useUserStore } from '@/pinia/modules/user'
 

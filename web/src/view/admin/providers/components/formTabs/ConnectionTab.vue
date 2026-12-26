@@ -687,7 +687,7 @@
 </template>
 
 <script setup>
-import { Connection, WarningFilled, CircleCheck, InfoFilled } from '@element-plus/icons-vue'
+import { Connection, CircleCheck, InfoFilled } from '@element-plus/icons-vue'
 import { useConnectionTab } from './composables/useConnectionTab'
 
 const props = defineProps({
@@ -744,7 +744,6 @@ const emit = defineEmits([
 ])
 
 const {
-  t,
   localCommand,
   useCDN,
   useWSS,
@@ -755,21 +754,17 @@ const {
   localDetectionResult,
   localCommandChecks,
   isAgentMode,
-  isLocalMode,
-  hasAgentMappedNetworking,
   showSSHSettings,
   effectiveAgentStatus,
   agentAlertType,
   agentStatusLabel,
   installCmdDisplay,
-  extractWsOrigin,
-  probeWssAvailability,
   formatOnlineDuration,
   formatDateTime,
   formatLocalDetectStatus,
   handleDetectLocalProvider,
   copyCmd,
-} = useConnectionTab(props, emit)
+} = useConnectionTab(props)
 </script>
 
 <style scoped>

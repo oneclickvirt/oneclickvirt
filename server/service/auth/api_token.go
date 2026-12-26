@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -20,6 +21,8 @@ import (
 
 // ApiTokenService API Token管理服务
 type ApiTokenService struct{}
+
+var ErrApiTokenNotFound = errors.New("token不存在或无权操作")
 
 // generateTokenValue 生成安全的Token值
 func generateTokenValue() string {
@@ -44,7 +47,8 @@ func generateTokenPrefix(token string) string {
 
 // CreateToken 创建API Token（仅返回一次完整Token）
 func (s *ApiTokenService) CreateToken(userID uint, username, userType string, req auth.ApiTokenCreateRequest) (*auth.ApiTokenCreateResponse, error) {
-	if global.GetDB() == nil {
+	db := global.GetDB()
+	if db == nil {
 		return nil, fmt.Errorf("数据库连接不可用")
 	}
 
@@ -67,7 +71,7 @@ func (s *ApiTokenService) CreateToken(userID uint, username, userType string, re
 	// 构建权限范围字符串
 	scopeStr := ""
 	if len(req.Scopes) > 0 {
-		scopeStr = strings.Join(req.Scopes, ",")
+		scopeStr = strings.Join(normalizeTokenScopes(req.Scopes), ",")
 	}
 
 	apiToken := &auth.ApiToken{
@@ -82,7 +86,7 @@ func (s *ApiTokenService) CreateToken(userID uint, username, userType string, re
 		ScopeRestriction: scopeStr,
 	}
 
-	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
+	if err := db.Transaction(func(tx *gorm.DB) error {
 		// Lock the owning user row so concurrent requests cannot both pass the
 		// ordinary-user token limit.
 		if userType == "user" {
@@ -222,10 +226,14 @@ func (s *ApiTokenService) ValidateToken(rawToken string) (*auth.AuthContext, *au
 		return nil, nil, common.NewError(common.CodeUnauthorized, "未提供API Token")
 	}
 
+	db := global.GetDB()
+	if db == nil {
+		return nil, nil, common.NewError(common.CodeInternalError, "数据库连接不可用")
+	}
 	hashedToken := hashToken(rawToken)
 
 	var apiToken auth.ApiToken
-	if err := global.GetDB().Where("token = ? AND status = 1", hashedToken).First(&apiToken).Error; err != nil {
+	if err := db.Where("token = ? AND status = 1", hashedToken).First(&apiToken).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return nil, nil, common.NewError(common.CodeUnauthorized, "无效的API Token")
 		}
@@ -234,33 +242,32 @@ func (s *ApiTokenService) ValidateToken(rawToken string) (*auth.AuthContext, *au
 
 	// 检查过期
 	if apiToken.ExpiresAt != nil && time.Now().After(*apiToken.ExpiresAt) {
-		global.GetDB().Unscoped().Delete(&apiToken)
+		db.Unscoped().Delete(&apiToken)
 		return nil, nil, common.NewError(common.CodeUnauthorized, "API Token已过期")
 	}
 
 	// 检查所属用户是否存在且状态正常
-	var user struct {
-		ID       uint
-		Status   int
-		UserType string
-	}
-	if err := global.GetDB().Table("users").
-		Select("id", "status", "user_type").
-		Where("id = ?", apiToken.UserID).First(&user).Error; err != nil {
+	var user userModel.User
+	if err := db.Select("id", "status", "user_type").First(&user, apiToken.UserID).Error; err != nil {
 		return nil, nil, common.NewError(common.CodeUnauthorized, "Token关联的用户不存在")
 	}
-	if user.Status != 1 {
-		return nil, nil, common.NewError(common.CodeUnauthorized, "Token关联的用户已被禁用")
+	if user.Status != 1 || user.UserType != apiToken.UserType {
+		return nil, nil, common.NewError(common.CodeUnauthorized, "Token所属用户已禁用或角色已变更")
+	}
+	scopes := SplitTokenScopes(apiToken.ScopeRestriction)
+	if apiToken.ScopeRestriction != "" && (len(scopes) == 0 || ValidateTokenScopes(user.UserType, scopes) != nil) {
+		return nil, nil, common.NewError(common.CodeForbidden, "Token权限范围无效，请在面板中重新设置")
 	}
 
-	// 更新使用记录（异步，不阻塞验证）
-	go func() {
-		now := time.Now()
-		global.GetDB().Model(&apiToken).Updates(map[string]interface{}{
-			"last_used_at": now,
+	// Keep accounting on the same connection pool as validation and do not
+	// let an asynchronous GORM write mutate the token returned to the caller.
+	if err := db.Model(&auth.ApiToken{}).Where("id = ? AND status = 1", apiToken.ID).
+		UpdateColumns(map[string]interface{}{
+			"last_used_at": time.Now(),
 			"use_count":    gorm.Expr("use_count + 1"),
-		})
-	}()
+		}).Error; err != nil {
+		global.APP_LOG.Warn("更新Token使用记录失败", zap.Error(err))
+	}
 
 	// 构建认证上下文（与JWT认证上下文一致的结构）
 	authCtx := &auth.AuthContext{
@@ -274,7 +281,7 @@ func (s *ApiTokenService) ValidateToken(rawToken string) (*auth.AuthContext, *au
 
 	// 如果有权限范围限制，记录到上下文中（供中间件使用）
 	if apiToken.ScopeRestriction != "" {
-		authCtx.TokenScopes = SplitTokenScopes(apiToken.ScopeRestriction)
+		authCtx.TokenScopes = scopes
 	}
 
 	return authCtx, &apiToken, nil
@@ -291,29 +298,86 @@ func SplitTokenScopes(value string) []string {
 	return result
 }
 
+// UpdateTokenScopes changes the route allow-list without rotating or exposing
+// the token value. Ownership and token type are re-read from the stored row.
+func (s *ApiTokenService) UpdateTokenScopes(userID, tokenID uint, scopes []string) error {
+	db := global.GetDB()
+	if db == nil {
+		return gorm.ErrInvalidDB
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		var apiToken auth.ApiToken
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND user_id = ?", tokenID, userID).
+			First(&apiToken).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrApiTokenNotFound
+			}
+			return err
+		}
+		if err := ValidateTokenScopes(apiToken.UserType, scopes); err != nil {
+			return err
+		}
+		return tx.Model(&apiToken).Update("scope_restriction", strings.Join(normalizeTokenScopes(scopes), ",")).Error
+	})
+}
+
 // ValidateTokenScopes prevents malformed or privilege-escalating restrictions
 // from being stored. Empty scopes retain the historical unrestricted behavior.
 func ValidateTokenScopes(userType string, scopes []string) error {
 	if len(scopes) > 32 {
-		return fmt.Errorf("Token scope 数量不能超过32个")
+		return fmt.Errorf("token scope 数量不能超过32个")
+	}
+	canonical := normalizeTokenScopes(scopes)
+	if len(strings.Join(canonical, ",")) > 512 {
+		return fmt.Errorf("token scope 总长度不能超过512个字符")
 	}
 	for _, raw := range scopes {
 		scope := strings.TrimSpace(raw)
-		if scope == "" || len(scope) > 256 {
-			return fmt.Errorf("Token scope 格式无效")
+		if scope == "" || len(scope) > 256 || strings.ContainsAny(raw, ",\r\n") {
+			return fmt.Errorf("token scope 格式无效")
 		}
 		method, path := parseTokenScope(scope)
-		if method == "" || path == "" || !strings.HasPrefix(path, "/api/") {
-			return fmt.Errorf("Token scope 必须使用 METHOD /api/... 格式")
+		if method == "" || path == "" || !strings.HasPrefix(path, "/api/") || strings.ContainsAny(path, "?#\\") || strings.Contains(path, "//") || strings.HasSuffix(path, "/") {
+			return fmt.Errorf("token scope 必须使用 METHOD /api/... 格式")
+		}
+		if strings.Contains(path, "*") && (!strings.HasSuffix(path, "/*") || strings.Count(path, "*") != 1) {
+			return fmt.Errorf("token scope 只允许在路径末尾使用 /*")
+		}
+		for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+			if segment == "." || segment == ".." || segment == "" {
+				return fmt.Errorf("token scope 路径包含无效片段")
+			}
 		}
 		if method != "*" && !isTokenHTTPMethod(method) {
-			return fmt.Errorf("Token scope HTTP 方法无效: %s", method)
+			return fmt.Errorf("token scope HTTP 方法无效: %s", method)
 		}
 		if userType == "user" && !strings.HasPrefix(path, "/api/v1/user/") {
 			return fmt.Errorf("普通用户 Token 只能限制用户 API 路由")
 		}
 	}
 	return nil
+}
+
+func normalizeTokenScopes(scopes []string) []string {
+	result := make([]string, 0, len(scopes))
+	for _, raw := range scopes {
+		value := strings.TrimSpace(raw)
+		if value == "" {
+			continue
+		}
+		method, path := parseTokenScope(value)
+		if method == "" || path == "" {
+			result = append(result, value)
+			continue
+		}
+		if method == "*" && len(strings.Fields(value)) == 1 {
+			result = append(result, path)
+		} else {
+			result = append(result, method+" "+path)
+		}
+	}
+	return result
 }
 
 func parseTokenScope(scope string) (string, string) {
@@ -340,6 +404,11 @@ func isTokenHTTPMethod(method string) bool {
 func IsTokenScopeAllowed(scopes []string, method, path string) bool {
 	if len(scopes) == 0 {
 		return true
+	}
+	// Scoped credentials cannot issue another credential or change their
+	// own restrictions. Token management stays available to web sessions.
+	if path == "/api/v1/user/api-tokens" || strings.HasPrefix(path, "/api/v1/user/api-tokens/") {
+		return false
 	}
 	method = strings.ToUpper(method)
 	for _, raw := range scopes {

@@ -509,8 +509,7 @@ const {
   viewUserTraffic, limitUser, unlimitUser, submitLimitAction,
   syncUserTrafficData, syncUserTrafficFromDetail, syncAllTrafficData,
   clearUserTraffic,
-  formatBytes, formatTrafficMB, formatDate, getRankTagType, getUsageColor, dataSourceLabel, dataSourceTagType,
-  t
+  formatTrafficMB, formatDate, getRankTagType, getUsageColor, dataSourceLabel, dataSourceTagType,
 } = useTrafficManagement()
 
 onMounted(() => {

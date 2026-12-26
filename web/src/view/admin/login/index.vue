@@ -253,7 +253,7 @@ onMounted(async () => {
   try {
     const configResponse = await getPublicConfig()
     captchaEnabled.value = configResponse.data?.captchaEnabled ?? false
-  } catch (e) {
+  } catch {
     captchaEnabled.value = false
   }
   if (captchaEnabled.value) {

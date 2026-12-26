@@ -581,7 +581,7 @@ import { PROVIDER_TYPE_OPTIONS } from '@/utils/providerTypes'
 
 const {
   loading, submitting, syncing, dialogVisible, selectedRows, tableData,
-  searchForm, pagination, form, formRef, isEdit, editId,
+  searchForm, pagination, form, formRef,
   groupedOperatingSystems, dialogTitle, rules,
   fetchData, handleSearch, handleReset, handleSync, handleSelectionChange,
   handleCreate, handleEdit, handleSubmit, handleDelete,
@@ -589,9 +589,8 @@ const {
   handleSizeChange, handleCurrentChange, handleDialogClose,
   handleProviderTypeChange, handleInstanceTypeChange, handleOsTypeChange,
   getUrlHint, getProviderTypeName, getProviderTypeColor,
-  truncateUrl, formatFileSize, formatDateTime,
+  formatFileSize, formatDateTime,
   getDisplayName,
-  t
 } = useSystemImageManagement()
 
 onMounted(() => {

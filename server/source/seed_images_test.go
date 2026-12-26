@@ -51,8 +51,8 @@ func TestDockerRuntimeImagesDefaultInactiveAndHighRequirement(t *testing.T) {
 		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://dockurr/macos:15",
 	})
-	if len(images) != 6 {
-		t.Fatalf("len(images) = %d, want 6 (including both Redroid architectures)", len(images))
+	if len(images) != 12 {
+		t.Fatalf("len(images) = %d, want 12 for Docker and OrbStack", len(images))
 	}
 
 	for _, img := range images {
@@ -87,7 +87,7 @@ func TestDockerRuntimeImagesDefaultInactiveAndHighRequirement(t *testing.T) {
 
 func TestIDroidDefaultsActiveButRequiresKnownArm64Capabilities(t *testing.T) {
 	images := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:latest"})
-	if len(images) != 1 || images[0].Status != "active" || images[0].Architecture != "arm64" {
+	if len(images) != 2 || images[0].Status != "active" || images[0].Architecture != "arm64" || images[1].ProviderType != "orbstack" || images[1].Architecture != "arm64" {
 		t.Fatalf("iDroid image should be active and arm64-specific: %#v", images)
 	}
 	profile, ok := utils.GuestProfileForImage(images[0].OSType, images[0].InstanceType, images[0].Name, images[0].URL)
@@ -98,12 +98,12 @@ func TestIDroidDefaultsActiveButRequiresKnownArm64Capabilities(t *testing.T) {
 
 func TestRedroidMultiArchitectureRows(t *testing.T) {
 	images := buildDesiredSystemImages([]string{"docker://redroid/redroid:12.0.0-latest"})
-	if len(images) != 2 {
-		t.Fatalf("Redroid rows = %d, want 2: %#v", len(images), images)
+	if len(images) != 4 {
+		t.Fatalf("Redroid rows = %d, want 4: %#v", len(images), images)
 	}
 	seen := map[string]bool{}
 	for _, image := range images {
-		if image.ProviderType != "docker" || image.InstanceType != "container" || image.OSType != "android" {
+		if (image.ProviderType != "docker" && image.ProviderType != "orbstack") || image.InstanceType != "container" || image.OSType != "android" {
 			t.Fatalf("unexpected Redroid identity: %#v", image)
 		}
 		seen[image.Architecture] = true

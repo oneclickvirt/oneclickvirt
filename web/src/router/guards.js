@@ -33,7 +33,7 @@ async function checkInitStatus() {
       initStatusChecked = true
       lastInitCheck = now
     }
-  } catch (error) {
+  } catch {
     console.warn('Init status check failed, using cached result')
     // On error, keep using cached value (default false)
   }

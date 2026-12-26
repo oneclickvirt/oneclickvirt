@@ -379,13 +379,10 @@ func GetCreateTaskTimeoutForImage(providerType, instanceType, osType, imageURL s
 	osType = NormalizeOSType(osType)
 	imageURLLower := strings.ToLower(strings.TrimSpace(imageURL))
 
+	if profile, ok := GuestProfileForImage(osType, instanceType, "", imageURL); ok && profile.CreateTimeoutSeconds > 0 {
+		return profile.CreateTimeoutSeconds
+	}
 	if instanceType == "vm" {
-		switch osType {
-		case "windows", "macos":
-			return 8 * 3600
-		case "android":
-			return 4 * 3600
-		}
 		if strings.Contains(imageURLLower, ".iso") {
 			return 4 * 3600
 		}

@@ -134,11 +134,13 @@
               </el-tag>
             </div>
           </template>
+          <!-- eslint-disable vue/no-v-html -->
           <div
             v-if="group.description"
             class="group-description"
             v-html="group.description"
           />
+          <!-- eslint-enable vue/no-v-html -->
           <div class="providers-grid">
             <div
               v-for="provider in group.providers"

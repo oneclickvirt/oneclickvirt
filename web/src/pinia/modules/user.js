@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia'
 import { login, adminLogin, getUserInfo, logout } from '@/api/auth'
-import { ElMessage } from 'element-plus'
 import i18n from '@/i18n'
 
 export const useUserStore = defineStore('user', {

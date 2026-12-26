@@ -78,10 +78,10 @@
             @change="loadLog"
           >
             <el-option
-              v-for="t in currentTypes"
-              :key="t"
-              :label="t + '.log'"
-              :value="t"
+              v-for="logType in currentTypes"
+              :key="logType"
+              :label="logType + '.log'"
+              :value="logType"
             />
           </el-select>
         </el-col>
@@ -194,12 +194,14 @@
           <el-icon><DocumentDelete /></el-icon>
           <span>{{ $t('admin.logs.noContent') }}</span>
         </div>
+        <!-- eslint-disable vue/no-v-html -->
         <pre
           v-else
           ref="logPreRef"
           class="log-pre"
           v-html="displayContent"
         />
+        <!-- eslint-enable vue/no-v-html -->
       </div>
     </el-card>
   </div>

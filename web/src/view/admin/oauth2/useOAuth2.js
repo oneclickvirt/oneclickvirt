@@ -126,7 +126,7 @@ export default function useOAuth2() {
     try {
       const res = await getAllOAuth2Providers()
       providers.value = toArray(res.data)
-    } catch (error) {
+    } catch {
       ElMessage.error(t('admin.oauth2.loadProvidersFailed'))
     } finally {
       loading.value = false

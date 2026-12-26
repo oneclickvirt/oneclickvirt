@@ -305,7 +305,7 @@ const updateProfile = async () => {
       } else {
         ElMessage.error(response.msg || t('user.profile.updateFailed'))
       }
-    } catch (error) {
+    } catch {
       ElMessage.error(t('user.profile.updateFailedRetry'))
     } finally {
       updating.value = false

@@ -260,11 +260,6 @@ func (d *DockerHealthChecker) checkAPI(ctx context.Context) error {
 		return fmt.Errorf("创建API请求失败: %w", err)
 	}
 
-	// 如果有证书配置，设置TLS
-	if d.config.CertPath != "" && d.config.KeyPath != "" {
-		// 不做处理
-	}
-
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("API请求失败: %w", err)

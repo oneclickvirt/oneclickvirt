@@ -2,6 +2,7 @@ import { ref, computed, onMounted, watch, onActivated, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { formatMemorySize, formatDiskSize, formatResourceUsage } from '@/utils/unit-formatter'
+import { sanitizeHtml } from '@/utils/markdown'
 import { getFlagEmoji } from '@/utils/countries'
 import { useI18n } from 'vue-i18n'
 import { useApplyProviders } from './composables/useApplyProviders'
@@ -80,7 +81,7 @@ export default function useApplyPage() {
           id: p.groupId || 0,
           tabName: key,
           name: p.groupName || t('user.apply.defaultGroup'),
-          description: p.groupDescriptionHtml || p.groupDescription || '',
+          description: sanitizeHtml(p.groupDescriptionHtml || p.groupDescription || ''),
           providers: []
         })
       }
