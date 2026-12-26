@@ -169,12 +169,14 @@ func TestLiveSoftDeleteUniqueIndexesMigrationCoversEverySpec(t *testing.T) {
 		}
 	}
 
-	// Multiple built-in catalogue entries may intentionally describe the same
-	// artifact URL. The legacy indexes include nullable deleted_at, so MySQL
-	// permits these rows and the replacement lookup indexes must remain
-	// non-unique without losing either entry.
-	if err := db.Exec("INSERT INTO `system_images` (`uuid`, `provider_type`, `instance_type`, `architecture`, `url`) VALUES ('catalog-a', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2'), ('catalog-b', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')").Error; err != nil {
+	// A prior version could have created this unique active lookup index before
+	// the catalogue gained multiple metadata aliases. The migration must remove
+	// it while preserving the rows.
+	if err := db.Exec("INSERT INTO `system_images` (`uuid`, `provider_type`, `instance_type`, `architecture`, `url`) VALUES ('catalog-a', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')").Error; err != nil {
 		t.Fatalf("seed image catalogue aliases: %v", err)
+	}
+	if err := db.Exec("CREATE UNIQUE INDEX `ux_system_images_provider_type_arch_url_active` ON `system_images` (`provider_type`, `instance_type`, `architecture`, `url`)").Error; err != nil {
+		t.Fatalf("create previous active image lookup index: %v", err)
 	}
 
 	if err := EnsureSoftDeleteUniqueIndexes(db); err != nil {
@@ -187,6 +189,9 @@ func TestLiveSoftDeleteUniqueIndexesMigrationCoversEverySpec(t *testing.T) {
 		if db.Migrator().HasIndex(spec.table, spec.old) {
 			t.Fatalf("legacy unique lookup index %s remains", spec.old)
 		}
+		if spec.legacyUnique != "" && db.Migrator().HasIndex(spec.table, spec.legacyUnique) {
+			t.Fatalf("previous active lookup index %s remains", spec.legacyUnique)
+		}
 		if !db.Migrator().HasIndex(spec.table, spec.name) {
 			t.Fatalf("replacement lookup index %s is missing", spec.name)
 		}
@@ -198,7 +203,7 @@ func TestLiveSoftDeleteUniqueIndexesMigrationCoversEverySpec(t *testing.T) {
 			t.Fatalf("catalogue lookup index %s must be non-unique, got NON_UNIQUE=%d", spec.name, nonUnique)
 		}
 	}
-	if err := db.Exec("INSERT INTO `system_images` (`uuid`, `provider_type`, `instance_type`, `architecture`, `url`) VALUES ('catalog-c', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')").Error; err != nil {
+	if err := db.Exec("INSERT INTO `system_images` (`uuid`, `provider_type`, `instance_type`, `architecture`, `url`) VALUES ('catalog-b', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2'), ('catalog-c', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')").Error; err != nil {
 		t.Fatalf("distinct image UUIDs must be allowed to share an artifact URL: %v", err)
 	}
 

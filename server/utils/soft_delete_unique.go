@@ -15,10 +15,11 @@ type softDeleteUniqueSpec struct {
 }
 
 type softDeleteLookupIndexSpec struct {
-	table   string
-	old     string
-	name    string
-	columns []string
+	table        string
+	old          string
+	legacyUnique string
+	name         string
+	columns      []string
 }
 
 var softDeleteUniqueSpecs = []softDeleteUniqueSpec{
@@ -46,7 +47,7 @@ var softDeleteUniqueSpecs = []softDeleteUniqueSpec{
 // non-unique and enforce soft-delete uniqueness only for the image UUID.
 var softDeleteLookupIndexSpecs = []softDeleteLookupIndexSpec{
 	{table: "system_images", old: "idx_system_image_provider_url_deleted", name: "idx_system_images_provider_url_deleted", columns: []string{"provider_type", "url", "deleted_at"}},
-	{table: "system_images", old: "idx_system_image_provider_url_type_arch_deleted", name: "idx_system_images_provider_type_arch_url_deleted", columns: []string{"provider_type", "instance_type", "architecture", "url", "deleted_at"}},
+	{table: "system_images", old: "idx_system_image_provider_url_type_arch_deleted", legacyUnique: "ux_system_images_provider_type_arch_url_active", name: "idx_system_images_provider_type_arch_url_deleted", columns: []string{"provider_type", "instance_type", "architecture", "url", "deleted_at"}},
 }
 
 // EnsureSoftDeleteUniqueIndexes replaces the common but incorrect
@@ -109,6 +110,11 @@ func ensureSoftDeleteLookupIndexes(db *gorm.DB) error {
 		if db.Migrator().HasIndex(spec.table, spec.old) {
 			if err := db.Migrator().DropIndex(spec.table, spec.old); err != nil {
 				return fmt.Errorf("删除镜像目录旧查找索引 %s.%s 失败: %w", spec.table, spec.old, err)
+			}
+		}
+		if spec.legacyUnique != "" && db.Migrator().HasIndex(spec.table, spec.legacyUnique) {
+			if err := db.Migrator().DropIndex(spec.table, spec.legacyUnique); err != nil {
+				return fmt.Errorf("删除镜像目录旧唯一索引 %s.%s 失败: %w", spec.table, spec.legacyUnique, err)
 			}
 		}
 		if db.Migrator().HasIndex(spec.table, spec.name) {

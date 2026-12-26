@@ -154,8 +154,11 @@ func TestEnsureSoftDeleteUniqueIndexesSQLiteCoversEverySpec(t *testing.T) {
 			t.Fatalf("create legacy lookup index %s: %v", spec.old, err)
 		}
 	}
-	if err := db.Exec(`INSERT INTO "system_images" ("uuid", "provider_type", "instance_type", "architecture", "url") VALUES ('image-a', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2'), ('image-b', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO "system_images" ("uuid", "provider_type", "instance_type", "architecture", "url") VALUES ('image-a', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')`).Error; err != nil {
 		t.Fatalf("seed distinct image rows that share an artifact URL: %v", err)
+	}
+	if err := db.Exec(`CREATE UNIQUE INDEX "ux_system_images_provider_type_arch_url_active" ON "system_images" ("provider_type", "instance_type", "architecture", "url") WHERE "deleted_at" IS NULL`).Error; err != nil {
+		t.Fatalf("create legacy replacement image index: %v", err)
 	}
 	if err := EnsureSoftDeleteUniqueIndexes(db); err != nil {
 		t.Fatal(err)
@@ -164,11 +167,14 @@ func TestEnsureSoftDeleteUniqueIndexesSQLiteCoversEverySpec(t *testing.T) {
 		if db.Migrator().HasIndex(spec.table, spec.old) {
 			t.Fatalf("legacy unique lookup index %s remains", spec.old)
 		}
+		if spec.legacyUnique != "" && db.Migrator().HasIndex(spec.table, spec.legacyUnique) {
+			t.Fatalf("previous active lookup index %s remains", spec.legacyUnique)
+		}
 		if !db.Migrator().HasIndex(spec.table, spec.name) {
 			t.Fatalf("replacement lookup index %s is missing", spec.name)
 		}
 	}
-	if err := db.Exec(`INSERT INTO "system_images" ("uuid", "provider_type", "instance_type", "architecture", "url") VALUES ('image-c', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO "system_images" ("uuid", "provider_type", "instance_type", "architecture", "url") VALUES ('image-b', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2'), ('image-c', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')`).Error; err != nil {
 		t.Fatalf("distinct image UUIDs must be allowed to share an artifact URL: %v", err)
 	}
 
