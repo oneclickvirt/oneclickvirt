@@ -319,10 +319,10 @@ func (s *Service) BatchCreate(req adminModel.BatchCreateRedemptionCodesRequest, 
 			Disk:         reserveDisk * int64(req.Count),
 		})
 		if err != nil {
-			return fmt.Errorf("Provider资源检查失败: %w", err)
+			return fmt.Errorf("节点资源检查失败: %w", err)
 		}
 		if !resourceResult.Allowed {
-			return fmt.Errorf("Provider资源不足: %s", resourceResult.Reason)
+			return fmt.Errorf("节点资源不足: %s", resourceResult.Reason)
 		}
 
 		redemptionCodes := make([]systemModel.RedemptionCode, req.Count)

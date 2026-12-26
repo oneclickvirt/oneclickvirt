@@ -96,7 +96,7 @@ func (i *IncusProvider) removePortMappingWithDetails(instanceName string, hostPo
 	case "native":
 		return nil
 	default:
-		return fmt.Errorf("Incus不支持端口映射方式 %q", method)
+		return fmt.Errorf("当前 Incus 不支持端口映射方式 %q", method)
 	}
 }
 
@@ -149,7 +149,7 @@ func (i *IncusProvider) removeIptablesMapping(instanceName string, hostPort, gue
 
 func (i *IncusProvider) removeIptablesMappingForFamily(instanceName string, hostPort, guestPort int, protocol, instanceIP string, ipv6 bool) error {
 	if !i.shouldUseSSH() || i.sshClient == nil || !i.sshClient.HasExecutor() {
-		return fmt.Errorf("Incus iptables/nftables端口映射清理需要SSH执行器")
+		return fmt.Errorf("当前 Incus iptables/nftables 端口映射清理需要 SSH执行器")
 	}
 
 	fwMgr := firewall.NewManager(i.sshClient, "incus", "")

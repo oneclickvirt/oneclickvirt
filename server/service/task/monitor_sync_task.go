@@ -88,7 +88,7 @@ func (s *TaskService) executeMonitorSyncTask(ctx context.Context, task *adminMod
 	}
 	providerInstance, err := providerService.GetProviderInstanceByID(data.ProviderID)
 	if err != nil {
-		return finish(monitoringModel.MonitorSyncTaskStatusFailed, &agentService.MonitorSyncSummary{Failed: 1}, fmt.Errorf("Provider未连接: %w", err))
+		return finish(monitoringModel.MonitorSyncTaskStatusFailed, &agentService.MonitorSyncSummary{Failed: 1}, fmt.Errorf("节点未连接: %w", err))
 	}
 
 	utils.UpdateTaskProgress(task.ID, 20, "monitorSync.ensureMonitors")

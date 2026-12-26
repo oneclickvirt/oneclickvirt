@@ -314,12 +314,6 @@ func (s *Service) storeReleases(repo string, releases []githubRelease) {
 	s.cacheMu.Unlock()
 }
 
-func (s *Service) clearCache() {
-	s.cacheMu.Lock()
-	s.cache = releaseCache{}
-	s.cacheMu.Unlock()
-}
-
 func ensureUpdateDir(cfg runtimeConfig) (string, error) {
 	if !safeAbsolutePath(cfg.InstallRoot) || cfg.InstallRoot == "/opt" || cfg.InstallRoot == "/usr" {
 		return "", fmt.Errorf("拒绝使用不安全的安装目录")
@@ -386,12 +380,6 @@ func (s *Service) refreshStateFromDisk() {
 	if !(s.persistenceFailed && s.state.ID == diskState.ID && diskState.Revision <= s.state.Revision) && shouldAdoptPersistedOperation(s.state, diskState) {
 		s.state = diskState
 	}
-}
-
-func (s *Service) persistState() error {
-	s.stateMu.Lock()
-	defer s.stateMu.Unlock()
-	return s.persistStateLocked()
 }
 
 func (s *Service) persistStateLocked() error {

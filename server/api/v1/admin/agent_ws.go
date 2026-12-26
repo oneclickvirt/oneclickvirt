@@ -5,6 +5,7 @@ package admin
 // 鉴权通过后，连接交由 AgentHub 管理。
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -69,9 +70,18 @@ func AgentWebSocket(c *gin.Context) {
 		return
 	}
 
+	log := global.APP_LOG
+	if log == nil {
+		log = zap.NewNop()
+	}
 	providerID, err := agentSvc.LookupProviderBySecret(secret)
+	if errors.Is(err, agentSvc.ErrAgentStoreUnavailable) {
+		c.Header("Retry-After", "15")
+		common.ResponseWithError(c, common.NewError(common.CodeUnavailable, "Agent 鉴权服务暂时不可用，请稍后重试"))
+		return
+	}
 	if err != nil {
-		global.APP_LOG.Warn("Agent WebSocket 鉴权失败",
+		log.Warn("Agent WebSocket 鉴权失败",
 			zap.String("remoteAddr", c.Request.RemoteAddr),
 			zap.Error(err))
 		common.ResponseWithError(c, common.NewError(common.CodeUnauthorized, "无效的 secret"))
@@ -80,7 +90,7 @@ func AgentWebSocket(c *gin.Context) {
 
 	conn, err := wsUpgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
-		global.APP_LOG.Warn("WebSocket Upgrade 失败",
+		log.Warn("WebSocket Upgrade 失败",
 			zap.Uint("providerID", providerID),
 			zap.Error(err))
 		return

@@ -222,70 +222,6 @@ func (s *AggregationService) saveBatchToCacheWithInfo(
 	return len(rows), errCount
 }
 
-// saveToCacheWithInfo 保存流量统计到缓存表（使用预加载的实例信息）
-func (s *AggregationService) saveToCacheWithInfo(instanceID, providerID, userID uint, year, month int, stats *TrafficStats) error {
-	// 使用UPSERT逻辑（ON DUPLICATE KEY UPDATE）
-	record := monitoringModel.InstanceTrafficHistory{
-		InstanceID: instanceID,
-		ProviderID: providerID,
-		UserID:     userID,
-		TrafficIn:  float64(stats.RxBytes) / 1048576, // 转换为MB
-		TrafficOut: float64(stats.TxBytes) / 1048576, // 转换为MB
-		TotalUsed:  float64(stats.RxBytes+stats.TxBytes) / 1048576,
-		Year:       year,
-		Month:      month,
-		Day:        0, // 0表示月度汇总
-		Hour:       0, // 0表示月度汇总
-		RecordTime: time.Now(),
-	}
-
-	// 使用原生SQL实现真正的 UPSERT，避免并发问题和重复数据错误
-	// 使用重复参数替代 VALUES(col)，对所有数据库版本通用
-	sql := `
-		INSERT INTO instance_traffic_histories 
-			(instance_id, provider_id, user_id, traffic_in, traffic_out, total_used, 
-			 year, month, day, hour, record_time, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(), NOW())
-		ON DUPLICATE KEY UPDATE
-			provider_id = ?,
-			user_id = ?,
-			traffic_in = ?,
-			traffic_out = ?,
-			total_used = ?,
-			record_time = ?,
-			updated_at = NOW()
-	`
-
-	return global.GetDB().Exec(sql,
-		record.InstanceID, record.ProviderID, record.UserID,
-		record.TrafficIn, record.TrafficOut, record.TotalUsed,
-		record.Year, record.Month, record.Day, record.Hour,
-		record.RecordTime,
-		record.ProviderID, record.UserID,
-		record.TrafficIn, record.TrafficOut, record.TotalUsed,
-		record.RecordTime,
-	).Error
-}
-
-// saveToCache 保存流量统计到缓存表（保留用于单独调用）
-func (s *AggregationService) saveToCache(instanceID uint, year, month int, stats *TrafficStats) error {
-	// 获取instance的provider_id和user_id
-	var instance struct {
-		ProviderID uint
-		UserID     uint
-	}
-	err := global.GetDB().Unscoped().Table("instances").
-		Select("provider_id, user_id").
-		Where("id = ?", instanceID).
-		First(&instance).Error
-
-	if err != nil {
-		return fmt.Errorf("获取实例信息失败: %w", err)
-	}
-
-	return s.saveToCacheWithInfo(instanceID, instance.ProviderID, instance.UserID, year, month, stats)
-}
-
 // AggregateCurrentMonth 聚合当月流量数据（定时任务调用）
 func (s *AggregationService) AggregateCurrentMonth() error {
 	now := time.Now()
@@ -366,23 +302,6 @@ func (s *AggregationService) AggregateDailyTraffic(year, month, day int) error {
 	return nil
 }
 
-// computeDailyTraffic 计算实例的每日流量（处理pmacct重启）
-func (s *AggregationService) computeDailyTraffic(instanceID uint, year, month, day int) (*TrafficStats, error) {
-	{
-		start := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.Local)
-		end := start.AddDate(0, 0, 1)
-		statsMap, err := s.queryService.computeBatchTrafficInWindow([]uint{instanceID}, start, end)
-		if err != nil {
-			return nil, fmt.Errorf("查询每日流量失败: %w", err)
-		}
-		if stats, ok := statsMap[instanceID]; ok {
-			return stats, nil
-		}
-		return &TrafficStats{}, nil
-	}
-
-}
-
 // saveDailyCacheWithInfo 保存每日缓存数据（使用预加载的实例信息）
 func (s *AggregationService) saveDailyCacheWithInfo(instanceID, providerID, userID uint, year, month, day int, stats *TrafficStats) error {
 	// 转换为MB
@@ -414,24 +333,6 @@ func (s *AggregationService) saveDailyCacheWithInfo(instanceID, providerID, user
 		providerID, userID,
 		trafficInMB, trafficOutMB, totalUsedMB, now,
 	).Error
-}
-
-// saveDailyCache 保存每日缓存数据（保留用于单独调用）
-func (s *AggregationService) saveDailyCache(instanceID uint, year, month, day int, stats *TrafficStats) error {
-	// 获取实例关联信息
-	var instance struct {
-		ProviderID uint
-		UserID     uint
-	}
-	err := global.GetDB().Unscoped().Table("instances").
-		Select("provider_id, user_id").
-		Where("id = ?", instanceID).
-		Scan(&instance).Error
-	if err != nil {
-		return fmt.Errorf("查询实例信息失败: %w", err)
-	}
-
-	return s.saveDailyCacheWithInfo(instanceID, instance.ProviderID, instance.UserID, year, month, day, stats)
 }
 
 // CleanOldCache 清理过期的缓存数据

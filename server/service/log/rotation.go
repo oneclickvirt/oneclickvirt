@@ -320,26 +320,6 @@ func (w *RotatingFileWriter) newRotatedFilename(dateDir string, now time.Time) s
 	return filepath.Join(dateDir, fmt.Sprintf("%s-%s-999.log", w.level, timestamp))
 }
 
-// removeOldLogs 清理旧日志
-func (w *RotatingFileWriter) removeOldLogs(dir string, days int) error {
-	if days <= 0 {
-		return nil
-	}
-	cutoff := time.Now().AddDate(0, 0, -days)
-	return filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		if info.IsDir() && info.ModTime().Before(cutoff) && path != dir {
-			err = os.RemoveAll(path)
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 // cleanup 清理旧的日志文件
 func (w *RotatingFileWriter) cleanup() error {
 	// 获取所有日期目录

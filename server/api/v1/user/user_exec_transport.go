@@ -1,7 +1,6 @@
 package user
 
 import (
-	providerModel "oneclickvirt/model/provider"
 	consoleService "oneclickvirt/service/console"
 
 	"github.com/gorilla/websocket"
@@ -18,11 +17,5 @@ func handleAgentExecTerminal(ws *websocket.Conn, providerID uint, command string
 func handleLocalExecTerminal(ws *websocket.Conn, command string) {
 	consoleService.ProxyTerminalWebSocket(ws, consoleService.TerminalTarget{
 		ConnectionType: "local", Command: command,
-	})
-}
-
-func handleSSHCommandTerminal(ws *websocket.Conn, provider providerModel.Provider, command string) {
-	consoleService.ProxyTerminalWebSocket(ws, consoleService.TerminalTarget{
-		ConnectionType: "ssh", Provider: provider, Command: command,
 	})
 }

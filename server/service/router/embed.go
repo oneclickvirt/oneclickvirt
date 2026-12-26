@@ -19,8 +19,12 @@ import (
 //go:embed all:dist
 var FS embed.FS
 
-// embedEnabled 标记是否启用了前端嵌入
-const embedEnabled = true
+// isAPIPath 判断路径是否属于 API 路径，用于嵌入模式下区分静态资源与动态接口。
+func isAPIPath(path string) bool {
+	return strings.HasPrefix(path, "/api/") ||
+		strings.HasPrefix(path, "/swagger/") ||
+		path == "/health"
+}
 
 // setupStaticRoutes 设置静态文件路由（嵌入模式）
 func setupStaticRoutes(router *gin.Engine) error {

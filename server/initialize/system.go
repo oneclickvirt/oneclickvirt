@@ -415,14 +415,6 @@ func initializeSchedulers() {
 	sshPool := utils.GetGlobalSSHPool()
 	lifecycleMgr.Register("GlobalSSHPool", sshPool)
 
-	// 注册验证码缓存（如果已创建）
-	// 这里先获取缓存实例
-	type CaptchaCacheCloser interface {
-		Stop()
-	}
-	// 实际上MemoryCaptchaCache需要通过某种方式暴露出来，暂时跳过
-	// 后续可以添加全局captcha cache变量
-
 	// 注册资源预留服务
 	reservationService := resources.GetResourceReservationService()
 	lifecycleMgr.Register("ResourceReservationService", reservationService)

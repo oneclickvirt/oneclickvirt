@@ -50,7 +50,7 @@ func (m *LifecycleManager) AttachMonitor(ctx context.Context, instanceID uint) e
 	// 检查Provider是否启用流量控制
 	var provider providerModel.Provider
 	if err := global.GetDB().First(&provider, instance.ProviderID).Error; err != nil {
-		return fmt.Errorf("Provider不存在: %w", err)
+		return fmt.Errorf("节点不存在: %w", err)
 	}
 
 	if !provider.EnableTrafficControl {

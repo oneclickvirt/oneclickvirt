@@ -313,11 +313,11 @@ func (a *AgentConn) StartExecShell(cols, rows int, command string) (*AgentShellS
 	case <-session.ReadyCh:
 		return session, nil
 	case <-session.DoneCh:
-		err = fmt.Errorf("Agent terminal startup failed")
+		err = fmt.Errorf("agent terminal startup failed")
 	case <-a.doneCh:
-		err = fmt.Errorf("Agent disconnected during terminal startup")
+		err = fmt.Errorf("agent disconnected during terminal startup")
 	case <-time.After(10 * time.Second):
-		err = fmt.Errorf("Agent does not support atomic terminal startup or did not respond; upgrade Agent")
+		err = fmt.Errorf("agent does not support atomic terminal startup or did not respond, upgrade the agent")
 	}
 	_ = a.CloseShell(session.ID)
 	return nil, err
@@ -347,7 +347,7 @@ func (a *AgentConn) startShell(cols, rows int, command string) (*AgentShellSessi
 	case <-a.doneCh:
 		a.mu.Unlock()
 		session.ioMu.Unlock()
-		return nil, fmt.Errorf("Agent disconnected")
+		return nil, fmt.Errorf("agent disconnected")
 	default:
 	}
 	a.shellSessions[sessionID] = session

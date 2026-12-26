@@ -5,6 +5,7 @@ import http.client
 import os
 from pathlib import Path
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -134,7 +135,10 @@ http {{
 ''')
         command = [binary, '-p', str(folder), '-c', str(config)]
     with (folder / "server.log").open("w+") as log:
-        process = subprocess.Popen(command, stdout=log, stderr=log)
+        # A Docker wrapper may be waiting for a 'logs -f' child. Signal the
+        # private process group so its cleanup trap can stop the container.
+        grouped = os.name == "posix"
+        process = subprocess.Popen(command, stdout=log, stderr=log, start_new_session=grouped)
         try:
             deadline = time.monotonic() + 15
             while True:
@@ -166,11 +170,22 @@ http {{
                 assert code == 200 and body == b'{"backend":true}', (kind, path, code)
         finally:
             if process.poll() is None:
-                process.terminate()
                 try:
+                    if grouped:
+                        os.killpg(process.pid, signal.SIGTERM)
+                    else:
+                        process.terminate()
                     process.wait(timeout=8)
                 except subprocess.TimeoutExpired:
-                    process.kill()
+                    try:
+                        if grouped:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        else:
+                            process.kill()
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                except ProcessLookupError:
                     process.wait()
     print(f"{kind}: entry revalidation, static 404, API and WebSocket forwarding passed")
 

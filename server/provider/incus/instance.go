@@ -282,7 +282,7 @@ func (i *IncusProvider) checkVMSupport() error {
 
 	// 检查是否支持qemu驱动（虚拟机所需）
 	if !strings.Contains(strings.ToLower(output), "qemu") {
-		return fmt.Errorf("Incus不支持虚拟机 (未找到qemu驱动)，此系统仅支持容器")
+		return fmt.Errorf("当前 Incus 不支持虚拟机 (未找到qemu驱动)，此系统仅支持容器")
 	}
 
 	kvmOutput, kvmErr := i.sshClient.Execute("if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo kvm; else echo qemu; fi")

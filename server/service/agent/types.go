@@ -229,19 +229,13 @@ type fmUploadPayload struct {
 	Size int64  `json:"size"`
 }
 
-type fmUploadRespPayload struct{}
-
 type fmDeletePayload struct {
 	Path string `json:"path"`
 }
 
-type fmDeleteRespPayload struct{}
-
 type fmMkdirPayload struct {
 	Path string `json:"path"`
 }
-
-type fmMkdirRespPayload struct{}
 
 type fmErrorPayload struct {
 	Message string `json:"message"`

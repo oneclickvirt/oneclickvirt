@@ -35,22 +35,6 @@ type kubeVirtVNCSession struct {
 	lockDir string
 }
 
-func kubeVirtVNCProxyAvailable(executor utils.ShellExecutor) bool {
-	return kubeVirtConsoleSubresourceAvailable(executor, "vnc")
-}
-
-// kubeVirtSerialConsoleAvailable deliberately checks the same live CLI/RBAC
-// prerequisites as VNC. Opening virtctl console only to probe it would create
-// an interactive stream, so this is the bounded, non-mutating capability test.
-func kubeVirtSerialConsoleAvailable(executor utils.ShellExecutor) bool {
-	return kubeVirtConsoleSubresourceAvailable(executor, "console")
-}
-
-func kubeVirtConsoleSubresourceAvailable(executor utils.ShellExecutor, subresource string) bool {
-	available, _ := kubeVirtConsoleSubresourceReason(executor, subresource)
-	return available
-}
-
 // kubeVirtConsoleSubresourceReason runs the same live CLI/RBAC probe as the
 // availability helper but retains the command/output diagnostic for the
 // capability response. This prevents a VMI with a missing virtctl binary or

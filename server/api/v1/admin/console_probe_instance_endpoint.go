@@ -104,11 +104,6 @@ func isPublicConsoleIP(ip net.IP) bool {
 	return ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLinkLocalUnicast()
 }
 
-func isInstanceDirectConsoleTransport(transport string) bool {
-	transport = strings.ToLower(strings.TrimSpace(transport))
-	return transport == consoleInstanceEndpointTransport || transport == consolePublicInstanceEndpointTransport
-}
-
 func isPublicInstanceDirectConsoleTransport(transport string) bool {
 	return strings.EqualFold(strings.TrimSpace(transport), consolePublicInstanceEndpointTransport)
 }

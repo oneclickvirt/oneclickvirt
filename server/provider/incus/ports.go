@@ -81,11 +81,6 @@ func incusHostFirewallPortRange(port providerModel.Port) (int, int, bool) {
 	return start, end, true
 }
 
-// configurePortMappings 配置端口映射
-func (i *IncusProvider) configurePortMappings(ctx context.Context, instanceName string, networkConfig NetworkConfig, instanceIP string) error {
-	return i.configurePortMappingsWithIP(ctx, instanceName, networkConfig, instanceIP)
-}
-
 // configurePortMappingsWithIP 使用指定的实例IP配置端口映射
 func (i *IncusProvider) configurePortMappingsWithIP(ctx context.Context, instanceName string, networkConfig NetworkConfig, instanceIP string) error {
 	return i.configurePortMappingFamiliesWithIP(ctx, instanceName, networkConfig, instanceIP, true, true)
@@ -836,15 +831,6 @@ printf 'incus device removal failed: %%s\n' "$output" >&2
 exit "$status"`, shellSingleQuote(instanceName), shellSingleQuote(deviceName))
 }
 
-func (i *IncusProvider) removeDeviceProxyRangeMapping(instanceName string, hostPort, hostPortEnd int, protocol string) error {
-	for _, ipv6 := range []bool{false, true} {
-		if err := i.removeDeviceProxyRangeMappingForFamily(instanceName, hostPort, hostPortEnd, protocol, ipv6); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (i *IncusProvider) removeDeviceProxyRangeMappingForFamily(instanceName string, hostPort, hostPortEnd int, protocol string, ipv6 bool) error {
 	protocols := []string{strings.ToLower(strings.TrimSpace(protocol))}
 	if protocols[0] == "" {
@@ -904,10 +890,4 @@ func (i *IncusProvider) removeDeviceProxyMapping(instanceName string, hostPort i
 	}
 
 	return nil
-}
-
-// removeIptablesMappingByPort 移除iptables端口映射（通过端口号）
-func (i *IncusProvider) removeIptablesMappingByPort(instanceName string, hostPort int, protocol string) error {
-	guestPort, instanceIP := i.lookupPortMappingDetails(instanceName, hostPort, protocol)
-	return i.removeIptablesMapping(instanceName, hostPort, guestPort, protocol, instanceIP)
 }

@@ -232,10 +232,10 @@ func (s *Service) ClaimResource(userID uint, req userModel.ClaimResourceRequest)
 			Disk:         req.Disk,
 		})
 		if err != nil {
-			return fmt.Errorf("Provider资源检查失败: %v", err)
+			return fmt.Errorf("节点资源检查失败: %v", err)
 		}
 		if !resourceResult.Allowed {
-			return fmt.Errorf("Provider资源不足: %s", resourceResult.Reason)
+			return fmt.Errorf("节点资源不足: %s", resourceResult.Reason)
 		}
 
 		containerCount := provider.ContainerCount

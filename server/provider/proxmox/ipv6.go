@@ -623,35 +623,6 @@ func (p *ProxmoxProvider) configureInstanceIPv6(ctx context.Context, vmid int, c
 	return nil
 }
 
-// checkIPv6Environment 检查IPv6环境
-func (p *ProxmoxProvider) checkIPv6Environment(ctx context.Context) error {
-	appendedFile := "/usr/local/bin/pve_appended_content.txt"
-
-	// 检查是否有appended_content文件
-	checkCmd := fmt.Sprintf("[ -s '%s' ]", appendedFile)
-	_, err := p.sshClient.Execute(checkCmd)
-
-	if err != nil {
-		// 如果没有appended_content文件，检查基础IPv6环境
-		if err := p.checkBasicIPv6Environment(ctx); err != nil {
-			return err
-		}
-	} else {
-		global.APP_LOG.Debug("检测到额外的IPv6地址用于NAT映射")
-	}
-
-	return nil
-}
-
-// checkBasicIPv6Environment 检查基础IPv6环境
-func (p *ProxmoxProvider) checkBasicIPv6Environment(ctx context.Context) error {
-	info, err := p.getIPv6Info(ctx)
-	if err != nil {
-		return err
-	}
-	return p.checkProxmoxDirectIPv6Environment(info)
-}
-
 func (p *ProxmoxProvider) checkProxmoxDirectIPv6Environment(info *IPv6Info) error {
 	if !hasDirectProxmoxIPv6Info(info) || info.DirectBridge == "" {
 		return fmt.Errorf("直连IPv6网桥尚无可用公网前缀，请配置实例网桥；宿主机上联地址不能作为实例网段")

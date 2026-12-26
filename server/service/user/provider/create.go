@@ -303,10 +303,10 @@ func (s *Service) createInstanceWithMinimalTransaction(userID uint, req *userMod
 			Disk:         int64(diskSpec.SizeMB),
 		})
 		if err != nil {
-			return fmt.Errorf("Provider资源检查失败: %v", err)
+			return fmt.Errorf("节点资源检查失败: %v", err)
 		}
 		if !resourceResult.Allowed {
-			return fmt.Errorf("Provider资源不足: %s", resourceResult.Reason)
+			return fmt.Errorf("节点资源不足: %s", resourceResult.Reason)
 		}
 
 		// 3. 验证Provider节点级别的实例数量限制

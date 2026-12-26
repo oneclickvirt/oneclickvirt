@@ -102,14 +102,14 @@ func validateResetRoutedIPv6(providerType, networkType, allocatedIPv6 string, al
 		return nil
 	}
 	if strings.TrimSpace(allocatedIPv6) == "" {
-		return fmt.Errorf("Provider类型 %s 的IPv6实例缺少可迁移的隧道路由IPv6地址池绑定，无法安全重建", providerType)
+		return fmt.Errorf("节点类型 %s 的IPv6实例缺少可迁移的隧道路由IPv6地址池绑定，无法安全重建", providerType)
 	}
 	if strings.TrimSpace(allocation.Address) != strings.TrimSpace(allocatedIPv6) {
 		return fmt.Errorf("重建实例IPv6地址与隧道路由元数据不一致")
 	}
 	if strings.TrimSpace(allocation.CIDR) == "" || strings.TrimSpace(allocation.Gateway) == "" ||
 		strings.TrimSpace(allocation.Bridge) == "" || allocation.TunnelID == 0 || strings.TrimSpace(allocation.TunnelInterface) == "" {
-		return fmt.Errorf("Provider类型 %s 的IPv6地址池缺少隧道路由前缀、网关、网桥或接口信息，无法安全重建", providerType)
+		return fmt.Errorf("节点类型 %s 的IPv6地址池缺少隧道路由前缀、网关、网桥或接口信息，无法安全重建", providerType)
 	}
 	return nil
 }

@@ -359,10 +359,6 @@ func (p *ProxmoxProvider) apiStartKnownInstanceAtNode(ctx context.Context, node,
 	return nil
 }
 
-func (p *ProxmoxProvider) apiGuestStatus(ctx context.Context, instanceType, vmid string) (string, error) {
-	return p.apiGuestStatusAtNode(ctx, p.nodeName(), instanceType, vmid)
-}
-
 func (p *ProxmoxProvider) apiGuestStatusAtNode(ctx context.Context, node, instanceType, vmid string) (string, error) {
 	endpoint, err := p.apiGuestEndpointAtNode(node, instanceType, vmid, "status/current")
 	if err != nil {
@@ -409,10 +405,6 @@ func retryableProxmoxStatusReadError(err error) bool {
 	var responseError *proxmoxAPIResponseError
 	return errors.As(err, &responseError) && (responseError.StatusCode == http.StatusBadGateway ||
 		responseError.StatusCode == http.StatusServiceUnavailable || responseError.StatusCode == http.StatusGatewayTimeout)
-}
-
-func (p *ProxmoxProvider) waitForAPIGuestRunning(ctx context.Context, vmid, instanceType string) error {
-	return p.waitForAPIGuestRunningAtNode(ctx, p.nodeName(), vmid, instanceType)
 }
 
 func (p *ProxmoxProvider) waitForAPIGuestRunningAtNode(ctx context.Context, node, vmid, instanceType string) error {

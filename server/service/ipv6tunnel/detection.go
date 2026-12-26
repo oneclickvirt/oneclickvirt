@@ -13,12 +13,9 @@ import (
 
 const defaultIPv4RouteProbe = "1.1.1.1"
 
-const appliedLocalIPv4Marker = "ONECLICKVIRT_LOCAL_IPV4"
-
 var (
-	routeSourcePattern      = regexp.MustCompile(`(?:^|\s)src\s+([^\s]+)`)
-	routeDevicePattern      = regexp.MustCompile(`(?:^|\s)dev\s+([^\s]+)`)
-	appliedLocalIPv4Pattern = regexp.MustCompile(`(?m)^` + appliedLocalIPv4Marker + `\|([^\s|]+)\s*$`)
+	routeSourcePattern = regexp.MustCompile(`(?:^|\s)src\s+([^\s]+)`)
+	routeDevicePattern = regexp.MustCompile(`(?:^|\s)dev\s+([^\s]+)`)
 	// SSH commands can inherit a node's forced color configuration. Strip
 	// terminal escape sequences before both parsing and returning diagnostics so
 	// control characters cannot split route fields or leak into the UI.
@@ -167,20 +164,4 @@ func parseRouteSource(output string) (string, string, error) {
 		interfaceName = deviceMatch[1]
 	}
 	return localIPv4, interfaceName, nil
-}
-
-func parseAppliedLocalIPv4(output string) (string, error) {
-	match := appliedLocalIPv4Pattern.FindStringSubmatch(output)
-	if len(match) != 2 {
-		return "", fmt.Errorf("节点未返回自动识别的客户端IPv4")
-	}
-	localIPv4, err := normalizeIPv4(match[1])
-	if err != nil {
-		return "", fmt.Errorf("节点返回的客户端IPv4无效: %w", err)
-	}
-	ip := net.ParseIP(localIPv4)
-	if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.Equal(net.IPv4bcast) {
-		return "", fmt.Errorf("节点返回的客户端IPv4不可用于IPv6隧道: %s", localIPv4)
-	}
-	return localIPv4, nil
 }

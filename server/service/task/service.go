@@ -2,12 +2,9 @@ package task
 
 import (
 	"context"
-	"fmt"
-	"oneclickvirt/provider/portmapping"
 	"oneclickvirt/service/database"
 	"oneclickvirt/service/interfaces"
 	userprovider "oneclickvirt/service/user/provider"
-	"sort"
 	"sync"
 	"time"
 
@@ -328,106 +325,6 @@ func (s *TaskService) executeCreateRedemptionInstanceTask(ctx context.Context, t
 // executeResetInstanceTask 执行重置实例任务
 func (s *TaskService) executeResetInstanceTask(ctx context.Context, task *adminModel.Task) error {
 	return s.executeResetTask(ctx, task)
-}
-
-// restorePortMappingsOptimized 端口映射恢复逻辑
-// 检测连续端口范围，避免重复创建端口代理设备
-func (s *TaskService) restorePortMappingsOptimized(
-	ctx context.Context,
-	ports []providerModel.Port,
-	instanceID uint,
-	instanceName string,
-	provider providerModel.Provider,
-	manager *portmapping.Manager,
-	portMappingType string,
-) (successCount int, failCount int) {
-	if len(ports) == 0 {
-		return 0, 0
-	}
-
-	// 按端口号排序
-	sort.Slice(ports, func(i, j int) bool {
-		return ports[i].HostPort < ports[j].HostPort
-	})
-
-	// 检测连续端口范围
-	consecutiveGroups := make([][]providerModel.Port, 0)
-	currentGroup := []providerModel.Port{ports[0]}
-
-	for i := 1; i < len(ports); i++ {
-		prevPort := currentGroup[len(currentGroup)-1]
-		currPort := ports[i]
-
-		// 检查是否连续且是1:1映射
-		if currPort.HostPort == prevPort.HostPort+1 &&
-			currPort.GuestPort == prevPort.GuestPort+1 &&
-			currPort.HostPort == currPort.GuestPort {
-			// 连续端口，加入当前组
-			currentGroup = append(currentGroup, currPort)
-		} else {
-			// 不连续，保存当前组并开始新组
-			consecutiveGroups = append(consecutiveGroups, currentGroup)
-			currentGroup = []providerModel.Port{currPort}
-		}
-	}
-	// 保存最后一组
-	consecutiveGroups = append(consecutiveGroups, currentGroup)
-
-	global.APP_LOG.Debug("端口映射分组完成",
-		zap.Int("totalPorts", len(ports)),
-		zap.Int("groups", len(consecutiveGroups)))
-
-	// 处理每个分组
-	for _, group := range consecutiveGroups {
-		// 对于重置任务，所有端口映射都需要重新创建到远程服务器
-		// 因为旧实例已被删除，新实例上没有任何端口映射配置
-		for _, oldPort := range group {
-			isSSH := oldPort.IsSSH
-			portReq := &portmapping.PortMappingRequest{
-				InstanceID:    fmt.Sprintf("%d", instanceID),
-				ProviderID:    provider.ID,
-				Protocol:      oldPort.Protocol,
-				HostPort:      oldPort.HostPort,
-				GuestPort:     oldPort.GuestPort,
-				Description:   oldPort.Description,
-				MappingMethod: provider.IPv4PortMappingMethod,
-				IsSSH:         &isSSH,
-			}
-
-			result, err := manager.CreatePortMapping(ctx, portMappingType, portReq)
-			if err != nil {
-				global.APP_LOG.Warn("应用端口映射到远程服务器失败",
-					zap.Int("hostPort", oldPort.HostPort),
-					zap.Error(err))
-
-				// 即使失败也创建数据库记录（状态为failed）
-				newPort := providerModel.Port{
-					InstanceID:    instanceID,
-					ProviderID:    provider.ID,
-					HostPort:      oldPort.HostPort,
-					GuestPort:     oldPort.GuestPort,
-					Protocol:      oldPort.Protocol,
-					Description:   oldPort.Description,
-					Status:        "failed",
-					IsSSH:         oldPort.IsSSH,
-					IsAutomatic:   oldPort.IsAutomatic,
-					PortType:      oldPort.PortType,
-					MappingMethod: oldPort.MappingMethod,
-					IPv6Enabled:   oldPort.IPv6Enabled,
-				}
-				global.GetDB().Create(&newPort)
-				failCount++
-			} else {
-				successCount++
-				global.APP_LOG.Debug("端口映射已应用到远程服务器",
-					zap.Uint("portId", result.ID),
-					zap.Int("hostPort", result.HostPort),
-					zap.Int("guestPort", result.GuestPort))
-			}
-		}
-	}
-
-	return successCount, failCount
 }
 
 // GetStateManager 获取任务状态管理器

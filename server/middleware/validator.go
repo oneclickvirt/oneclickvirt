@@ -9,21 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// sqlInjectionPatterns 预编译的 SQL 注入模式（如果每次请求都重新编译会导致大量 CPU 帀务）
-var sqlInjectionPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(union\s+select)`),
-	regexp.MustCompile(`(?i)(drop\s+table)`),
-	regexp.MustCompile(`(?i)(delete\s+from)`),
-	regexp.MustCompile(`(?i)(insert\s+into)`),
-	regexp.MustCompile(`(?i)(update\s+set)`),
-	regexp.MustCompile(`(?i)(exec\s*\()`),
-	regexp.MustCompile(`(?i)(script\s*>)`),
-	regexp.MustCompile(`(?i)(\'\s*or\s*\'\s*=\s*\')`),
-	regexp.MustCompile(`(?i)(\'\s*or\s*1\s*=\s*1)`),
-	regexp.MustCompile(`(?i)(--\s)`),
-	regexp.MustCompile(`(?i)(/\*.*\*/)`),
-}
-
 // xssPatterns 预编译的 XSS 模式
 var xssPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(<script[^>]*>)`),

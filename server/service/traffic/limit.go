@@ -33,50 +33,6 @@ func NewLimitService() *LimitService {
 
 // ============ 流量统计查询方法 ============
 
-// getUserMonthlyTrafficFromPmacct 从pmacct数据计算用户当月流量使用量
-// 只统计启用了流量统计的Provider
-// pmacct重启会导致累积值重置，需要检测并分段计算
-func (s *LimitService) getUserMonthlyTrafficFromPmacct(userID uint) (float64, error) {
-	now := time.Now()
-	year := now.Year()
-	month := int(now.Month())
-
-	// 使用QueryService的方法来获取用户月度流量（已包含重启检测逻辑）
-	queryService := NewQueryService()
-	stats, err := queryService.GetUserMonthlyTraffic(userID, year, month)
-	if err != nil {
-		return 0, fmt.Errorf("获取用户月度流量失败: %w", err)
-	}
-
-	global.APP_LOG.Debug("计算用户pmacct月度流量",
-		zap.Uint("userID", userID),
-		zap.Int("year", year),
-		zap.Int("month", month),
-		zap.Float64("actualUsageMB", stats.ActualUsageMB))
-
-	return stats.ActualUsageMB, nil
-}
-
-// getProviderMonthlyTrafficFromPmacct 通过 QueryService 查询 Provider 当月流量。
-func (s *LimitService) getProviderMonthlyTrafficFromPmacct(providerID uint) (float64, error) {
-	now := time.Now()
-	year := now.Year()
-	month := int(now.Month())
-
-	stats, err := NewQueryService().GetProviderMonthlyTraffic(providerID, year, month)
-	if err != nil {
-		return 0, err
-	}
-
-	global.APP_LOG.Debug("计算Provider pmacct月度流量",
-		zap.Uint("providerID", providerID),
-		zap.Int("year", year),
-		zap.Int("month", month),
-		zap.Float64("totalTrafficMB", stats.ActualUsageMB))
-
-	return stats.ActualUsageMB, nil
-}
-
 // GetUserTrafficUsageWithPmacct 获取用户流量使用情况（基于pmacct数据）
 func (s *LimitService) GetUserTrafficUsageWithPmacct(userID uint) (map[string]interface{}, error) {
 	var u user.User

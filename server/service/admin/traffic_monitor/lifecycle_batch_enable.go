@@ -28,7 +28,7 @@ func (m *LifecycleManager) BatchEnableMonitoring(ctx context.Context, providerID
 	var provider providerModel.Provider
 	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
 		m.updateTaskStatus(taskID, "failed", 0, "Provider不存在", nil, &now)
-		return fmt.Errorf("Provider不存在: %w", err)
+		return fmt.Errorf("节点不存在: %w", err)
 	}
 
 	// 获取Provider实例

@@ -615,11 +615,6 @@ func (p *QEMUProvider) setupDHCPReservation(vmName, vmMAC, vmIP string) error {
 	return nil
 }
 
-// createCloudInitISO 创建 cloud-init ISO
-func (p *QEMUProvider) createCloudInitISO(vmName, password string) (string, error) {
-	return p.createCloudInitISOWithNetwork(vmName, password, "")
-}
-
 // createCloudInitISOWithNetwork adds an optional cloud-init network-config.
 // Routed tunnel addresses must be configured inside the guest before its first
 // boot; relying on a post-create SSH command would race cloud-init and would

@@ -706,12 +706,6 @@ func (l *LXDProvider) findImageFingerprintByURLAliasSuffix(alias, instanceType s
 	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
 }
 
-// findImageByPrefix 兼容旧调用：返回第一个匹配的别名。
-func (l *LXDProvider) findImageByPrefix(prefix string) string {
-	_, alias := l.findImageFingerprintByPrefix(prefix)
-	return alias
-}
-
 // getImageFingerprint 获取 LXD 镜像的指纹（用于创建别名引用）。
 func (l *LXDProvider) getImageFingerprint(alias string) string {
 	if strings.TrimSpace(alias) == "" {

@@ -69,7 +69,7 @@ func getProviderInstanceByIDWithOptions(ctx context.Context, providerID uint, al
 	var dbProvider providerModel.Provider
 	if err := global.GetDB().WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("Provider ID %d 不存在", providerID)
+			return nil, fmt.Errorf("节点 ID %d 不存在", providerID)
 		}
 		return nil, fmt.Errorf("获取Provider信息失败: %w", err)
 	}
@@ -82,11 +82,11 @@ func getProviderInstanceByIDWithOptions(ctx context.Context, providerID uint, al
 	// 重新获取Provider实例，并确认已经真实连接；否则不要把不可用缓存返回给调用方。
 	providerInstance, exists = providerSvc.GetProviderByID(providerID)
 	if !exists {
-		return nil, fmt.Errorf("Provider ID %d 加载后仍然不可用", providerID)
+		return nil, fmt.Errorf("节点 ID %d 加载后仍然不可用", providerID)
 	}
 	if !providerInstance.IsConnected() {
 		providerSvc.RemoveProviderContext(ctx, providerID)
-		return nil, fmt.Errorf("Provider ID %d 加载后仍未连接", providerID)
+		return nil, fmt.Errorf("节点 ID %d 加载后仍未连接", providerID)
 	}
 
 	return providerInstance, nil
@@ -127,7 +127,7 @@ func ensureProviderConnectedWithOptions(ctx context.Context, providerID uint, al
 	var dbProvider providerModel.Provider
 	if err := global.GetDB().WithContext(ctx).First(&dbProvider, providerID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, fmt.Errorf("Provider ID %d 不存在", providerID)
+			return nil, fmt.Errorf("节点 ID %d 不存在", providerID)
 		}
 		return nil, fmt.Errorf("获取Provider信息失败: %w", err)
 	}
@@ -140,7 +140,7 @@ func ensureProviderConnectedWithOptions(ctx context.Context, providerID uint, al
 			providerInstance, exists = providerSvc.GetProviderByID(providerID)
 		}
 		if !exists {
-			return nil, fmt.Errorf("Provider ID %d 加载后仍然不可用", providerID)
+			return nil, fmt.Errorf("节点 ID %d 加载后仍然不可用", providerID)
 		}
 		if providerInstance.IsConnected() {
 			return providerInstance, nil
@@ -182,7 +182,7 @@ func ensureProviderConnectedWithOptions(ctx context.Context, providerID uint, al
 				}
 			}
 		}
-		return nil, fmt.Errorf("Provider ID %d 的Agent在45秒内未连接", providerID)
+		return nil, fmt.Errorf("节点 ID %d 的Agent在45秒内未连接", providerID)
 	}
 
 	providerInstance, err := getProviderInstanceByIDWithOptions(ctx, providerID, allowFrozen)
@@ -204,7 +204,7 @@ func ensureProviderConnectedWithOptions(ctx context.Context, providerID uint, al
 		}
 	}
 
-	return nil, fmt.Errorf("Provider ID %d 连接后仍然不可用", providerID)
+	return nil, fmt.Errorf("节点 ID %d 连接后仍然不可用", providerID)
 }
 
 // GetProviderWithDatabase 获取Provider实例和数据库记录
@@ -213,7 +213,7 @@ func GetProviderWithDatabase(providerID uint) (provider.Provider, *providerModel
 	var dbProvider providerModel.Provider
 	if err := global.GetDB().First(&dbProvider, providerID).Error; err != nil {
 		if err == gorm.ErrRecordNotFound {
-			return nil, nil, fmt.Errorf("Provider ID %d 不存在", providerID)
+			return nil, nil, fmt.Errorf("节点 ID %d 不存在", providerID)
 		}
 		return nil, nil, fmt.Errorf("获取Provider信息失败: %w", err)
 	}

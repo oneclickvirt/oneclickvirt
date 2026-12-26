@@ -26,7 +26,7 @@ func (p *ProxmoxProvider) StartInstanceByRecoveryIdentity(ctx context.Context, i
 		return fmt.Errorf("Proxmox恢复启动VMID无效: %q", vmid)
 	}
 	if !p.connected {
-		return fmt.Errorf("Proxmox provider not connected")
+		return fmt.Errorf("not connected to the Proxmox provider")
 	}
 
 	if p.shouldUseAPI() {

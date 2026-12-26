@@ -45,7 +45,7 @@ func (p *PodmanProvider) sshListInstances(ctx context.Context) ([]provider.Insta
 		})
 	}
 	if validRecords == 0 {
-		return nil, fmt.Errorf("Podman inspect returned non-empty output without valid instance records")
+		return nil, fmt.Errorf("invalid Podman inspect output: no valid instance records")
 	}
 
 	p.enrichInstancesWithNetworkInfo(&instances)

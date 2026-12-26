@@ -46,18 +46,11 @@ pub async fn run_ws_client(ws_url: String, secret: String, api_router: Router, a
     // The secret is transmitted via Authorization header instead.
     let clean_url = strip_secret_params(&ws_url);
 
-    // Track whether we have already tried the ws:// fallback (to avoid loops).
-    let mut ws_fallback_tried = false;
-
+    // Keep the configured scheme across every retry. A failed TLS handshake
+    // must never send the agent credential over a plaintext connection.
+    let connect_url = clean_url.as_str();
     let mut delay_secs: u64 = 2;
     loop {
-        let connect_url = if ws_fallback_tried {
-            // Already fell back to ws://, use it directly on subsequent attempts.
-            clean_url.replacen("wss://", "ws://", 1)
-        } else {
-            clean_url.clone()
-        };
-
         info!(url = %connect_url, "connecting to controller via WebSocket");
 
         // For plain ws:// connections, use connect_plain_with_keepalive
@@ -77,7 +70,7 @@ pub async fn run_ws_client(ws_url: String, secret: String, api_router: Router, a
                     continue;
                 }
             };
-            let origin = origin_from_ws_url(&connect_url);
+            let origin = origin_from_ws_url(connect_url);
             let request = ClientRequestBuilder::new(uri)
                 .with_header("Authorization", format!("Bearer {}", secret))
                 .with_header("User-Agent", BROWSER_UA)
@@ -100,25 +93,12 @@ pub async fn run_ws_client(ws_url: String, secret: String, api_router: Router, a
                     }
                 }
                 Err(e) => {
-                    let err_msg = e.to_string();
-                    if !ws_fallback_tried
-                        && clean_url.starts_with("wss://")
-                        && is_tls_layer_error(&err_msg)
-                    {
-                        warn!(
-                            error = %e,
-                            "wss:// failed with TLS error, falling back to ws:// (plain WebSocket)"
-                        );
-                        ws_fallback_tried = true;
-                        delay_secs = 1;
-                        continue;
-                    }
                     warn!(error = %e, delay_secs, "failed to connect to controller, retrying");
                 }
             }
-        } else {
+        } else if connect_url.starts_with("ws://") {
             // Plain ws:// with TCP keepalive configured
-            match connect_plain_with_keepalive(&connect_url, &secret).await {
+            match connect_plain_with_keepalive(connect_url, &secret).await {
                 Ok(ws_stream) => {
                     info!("WebSocket connected to controller");
                     delay_secs = 2;
@@ -135,28 +115,15 @@ pub async fn run_ws_client(ws_url: String, secret: String, api_router: Router, a
                     warn!(error = %e, delay_secs, "failed to connect to controller, retrying");
                 }
             }
+        } else {
+            warn!("controller URL must use ws:// or wss://");
+            return;
         }
         tokio::time::sleep(tokio::time::Duration::from_secs(delay_secs)).await;
         if delay_secs < 60 {
             delay_secs = (delay_secs * 2).min(60);
         }
     }
-}
-
-/// Check whether an error message indicates a TLS-layer failure (as opposed
-/// to an HTTP-level or application-level error).  When these patterns appear
-/// on a wss:// connection it usually means the server is plain HTTP — not TLS.
-fn is_tls_layer_error(err_msg: &str) -> bool {
-    let lower = err_msg.to_lowercase();
-    lower.contains("invalidcontenttype")
-        || lower.contains("corrupt message")
-        || lower.contains("tls")
-        || lower.contains("ssl")
-        || lower.contains("certificate")
-        || lower.contains("handshake")
-        || lower.contains("bad record mac")
-        || lower.contains("unknown protocol")
-        || lower.contains("peer misbehaving")
 }
 
 /// Strip sensitive query parameters (secret, agent_secret, token) from a URL.
@@ -344,4 +311,39 @@ async fn connect_plain_with_keepalive(
         .await
         .map_err(|e| format!("WebSocket handshake failed: {e}"))?;
     Ok(ws_stream)
+}
+
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn tls_failure_retries_with_tls() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("wss://{}/ws", listener.local_addr().unwrap());
+        let client = tokio::spawn(run_ws_client(
+            url,
+            "fixture".into(),
+            Router::new(),
+            "fixture".into(),
+        ));
+        let result = tokio::time::timeout(Duration::from_secs(8), async {
+            for _ in 0..2 {
+                let (mut peer, _) = listener.accept().await.unwrap();
+                let mut header = [0_u8; 3];
+                peer.read_exact(&mut header).await.unwrap();
+                assert_eq!(&header[..2], &[0x16, 0x03], "expected TLS ClientHello");
+                peer.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n")
+                    .await
+                    .unwrap();
+                peer.shutdown().await.unwrap();
+            }
+        })
+        .await;
+        client.abort();
+        result.expect("agent did not retry after a TLS failure");
+    }
 }

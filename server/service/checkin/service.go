@@ -379,7 +379,7 @@ func (s *Service) verifyCaptchaCode(userID, instanceID uint, code string) error 
 
 func (s *Service) verifyTurnstile(secretKey, token string) error {
 	if token == "" {
-		return fmt.Errorf("Turnstile token不能为空")
+		return fmt.Errorf("请提供 Turnstile 验证令牌")
 	}
 	return s.verifyThirdPartyCaptcha("https://challenges.cloudflare.com/turnstile/v0/siteverify", secretKey, token, "Turnstile")
 }
@@ -871,10 +871,6 @@ func (s *Service) calculateStreaksWithDB(db *gorm.DB, userID uint) (current, lon
 func (s *Service) GetStreakBonus(userID uint) int {
 	streak, _ := s.calculateStreaks(userID)
 	return streakBonusDays(streak)
-}
-
-func (s *Service) getStreakBonusForNextCheckin(userID uint) int {
-	return s.getStreakBonusForNextCheckinTx(global.GetDB(), userID)
 }
 
 func (s *Service) getStreakBonusForNextCheckinTx(db *gorm.DB, userID uint) int {

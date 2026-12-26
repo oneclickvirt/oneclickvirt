@@ -134,10 +134,6 @@ func runSFTPChunkCleanupLoop(ctx context.Context, interval time.Duration, ttl ti
 	}
 }
 
-func runSFTPChunkCleanupOnce(ttl time.Duration) {
-	runSFTPChunkCleanupOnceContext(context.Background(), ttl)
-}
-
 func runSFTPChunkCleanupOnceContext(ctx context.Context, ttl time.Duration) {
 	type cleanupSnapshot struct {
 		target SSHAccessTarget

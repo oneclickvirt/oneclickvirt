@@ -15,10 +15,10 @@ var telegramHTTPClient = &http.Client{Timeout: 10 * time.Second}
 // chatID is the numeric chat ID (string), botToken is the bot token.
 func SendTelegramMessage(botToken, chatID, text string) error {
 	if botToken == "" {
-		return fmt.Errorf("Telegram Bot Token未配置")
+		return fmt.Errorf("未配置 Telegram Bot Token")
 	}
 	if chatID == "" {
-		return fmt.Errorf("Telegram Chat ID为空")
+		return fmt.Errorf("未设置 Telegram Chat ID")
 	}
 
 	url := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", botToken)
@@ -35,13 +35,13 @@ func SendTelegramMessage(botToken, chatID, text string) error {
 
 	resp, err := telegramHTTPClient.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("Telegram API请求失败: %w", err)
+		return fmt.Errorf("调用 Telegram API 请求失败: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return fmt.Errorf("Telegram API返回错误 (HTTP %d): %s", resp.StatusCode, string(respBody))
+		return fmt.Errorf("调用 Telegram API 时收到错误 (HTTP %d): %s", resp.StatusCode, string(respBody))
 	}
 
 	var result struct {
@@ -52,7 +52,7 @@ func SendTelegramMessage(botToken, chatID, text string) error {
 		return fmt.Errorf("解析Telegram响应失败: %w", err)
 	}
 	if !result.OK {
-		return fmt.Errorf("Telegram API返回失败: %s", result.Description)
+		return fmt.Errorf("调用 Telegram API 失败: %s", result.Description)
 	}
 
 	return nil

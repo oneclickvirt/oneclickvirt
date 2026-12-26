@@ -120,7 +120,7 @@ func (i *IncusProvider) Connect(ctx context.Context, config provider.NodeConfig)
 			return fmt.Errorf("Incus执行规则为api_only，但未配置有效mTLS证书")
 		}
 		if err := i.probeAPIConnection(ctx); err != nil {
-			return fmt.Errorf("Incus API连接失败: %w", err)
+			return fmt.Errorf("当前 Incus API 连接失败: %w", err)
 		}
 		i.connected = true
 		i.apiHealthy = true
@@ -207,10 +207,10 @@ func (i *IncusProvider) ConnectAgent(executor utils.ShellExecutor, config provid
 	}
 	if strings.EqualFold(strings.TrimSpace(config.ExecutionRule), "api_only") {
 		if !i.hasAPIAccess() {
-			return fmt.Errorf("Incus Agent+api_only未配置有效mTLS证书")
+			return fmt.Errorf("当前 Incus Agent+api_only 未配置有效 mTLS 证书")
 		}
 		if err := i.probeAPIConnection(context.Background()); err != nil {
-			return fmt.Errorf("Incus Agent+api_only API连接失败: %w", err)
+			return fmt.Errorf("当前 Incus Agent+api_only API 连接失败: %w", err)
 		}
 		i.connected = true
 		i.apiHealthy = true
@@ -321,7 +321,7 @@ func (i *IncusProvider) EnsureConnection() error {
 		if err := i.probeAPIConnection(ctx); err != nil {
 			i.connected = false
 			i.apiHealthy = false
-			return fmt.Errorf("Incus API重连失败: %w", err)
+			return fmt.Errorf("当前 Incus API 重连失败: %w", err)
 		}
 		i.connected = true
 		i.apiHealthy = true
@@ -356,7 +356,7 @@ func (i *IncusProvider) EnsureConnection() error {
 func (i *IncusProvider) HealthCheck(ctx context.Context) (*health.HealthResult, error) {
 	if strings.EqualFold(strings.TrimSpace(i.config.ExecutionRule), "api_only") {
 		if i.healthChecker == nil {
-			return nil, fmt.Errorf("Incus API-only健康检查器未初始化")
+			return nil, fmt.Errorf("当前 Incus API-only 健康检查器未初始化")
 		}
 		result, err := i.healthChecker.CheckHealth(ctx)
 		if err == nil {
@@ -710,7 +710,7 @@ func (i *IncusProvider) createTLSConfig(certPath, keyPath string) (*tls.Config, 
 // ExecuteSSHCommand 执行SSH命令
 func (i *IncusProvider) ExecuteSSHCommand(ctx context.Context, command string) (string, error) {
 	if !i.connected || !i.sshClient.HasExecutor() {
-		return "", fmt.Errorf("Incus provider not connected")
+		return "", fmt.Errorf("not connected to the Incus provider")
 	}
 
 	global.APP_LOG.Debug("执行SSH命令",

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -37,17 +36,6 @@ func (p *ProxmoxProvider) getDownloadURL(originalURL string, useCDN bool) string
 // shellSingleQuote 将任意字符串安全包裹为 shell 单引号字面量。
 func shellSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
-}
-
-var safeProxmoxConfigValue = regexp.MustCompile(`^[A-Za-z0-9._:-]+$`)
-
-// shellConfigValue keeps the traditional compact command form for normal PVE
-// bridge/storage names while quoting unusual configured values safely.
-func shellConfigValue(value string) string {
-	if safeProxmoxConfigValue.MatchString(value) {
-		return value
-	}
-	return shellSingleQuote(value)
 }
 
 func (p *ProxmoxProvider) downloadRemoteFile(url, tmpPath, dstPath string, timeout time.Duration) (string, error) {

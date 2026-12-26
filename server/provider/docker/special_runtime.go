@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"oneclickvirt/global"
@@ -64,6 +64,7 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 	updateProgress(18, "准备特殊运行时镜像...")
 	networkFlags += " --label " + shellSingleQuote("oneclickvirt.create-token="+createOwner)
 
+	config.ContainerCreateToken = createOwner
 	switch specialImage.Kind {
 	case "windows":
 		err = d.createDockerWindowsRuntime(config, specialImage, networkFlags, updateProgress)
@@ -81,16 +82,16 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 	if err == nil {
 		err = d.connectDockerAdditionalNetworks(config.Name, networkSelection)
 	}
+	if err == nil {
+		updateProgress(96, "等待特殊运行时容器启动...")
+		err = d.waitContainerRunning(config.Name, 60*time.Second)
+	}
 	if err != nil {
 		diagnostics := d.collectCreateDiagnostics(config.Name)
+		if specialImage.Kind == "android" || specialImage.Kind == "android-emulator" || specialImage.Kind == "ios" {
+			d.rollbackMobileCreate(config, specialImage.Kind)
+		}
 		return true, fmt.Errorf("%w; diagnostics: %s", err, utils.TruncateString(strings.TrimSpace(diagnostics), 8000))
-	}
-
-	updateProgress(96, "等待特殊运行时容器启动...")
-	if err := d.waitContainerRunning(config.Name, 60*time.Second); err != nil {
-		global.APP_LOG.Warn("特殊运行时容器启动状态确认失败，继续执行后续处理",
-			zap.String("instance", utils.TruncateString(config.Name, 32)),
-			zap.Error(err))
 	}
 
 	if privateIP, err := d.getContainerPrivateIP(config.Name); err == nil && privateIP != "" {
@@ -115,6 +116,32 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 		zap.String("kind", specialImage.Kind),
 		zap.String("image", utils.TruncateString(specialImage.Image, 64)))
 	return true, nil
+}
+
+// Only roll back objects carrying this attempt's token. A failed docker run
+// can leave a created container behind even before it returns an ID.
+func (d *DockerProvider) rollbackMobileCreate(config provider.InstanceConfig, kind string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	owner := config.ContainerCreateToken
+	if owner == "" {
+		return
+	}
+	remove := func(name string) {
+		if err := utils.RemoveOwnedRuntimeContainer(ctx, d.sshClient, d.runtime.CLI, name, owner); err != nil {
+			global.APP_LOG.Warn("清理创建失败的移动实例容器未完成", zap.String("name", name), zap.Error(err))
+		}
+	}
+	if kind == "android" {
+		remove(androidWebContainerName(config.Name))
+	}
+	remove(config.Name)
+	if kind == "ios" || kind == "android-emulator" {
+		cmd := fmt.Sprintf("%s volume ls -q --filter %s --filter %s | xargs -r %s volume rm", d.runtime.CLI, shellSingleQuote("label=oneclickvirt.parent-instance="+config.Name), shellSingleQuote("label=oneclickvirt.create-token="+owner), d.runtime.CLI)
+		if _, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, cmd); err != nil {
+			global.APP_LOG.Warn("清理创建失败的移动实例数据卷未完成", zap.String("name", config.Name), zap.Error(err))
+		}
+	}
 }
 
 func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpecialRuntimeImage, bool) {
@@ -227,13 +254,21 @@ func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConf
 		return fmt.Errorf("未能启用 binder_linux: %w", err)
 	}
 	adbPort := selectMappedHostPort(config.Ports, 5555, 0)
+	webPort, release, err := d.reserveDockerLoopbackPort(config, 18000, adbPort)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// Bind the viewer on the guest's namespace. Docker keeps this binding
+	// stable across stop/start, even if the guest bridge address changes.
+	networkFlags += " --label oneclickvirt.web-console=redroid -p " + shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8000/tcp", webPort))
 	cmd := d.redroidCommand(config, image, networkFlags, adbPort)
 	updateProgress(80, "创建Android运行时容器...")
 	output, err := d.sshClient.ExecuteWithTimeout(cmd, 30*time.Minute)
 	if err != nil {
 		return fmt.Errorf("创建Android容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
 	}
-	if err := d.startAndroidWebConsole(config, image, adbPort); err != nil {
+	if err := d.startAndroidWebConsole(config, image, adbPort, webPort); err != nil {
 		return fmt.Errorf("安卓浏览器控制台启动失败: %w", err)
 	}
 	return nil
@@ -257,19 +292,16 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.Inst
 
 	volumeName := androidEmulatorDataVolumeName(config.Name)
 	volumeLabel := shellSingleQuote("oneclickvirt.parent-instance=" + config.Name)
-	createVolume := fmt.Sprintf("%s volume create --label %s %s", d.runtime.CLI, volumeLabel, shellSingleQuote(volumeName))
+	createVolume := fmt.Sprintf("%s volume create --label %s --label %s %s", d.runtime.CLI, volumeLabel, shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken), shellSingleQuote(volumeName))
 	if output, err := d.sshClient.ExecuteWithTimeout(createVolume, 30*time.Second); err != nil {
 		return fmt.Errorf("创建 Android 模拟器持久数据卷失败: %w; output: %s", err, utils.TruncateString(output, 800))
 	}
 
-	basePort := 30000
-	if parsed, parseErr := strconv.Atoi(strings.TrimSpace(config.Metadata["web_console_port_base"])); parseErr == nil && parsed >= 1024 && parsed <= 64000 {
-		basePort = parsed
-	}
-	webPort, err := d.allocateDockerLoopbackPort(basePort)
+	webPort, release, err := d.reserveDockerLoopbackPort(config, 30000, 0)
 	if err != nil {
 		return err
 	}
+	defer release()
 	device := strings.TrimSpace(config.Metadata["android_emulator_device"])
 	extraFlags := ""
 	if device == "" {
@@ -324,7 +356,7 @@ func androidWebContainerName(instanceName string) string {
 	return "ocv-viewer-" + strings.Trim(instanceName, "-")
 }
 
-func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, adbPort int) error {
+func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, adbPort, webPort int) error {
 	if strings.EqualFold(strings.TrimSpace(config.Metadata["disable_web_console"]), "true") {
 		return fmt.Errorf("已显式禁用 Android Web Console")
 	}
@@ -337,40 +369,19 @@ func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, 
 	}
 
 	containerName := androidWebContainerName(config.Name)
-	// A name collision must not remove an unrelated container.
-	inspectNetwork := fmt.Sprintf("%s inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}' %s", d.runtime.CLI, shellSingleQuote(config.Name))
-	networkOutput, err := d.sshClient.ExecuteWithTimeout(inspectNetwork, 30*time.Second)
-	if err != nil || strings.TrimSpace(networkOutput) == "" {
-		return fmt.Errorf("无法读取 Android 容器网络: %v; output: %s", err, utils.TruncateString(networkOutput, 800))
-	}
-	networkName := strings.Fields(networkOutput)[0]
-	inspectIP := fmt.Sprintf("%s inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' %s", d.runtime.CLI, shellSingleQuote(config.Name))
-	ipOutput, err := d.sshClient.ExecuteWithTimeout(inspectIP, 30*time.Second)
-	if err != nil || strings.TrimSpace(ipOutput) == "" {
-		return fmt.Errorf("无法读取 Android 容器内网地址: %v; output: %s", err, utils.TruncateString(ipOutput, 800))
-	}
-	androidIP := strings.Fields(ipOutput)[0]
-	if net.ParseIP(androidIP).To4() == nil {
-		return fmt.Errorf("容器内网 IPv4 地址不可用，无法启动 Android web 控制台")
-	}
-	basePort := 18000
-	if parsed, parseErr := strconv.Atoi(strings.TrimSpace(config.Metadata["web_console_port_base"])); parseErr == nil && parsed >= 1024 && parsed <= 64000 {
-		basePort = parsed
-	}
-	webPort, err := d.allocateDockerLoopbackPort(basePort)
-	if err != nil {
-		return err
-	}
+	// A viewer shares only the guest network namespace. A literal bridge
+	// IP in its command could silently connect to a different guest on reuse.
+	// Disable adb's emulator scan to avoid listing localhost:5555 twice.
 	parentLabel := shellSingleQuote("oneclickvirt.parent-instance=" + config.Name)
 	command := fmt.Sprintf(
-		"%s run -d --name %s --network %s --restart unless-stopped --label %s -p %s %s sh -lc %s",
+		"%s run -d --name %s --network %s --restart unless-stopped -e ADB_LOCAL_TRANSPORT_MAX_PORT=0 --label %s --label %s %s sh -lc %s",
 		d.runtime.CLI,
 		shellSingleQuote(containerName),
-		shellSingleQuote(networkName),
+		shellSingleQuote("container:"+config.Name),
 		parentLabel,
-		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8000/tcp", webPort)),
+		shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken),
 		shellSingleQuote(webImage),
-		shellSingleQuote(fmt.Sprintf("(for n in $(seq 1 90); do adb connect %s:5555 >/dev/null 2>&1; adb get-state 2>/dev/null | grep -qx device && exit 0; sleep 2; done) & exec npm start", androidIP)),
+		shellSingleQuote("(for n in $(seq 1 90); do adb connect 127.0.0.1:5555 >/dev/null 2>&1; adb get-state 2>/dev/null | grep -qx device && exit 0; sleep 2; done) & exec npm start"),
 	)
 	output, err := d.sshClient.ExecuteWithTimeout(command, 10*time.Minute)
 	if err != nil {
@@ -401,12 +412,21 @@ func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL stri
 		return fmt.Errorf("缺少有效 instance_id")
 	}
 	var instance providerModel.Instance
-	if err := global.GetDB().Select("id", "discovered_data").First(&instance, uint(instanceID)).Error; err != nil {
+	db := global.GetDB()
+	if db == nil {
+		return fmt.Errorf("数据库暂时不可用")
+	}
+	if err := db.Select("id", "discovered_data").First(&instance, uint(instanceID)).Error; err != nil {
 		return err
 	}
 	root := make(map[string]interface{})
 	if strings.TrimSpace(instance.DiscoveredData) != "" {
-		_ = json.Unmarshal([]byte(instance.DiscoveredData), &root)
+		if err := json.Unmarshal([]byte(instance.DiscoveredData), &root); err != nil {
+			return fmt.Errorf("读取控制台元数据失败: %w", err)
+		}
+		if root == nil {
+			root = make(map[string]interface{})
+		}
 	}
 	console := make(map[string]interface{})
 	if existing, ok := root["console"].(map[string]interface{}); ok {
@@ -427,7 +447,14 @@ func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL stri
 	if err != nil {
 		return err
 	}
-	return global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", uint(instanceID)).Update("discovered_data", string(data)).Error
+	result := db.Model(&providerModel.Instance{}).Where("id = ?", uint(instanceID)).Update("discovered_data", string(data))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return fmt.Errorf("保存控制台元数据时实例已不存在")
+	}
+	return nil
 }
 
 func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
@@ -438,7 +465,7 @@ func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, 
 
 	volumeName := idroidDataVolumeName(config.Name)
 	volumeLabel := shellSingleQuote("oneclickvirt.parent-instance=" + config.Name)
-	createVolume := fmt.Sprintf("%s volume create --label %s %s", d.runtime.CLI, volumeLabel, shellSingleQuote(volumeName))
+	createVolume := fmt.Sprintf("%s volume create --label %s --label %s %s", d.runtime.CLI, volumeLabel, shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken), shellSingleQuote(volumeName))
 	if output, err := d.sshClient.ExecuteWithTimeout(createVolume, 30*time.Second); err != nil {
 		return fmt.Errorf("创建 iDroid 持久数据卷失败: %w; output: %s", err, utils.TruncateString(output, 800))
 	}
@@ -452,14 +479,11 @@ func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, 
 		return fmt.Errorf("iDroid 需要至少 40GB 可用 Docker 存储空间: %w; output: %s", err, utils.TruncateString(output, 800))
 	}
 
-	basePort := 28000
-	if parsed, parseErr := strconv.Atoi(strings.TrimSpace(config.Metadata["web_console_port_base"])); parseErr == nil && parsed >= 1024 && parsed <= 64000 {
-		basePort = parsed
-	}
-	webPort, err := d.allocateDockerLoopbackPort(basePort)
+	webPort, release, err := d.reserveDockerLoopbackPort(config, 28000, 0)
 	if err != nil {
 		return err
 	}
+	defer release()
 	containerName := shellSingleQuote(config.Name)
 	command := fmt.Sprintf(
 		"%s run -d --name %s%s --platform linux/arm64 --security-opt seccomp=unconfined --label %s%s -p %s -v %s:/data -e IDROID_PANEL_BIND=0.0.0.0 -e IDROID_WEB_PORT=8080 %s",
@@ -488,24 +512,58 @@ func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, 
 	return nil
 }
 
-func (d *DockerProvider) allocateDockerLoopbackPort(basePort int) (int, error) {
-	if basePort < 1024 || basePort > 65000 {
-		return 0, fmt.Errorf("web 控制台端口范围无效: %d", basePort)
+// In-flight reservations close the time gap between a remote probe and
+// docker run. Stopped guests still own their configured ports on next start.
+type viewerPortKey struct {
+	providerID uint
+	port       int
+}
+
+var viewerPorts [64]struct {
+	sync.Mutex
+	pending map[viewerPortKey]bool
+}
+
+func (d *DockerProvider) reserveDockerLoopbackPort(config provider.InstanceConfig, basePort, excluded int) (int, func(), error) {
+	if parsed, err := strconv.Atoi(strings.TrimSpace(config.Metadata["web_console_port_base"])); err == nil && parsed >= 1024 && parsed <= 64000 {
+		basePort = parsed
 	}
-	command := fmt.Sprintf(
-		"for p in $(seq %d %d); do if ! (ss -ltn 2>/dev/null || true) | awk '{print $4}' | grep -Eq \":${p}$\"; then echo $p; break; fi; done",
-		basePort,
-		webConsolePortRangeEnd(basePort),
-	)
+	// Serialize the snapshot with releases on this node, so a delayed response
+	// cannot forget a port that finished binding while the probe was in flight.
+	ports := &viewerPorts[d.config.ID%uint(len(viewerPorts))]
+	ports.Lock()
+	defer ports.Unlock()
+	if ports.pending == nil {
+		ports.pending = make(map[viewerPortKey]bool)
+	}
+	command := fmt.Sprintf(`ids=$(%[1]s ps -aq) || exit 1
+if [ -n "$ids" ]; then
+  %[1]s inspect -f '{{range .HostConfig.PortBindings}}{{range .}}{{println .HostPort}}{{end}}{{end}}' $ids || exit 1
+fi
+if command -v ss >/dev/null 2>&1; then ss -Hltn | awk '{sub(/^.*:/,"",$4); print $4}'; fi`, d.runtime.CLI)
 	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Second)
 	if err != nil {
-		return 0, fmt.Errorf("分配 Web Console 端口失败: %w", err)
+		return 0, nil, fmt.Errorf("分配 Web Console 端口失败: %w", err)
 	}
-	port, err := strconv.Atoi(strings.TrimSpace(output))
-	if err != nil || port < 1 || port > 65535 {
-		return 0, fmt.Errorf("没有可用的 Web Console 端口: %q", utils.TruncateString(output, 100))
+	used := map[int]bool{excluded: true}
+	for _, field := range strings.Fields(utils.StripTerminalCSI(output)) {
+		if port, e := strconv.Atoi(field); e == nil {
+			used[port] = true
+		}
 	}
-	return port, nil
+	for port := basePort; port <= webConsolePortRangeEnd(basePort); port++ {
+		key := viewerPortKey{d.config.ID, port}
+		if used[port] || ports.pending[key] {
+			continue
+		}
+		ports.pending[key] = true
+		return port, func() {
+			ports.Lock()
+			delete(ports.pending, key)
+			ports.Unlock()
+		}, nil
+	}
+	return 0, nil, fmt.Errorf("没有可用的 Web Console 端口")
 }
 
 func idroidDataVolumeName(instanceName string) string {

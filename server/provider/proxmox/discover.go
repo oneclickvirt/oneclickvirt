@@ -253,7 +253,7 @@ func (p *ProxmoxProvider) fetchRecoveryResourceNetworksBatch(
 		return fmt.Errorf("解析Proxmox恢复批量网络响应失败: %w", err)
 	}
 	if len(payload.Data) != len(commandIndexes) {
-		return fmt.Errorf("Proxmox恢复批量网络响应数量异常: got %d want %d", len(payload.Data), len(commandIndexes))
+		return fmt.Errorf("查询 Proxmox 恢复批量网络响应数量异常: got %d want %d", len(payload.Data), len(commandIndexes))
 	}
 	for commandIndex, result := range payload.Data {
 		if result.Status < http.StatusOK || result.Status >= http.StatusMultipleChoices || len(result.Data) == 0 {
@@ -522,7 +522,7 @@ func (p *ProxmoxProvider) fetchAPIResourceDescriptionsBatch(
 		return nil, indexes, fmt.Errorf("解析Proxmox批量元数据响应失败: %w", err)
 	}
 	if len(payload.Data) != len(commandIndexes) {
-		return nil, indexes, fmt.Errorf("Proxmox批量元数据响应数量异常: got %d want %d", len(payload.Data), len(commandIndexes))
+		return nil, indexes, fmt.Errorf("查询 Proxmox 批量元数据响应数量异常: got %d want %d", len(payload.Data), len(commandIndexes))
 	}
 
 	descriptions := make(map[int]string, len(commandIndexes))
@@ -707,38 +707,6 @@ func (p *ProxmoxProvider) enrichDiscoveredInstances(ctx context.Context, instanc
 	return instances
 }
 
-func (p *ProxmoxProvider) parseVMsResponse(respData []byte, nodeName string) ([]provider.DiscoveredInstance, error) {
-	var payload struct {
-		Data []proxmoxDiscoveredResource `json:"data"`
-	}
-	if err := json.Unmarshal(respData, &payload); err != nil {
-		return nil, err
-	}
-	for index := range payload.Data {
-		payload.Data[index].Type = "qemu"
-		if payload.Data[index].Node == "" {
-			payload.Data[index].Node = nodeName
-		}
-	}
-	return p.convertDiscoveredResources(payload.Data)
-}
-
-func (p *ProxmoxProvider) parseLXCsResponse(respData []byte, nodeName string) ([]provider.DiscoveredInstance, error) {
-	var payload struct {
-		Data []proxmoxDiscoveredResource `json:"data"`
-	}
-	if err := json.Unmarshal(respData, &payload); err != nil {
-		return nil, err
-	}
-	for index := range payload.Data {
-		payload.Data[index].Type = "lxc"
-		if payload.Data[index].Node == "" {
-			payload.Data[index].Node = nodeName
-		}
-	}
-	return p.convertDiscoveredResources(payload.Data)
-}
-
 func (p *ProxmoxProvider) parseResourcesJSON(jsonOutput string) ([]provider.DiscoveredInstance, error) {
 	resources, err := parseProxmoxResourcesJSON(jsonOutput)
 	if err != nil {
@@ -762,11 +730,11 @@ func parseProxmoxResourceEnvelope(data []byte) ([]proxmoxDiscoveredResource, err
 	}
 	rawData, exists := envelope["data"]
 	if !exists || len(bytes.TrimSpace(rawData)) == 0 || bytes.Equal(bytes.TrimSpace(rawData), []byte("null")) {
-		return nil, fmt.Errorf("Proxmox API响应缺少data数组")
+		return nil, fmt.Errorf("当前 Proxmox API 响应缺少data数组")
 	}
 	var resources []proxmoxDiscoveredResource
 	if err := json.Unmarshal(rawData, &resources); err != nil {
-		return nil, fmt.Errorf("Proxmox API data必须是数组: %w", err)
+		return nil, fmt.Errorf("当前 Proxmox API data必须是数组: %w", err)
 	}
 	return resources, nil
 }
@@ -787,20 +755,20 @@ func (p *ProxmoxProvider) convertDiscoveredResources(resources []proxmoxDiscover
 	for _, resource := range resources {
 		isTemplate, err := parseProxmoxTemplateFlag(resource.Template)
 		if err != nil {
-			return nil, fmt.Errorf("Proxmox资源 %q: %w", resource.ID, err)
+			return nil, fmt.Errorf("查询 Proxmox 资源 %q: %w", resource.ID, err)
 		}
 		if isTemplate {
 			continue
 		}
 
 		if resource.Type != "qemu" && resource.Type != "vm" && resource.Type != "lxc" {
-			return nil, fmt.Errorf("Proxmox资源 %q 包含未知实例类型 %q", resource.ID, resource.Type)
+			return nil, fmt.Errorf("查询 Proxmox 资源 %q 包含未知实例类型 %q", resource.ID, resource.Type)
 		}
 		instanceType := p.mapProxmoxType(resource.Type)
 
 		remoteID := strconv.FormatInt(resource.VMID, 10)
 		if resource.VMID <= 0 {
-			return nil, fmt.Errorf("Proxmox资源 %q 缺少有效vmid", resource.ID)
+			return nil, fmt.Errorf("查询 Proxmox 资源 %q 缺少有效vmid", resource.ID)
 		}
 		name := strings.TrimSpace(resource.Name)
 		if name == "" {
@@ -890,7 +858,7 @@ func (p *ProxmoxProvider) makeAPIRequest(ctx context.Context, method, url string
 
 	resp, err := p.apiClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Proxmox API请求失败: %w", err)
+		return nil, fmt.Errorf("当前 Proxmox API 请求失败: %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -899,10 +867,10 @@ func (p *ProxmoxProvider) makeAPIRequest(ctx context.Context, method, url string
 		return nil, fmt.Errorf("读取Proxmox API响应失败: %w", err)
 	}
 	if len(data) > maxProxmoxDiscoveryResponseSize {
-		return nil, fmt.Errorf("Proxmox API响应超过%d字节限制", maxProxmoxDiscoveryResponseSize)
+		return nil, fmt.Errorf("当前 Proxmox API 响应超过%d字节限制", maxProxmoxDiscoveryResponseSize)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Errorf("Proxmox API返回HTTP %d: %s", resp.StatusCode, utils.TruncateString(strings.TrimSpace(string(data)), 500))
+		return nil, fmt.Errorf("当前 Proxmox API 返回 HTTP %d: %s", resp.StatusCode, utils.TruncateString(strings.TrimSpace(string(data)), 500))
 	}
 	return data, nil
 }

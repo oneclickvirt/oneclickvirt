@@ -49,7 +49,7 @@ func validateReplacedEgressState(response *EgressStateResponse, profileCount, bi
 		return fmt.Errorf("Agent未返回出口状态替换结果")
 	}
 	if response.ProfileCount != profileCount || response.BindingCount != bindingCount {
-		return fmt.Errorf("Agent出口状态数量不一致: profiles=%d/%d bindings=%d/%d",
+		return fmt.Errorf("节点 Agent 出口状态数量不一致: profiles=%d/%d bindings=%d/%d",
 			response.ProfileCount, profileCount, response.BindingCount, bindingCount)
 	}
 	if apply && (!response.Reconcile.Applied || len(response.Reconcile.Errors) > 0) {

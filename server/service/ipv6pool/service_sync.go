@@ -183,7 +183,7 @@ func (s *Service) SetIPv6PoolContext(ctx context.Context, providerID uint, text 
 			return fmt.Errorf("锁定Provider IPv6地址池失败: %w", err)
 		}
 		if RequiresRoutedStaticIPv6(lockedProvider.Type) {
-			return fmt.Errorf("Provider类型 %s 仅支持由IPv6隧道自动管理的路由前缀，不能手工配置静态IPv6地址池", lockedProvider.Type)
+			return fmt.Errorf("节点类型 %s 仅支持由IPv6隧道自动管理的路由前缀，不能手工配置静态IPv6地址池", lockedProvider.Type)
 		}
 		var existing []providerModel.ProviderIPv6Pool
 		if err := tx.Unscoped().Where("provider_id = ? AND parent_id IS NULL", providerID).Find(&existing).Error; err != nil {
@@ -270,7 +270,7 @@ func (s *Service) SyncProviderFile(ctx context.Context, providerID uint, pathOve
 		return result, fmt.Errorf("读取Provider IPv6文件配置失败: %w", err)
 	}
 	if RequiresRoutedStaticIPv6(dbProvider.Type) {
-		return result, fmt.Errorf("Provider类型 %s 仅支持由IPv6隧道自动管理的路由前缀，不能同步节点静态IPv6地址文件", dbProvider.Type)
+		return result, fmt.Errorf("节点类型 %s 仅支持由IPv6隧道自动管理的路由前缀，不能同步节点静态IPv6地址文件", dbProvider.Type)
 	}
 	rawPath := dbProvider.IPv6AddressFilePath
 	if len(pathOverride) > 0 {

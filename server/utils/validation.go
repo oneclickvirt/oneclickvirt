@@ -6,6 +6,11 @@ import (
 	"strings"
 )
 
+var (
+	lxdNamePattern       = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$`)
+	containerNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
+)
+
 // IsValidLXDInstanceName 检查LXD/Incus实例名称是否有效
 // LXD/Incus实例名称规则：
 // - 长度不超过63个字符
@@ -22,9 +27,7 @@ func IsValidLXDInstanceName(name string) bool {
 	}
 
 	// 使用正则表达式验证格式
-	pattern := `^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$`
-	matched, err := regexp.MatchString(pattern, name)
-	if err != nil || !matched {
+	if !lxdNamePattern.MatchString(name) {
 		return false
 	}
 
@@ -40,9 +43,7 @@ func IsValidContainerRuntimeName(name string) bool {
 	if name == "" || len(name) > 128 {
 		return false
 	}
-	pattern := `^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`
-	matched, err := regexp.MatchString(pattern, name)
-	return err == nil && matched
+	return containerNamePattern.MatchString(name)
 }
 
 // IsNumeric 检查字符串是否为纯数字

@@ -181,7 +181,7 @@ func (s *Service) sendPasswordByTelegram(telegram, username, newPassword string)
 		return errors.New("Telegram通知服务未启用")
 	}
 	if config.TelegramBotToken == "" {
-		return errors.New("Telegram Bot Token未配置")
+		return errors.New("未配置 Telegram Bot Token")
 	}
 
 	global.APP_LOG.Debug("发送新密码到Telegram",

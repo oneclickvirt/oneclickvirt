@@ -149,17 +149,6 @@ func resolveProxmoxConsoleRuntime(inst providerModel.Instance, p providerModel.P
 	return runtime, nil
 }
 
-// resolveProxmoxConsoleRuntimeID is retained for callers that only need the
-// identifier. New capability code must use resolveProxmoxConsoleRuntime so it
-// cannot lose the observed resource type.
-func resolveProxmoxConsoleRuntimeID(inst providerModel.Instance, p providerModel.Provider) (string, error) {
-	runtime, err := resolveProxmoxConsoleRuntime(inst, p)
-	if err != nil {
-		return "", err
-	}
-	return runtime.ID, nil
-}
-
 func lookupProxmoxConsoleRuntime(inst providerModel.Instance, p providerModel.Provider) (proxmoxConsoleRuntime, error) {
 	executor, cleanup, err := newConsoleExecutor(p)
 	if err != nil {

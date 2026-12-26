@@ -386,10 +386,6 @@ func (cs *CertService) executeScriptViaSFTP(provider *provider.Provider, script,
 	return nil
 }
 
-func (cs *CertService) executeScriptViaSFTPWithStream(provider *provider.Provider, script, filename string, outputChan chan<- string) error {
-	return cs.executeScriptViaSFTPWithStreamContext(context.Background(), provider, script, filename, outputChan)
-}
-
 func (cs *CertService) executeScriptViaSFTPWithStreamContext(ctx context.Context, provider *provider.Provider, script, filename string, outputChan chan<- string) error {
 	if err := checkConfigContext(ctx); err != nil {
 		return err

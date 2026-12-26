@@ -190,7 +190,7 @@ func (p *ProxmoxProvider) Connect(ctx context.Context, config provider.NodeConfi
 			return fmt.Errorf("Proxmox执行规则为api_only，但未配置有效API Token")
 		}
 		if err := p.probeAPIConnection(ctx); err != nil {
-			return fmt.Errorf("Proxmox API连接失败: %w", err)
+			return fmt.Errorf("当前 Proxmox API 连接失败: %w", err)
 		}
 		p.connected = true
 		p.apiHealthy = true
@@ -344,10 +344,10 @@ func (p *ProxmoxProvider) ConnectAgent(executor utils.ShellExecutor, config prov
 		// the configured API token exclusively and perform no asynchronous shell
 		// probes during connection.
 		if !p.hasAPIAccess() {
-			return fmt.Errorf("Proxmox Agent+api_only未配置有效API Token")
+			return fmt.Errorf("当前 Proxmox Agent+api_only 未配置有效 API Token")
 		}
 		if err := p.probeAPIConnection(context.Background()); err != nil {
-			return fmt.Errorf("Proxmox Agent+api_only API连接失败: %w", err)
+			return fmt.Errorf("当前 Proxmox Agent+api_only API 连接失败: %w", err)
 		}
 		p.connected = true
 		p.apiHealthy = true
@@ -443,7 +443,7 @@ func (p *ProxmoxProvider) configureAPITLS(config provider.NodeConfig) error {
 			roots = x509.NewCertPool()
 		}
 		if !roots.AppendCertsFromPEM(caPEM) {
-			return fmt.Errorf("Proxmox API CA证书不包含有效PEM证书")
+			return fmt.Errorf("当前 Proxmox API CA 证书不包含有效 PEM 证书")
 		}
 		tlsConfig.RootCAs = roots
 	}
@@ -498,7 +498,7 @@ func (p *ProxmoxProvider) EnsureConnection() error {
 		if err := p.probeAPIConnection(ctx); err != nil {
 			p.connected = false
 			p.apiHealthy = false
-			return fmt.Errorf("Proxmox API重连失败: %w", err)
+			return fmt.Errorf("当前 Proxmox API 重连失败: %w", err)
 		}
 		p.connected = true
 		p.apiHealthy = true
@@ -533,7 +533,7 @@ func (p *ProxmoxProvider) EnsureConnection() error {
 func (p *ProxmoxProvider) HealthCheck(ctx context.Context) (*health.HealthResult, error) {
 	if strings.EqualFold(strings.TrimSpace(p.config.ExecutionRule), "api_only") {
 		if p.healthChecker == nil {
-			return nil, fmt.Errorf("Proxmox API-only健康检查器未初始化")
+			return nil, fmt.Errorf("当前 Proxmox API-only 健康检查器未初始化")
 		}
 		result, err := p.healthChecker.CheckHealth(ctx)
 		if err == nil {
@@ -721,7 +721,7 @@ func (p *ProxmoxProvider) setNodeName(node string) {
 // ExecuteSSHCommand 执行SSH命令
 func (p *ProxmoxProvider) ExecuteSSHCommand(ctx context.Context, command string) (string, error) {
 	if !p.connected || !p.sshClient.HasExecutor() {
-		return "", fmt.Errorf("Proxmox provider not connected")
+		return "", fmt.Errorf("not connected to the Proxmox provider")
 	}
 
 	global.APP_LOG.Debug("执行SSH命令",

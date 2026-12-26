@@ -785,14 +785,3 @@ func expandProtocol(protocol string) []string {
 		return []string{protocol}
 	}
 }
-
-func parseHandles(output string) []string {
-	var handles []string
-	for _, line := range strings.Split(strings.TrimSpace(output), "\n") {
-		h := strings.TrimSpace(line)
-		if h != "" {
-			handles = append(handles, h)
-		}
-	}
-	return handles
-}

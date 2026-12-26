@@ -153,7 +153,7 @@ func (phc *ProviderHealthChecker) CheckProviderHealthWithAuthConfigAndRuleAndPas
 			config.APIEnabled = true
 		default:
 			config.APIEnabled = false
-			return "N/A", "offline", "", fmt.Errorf("Provider类型 %s 不支持api_only健康检查", localProviderType)
+			return "N/A", "offline", "", fmt.Errorf("节点类型 %s 不支持api_only健康检查", localProviderType)
 		}
 	case "ssh_only":
 		config.APIEnabled = false

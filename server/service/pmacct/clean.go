@@ -86,14 +86,6 @@ func (s *Service) CleanupPmacctDataWithContext(ctx context.Context, instanceID u
 	})
 }
 
-// cleanupPmacctOnHost 在宿主机上清理 pmacct 服务和配置文件
-// 删除systemd服务、配置目录、SQLite数据库、pipe文件等
-func (s *Service) cleanupPmacctOnHost(instanceID uint, providerID uint) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	return s.cleanupPmacctOnHostWithContext(ctx, instanceID, providerID)
-}
-
 // cleanupPmacctOnHostWithContext 在宿主机上清理 pmacct 服务和配置文件（支持自定义上下文）
 // 删除systemd服务、配置目录、SQLite数据库、pipe文件等
 func (s *Service) cleanupPmacctOnHostWithContext(ctx context.Context, instanceID uint, providerID uint) error {

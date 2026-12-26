@@ -287,7 +287,7 @@ func (ps *ProviderService) loadProviderWithOptionsLocked(ctx context.Context, db
 		// 对于支持 Agent 模式的 Provider（如 Docker/Podman/Containerd），
 		// 注入基于 AgentHub WebSocket 的执行器代替 SSH。
 		if AgentExecutorFactory == nil {
-			return fmt.Errorf("Agent executor factory is unavailable for provider %d", dbProvider.ID)
+			return fmt.Errorf("agent executor factory is unavailable for provider %d", dbProvider.ID)
 		}
 		ac, ok := prov.(AgentConnector)
 		if !ok {
@@ -295,7 +295,7 @@ func (ps *ProviderService) loadProviderWithOptionsLocked(ctx context.Context, db
 		}
 		executor := AgentExecutorFactory(dbProvider.ID)
 		if executor == nil {
-			return fmt.Errorf("Agent executor is unavailable for provider %d", dbProvider.ID)
+			return fmt.Errorf("agent executor is unavailable for provider %d", dbProvider.ID)
 		}
 		if err := ac.ConnectAgent(executor, config); err != nil {
 			return fmt.Errorf("connect provider through Agent: %w", err)
@@ -475,13 +475,6 @@ func (ps *ProviderService) providerOperationMutex(providerID uint) *sync.Mutex {
 	return value.(*sync.Mutex)
 }
 
-// removeProviderLocked removes the map entry before performing remote cleanup.
-// The caller holds only the provider-scoped operation lock, so a slow
-// Disconnect cannot stall unrelated Provider lookups or reloads.
-func (ps *ProviderService) removeProviderLocked(providerID uint) {
-	ps.removeProviderLockedContext(context.Background(), providerID)
-}
-
 func (ps *ProviderService) removeProviderLockedContext(ctx context.Context, providerID uint) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -561,7 +554,7 @@ func (ps *ProviderService) SetInstancePassword(ctx context.Context, providerID u
 				zap.Uint("id", dbProvider.ID),
 				zap.String("name", dbProvider.Name),
 				zap.Error(err))
-			return fmt.Errorf("Provider ID %d 连接失败: %v", dbProvider.ID, err)
+			return fmt.Errorf("节点 ID %d 连接失败: %v", dbProvider.ID, err)
 		}
 
 		// 重新获取Provider实例
@@ -570,7 +563,7 @@ func (ps *ProviderService) SetInstancePassword(ctx context.Context, providerID u
 		ps.mutex.RUnlock()
 
 		if !exists {
-			return fmt.Errorf("Provider ID %d 连接后仍然不可用", dbProvider.ID)
+			return fmt.Errorf("节点 ID %d 连接后仍然不可用", dbProvider.ID)
 		}
 	}
 
@@ -606,7 +599,7 @@ func (ps *ProviderService) ResetInstancePassword(ctx context.Context, providerID
 				zap.Uint("id", dbProvider.ID),
 				zap.String("name", dbProvider.Name),
 				zap.Error(err))
-			return "", fmt.Errorf("Provider ID %d 连接失败: %v", dbProvider.ID, err)
+			return "", fmt.Errorf("节点 ID %d 连接失败: %v", dbProvider.ID, err)
 		}
 
 		// 重新获取Provider实例
@@ -615,7 +608,7 @@ func (ps *ProviderService) ResetInstancePassword(ctx context.Context, providerID
 		ps.mutex.RUnlock()
 
 		if !exists {
-			return "", fmt.Errorf("Provider ID %d 连接后仍然不可用", dbProvider.ID)
+			return "", fmt.Errorf("节点 ID %d 连接后仍然不可用", dbProvider.ID)
 		}
 	}
 

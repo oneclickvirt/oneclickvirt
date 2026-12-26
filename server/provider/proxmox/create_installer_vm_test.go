@@ -26,12 +26,18 @@ func TestMacOSInstallerBootOrderAndMachine(t *testing.T) {
 			t.Fatalf("missing %s in %s", part, flags)
 		}
 	}
-	if !strings.Contains(installerBootCommand(101, true), "'order=ide0;ide1;sata0'") || !strings.Contains(installerBootCommand(101, false), "'order=ide2;sata0'") {
+	if !strings.Contains(installerBootCommand(101, true), "'order=sata1;sata2;sata0'") || !strings.Contains(installerBootCommand(101, false), "'order=ide2;sata0'") {
 		t.Fatal("wrong firmware boot order")
 	}
-	media := macOSInstallerMediaCommand(101, "sonoma.iso")
-	if !strings.Contains(media, "ide0 'local:iso/ocv-opencore-9577a0ec.iso,media=cdrom") || !strings.Contains(media, "ide1 'local:iso/sonoma.iso,media=cdrom") {
-		t.Fatalf("installer ISO was not mounted as CD-ROM: %s", media)
+	media, err := macOSInstallerMediaCommand(101, "local-lvm", "/var/lib/vz/template/iso/sonoma.iso")
+	if err != nil || !strings.Contains(media, "--sata1 'local-lvm:0,import-from="+openCorePath+"'") || strings.Contains(media, "cache=unsafe") ||
+		!strings.Contains(media, "local:iso/sonoma.iso,media=cdrom") || !strings.Contains(media, "local-lvm:0,import-from=/var/lib/vz/template/iso/sonoma.iso") {
+		t.Fatalf("unexpected disk import: %s (%v)", media, err)
+	}
+	for _, path := range []string{"/root/other.iso", "/var/lib/vz/template/iso/../bad.iso", "/var/lib/vz/template/iso/mac,cache=unsafe.iso"} {
+		if _, err := macOSInstallerMediaCommand(101, "local-lvm", path); err == nil {
+			t.Fatalf("unsafe import path accepted: %q", path)
+		}
 	}
 	if len(openCoreDigest) != 64 || !strings.HasSuffix(openCoreURL, "/EFI/opencore.iso") {
 		t.Fatal("invalid EFI source pin")

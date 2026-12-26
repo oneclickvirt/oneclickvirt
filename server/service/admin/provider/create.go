@@ -95,7 +95,7 @@ func (s *Service) CreateProvider(req admin.CreateProviderRequest, ownerAdminID u
 	if existingNameCount > 0 {
 		global.APP_LOG.Warn("Provider创建失败：名称已存在",
 			zap.String("name", utils.TruncateString(req.Name, 32)))
-		return nil, fmt.Errorf("Provider名称 '%s' 已存在，请使用其他名称", req.Name)
+		return nil, fmt.Errorf("节点名称 '%s' 已存在，请使用其他名称", req.Name)
 	}
 
 	normalizedEndpoint, normalizedSSHPort := normalizeProviderEndpointAndPort(req.Endpoint, req.SSHPort)

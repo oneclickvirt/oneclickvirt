@@ -34,7 +34,7 @@ func validateProviderIPv6Network(providerType, networkType string) error {
 	if !utils.NetworkTypeHasIPv6(networkType) || ipv6PoolService.SupportsStaticIPv6(providerType) {
 		return nil
 	}
-	return fmt.Errorf("Provider类型 %s 当前不支持实例IPv6网络配置；请选择支持静态IPv6分配的节点类型或改用IPv4网络类型", providerType)
+	return fmt.Errorf("节点类型 %s 当前不支持实例IPv6网络配置；请选择支持静态IPv6分配的节点类型或改用IPv4网络类型", providerType)
 }
 
 func usesControllerIPv6Pool(providerType, networkType, ipv6PortMappingMethod string) bool {
@@ -82,14 +82,14 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 	// 可用性口径：标准节点看 active/partial，agent 节点仅看在线状态
 	var dbProvider providerModel.Provider
 	if err := global.GetDB().Where("id = ?", instance.ProviderID).First(&dbProvider).Error; err != nil {
-		err := fmt.Errorf("Provider ID %d 不存在或不可用", instance.ProviderID)
+		err := fmt.Errorf("节点 ID %d 不存在或不可用", instance.ProviderID)
 		global.APP_LOG.Error("Provider不存在", zap.Uint("taskId", task.ID), zap.Uint("providerId", instance.ProviderID), zap.Error(err))
 		return err
 	}
 	providerAvailable := (dbProvider.ConnectionType == "agent" && dbProvider.AgentStatus == "online") ||
 		(dbProvider.ConnectionType != "agent" && (dbProvider.Status == "active" || dbProvider.Status == "partial"))
 	if !providerAvailable {
-		err := fmt.Errorf("Provider ID %d 不存在或不可用", instance.ProviderID)
+		err := fmt.Errorf("节点 ID %d 不存在或不可用", instance.ProviderID)
 		global.APP_LOG.Error("Provider不可用", zap.Uint("taskId", task.ID), zap.Uint("providerId", instance.ProviderID), zap.Error(err))
 		return err
 	}
@@ -128,13 +128,13 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 
 	// 检查Provider是否过期或冻结
 	if localProviderIsFrozen {
-		err := fmt.Errorf("Provider ID %d 已被冻结", localProviderID)
+		err := fmt.Errorf("节点 ID %d 已被冻结", localProviderID)
 		global.APP_LOG.Error("Provider已冻结", zap.Uint("taskId", task.ID), zap.Uint("providerId", localProviderID))
 		return err
 	}
 
 	if localProviderExpiresAt != nil && localProviderExpiresAt.Before(time.Now()) {
-		err := fmt.Errorf("Provider ID %d 已过期", localProviderID)
+		err := fmt.Errorf("节点 ID %d 已过期", localProviderID)
 		global.APP_LOG.Error("Provider已过期", zap.Uint("taskId", task.ID), zap.Uint("providerId", localProviderID), zap.Time("expiresAt", *localProviderExpiresAt))
 		return err
 	}
@@ -161,7 +161,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 					zap.Uint("providerId", localProviderID),
 					zap.String("name", localProviderName),
 					zap.Error(loadErr))
-				return fmt.Errorf("Provider ID %d 连接失败: %v", localProviderID, loadErr)
+				return fmt.Errorf("节点 ID %d 连接失败: %v", localProviderID, loadErr)
 			}
 		}
 
@@ -198,7 +198,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 			}
 		}
 		if !exists || !providerService.ProviderConnectionModeMatches(providerInstance, dbProvider) || !providerInstance.IsConnected() {
-			err := fmt.Errorf("Provider ID %d 连接后仍然不可用", localProviderID)
+			err := fmt.Errorf("节点 ID %d 连接后仍然不可用", localProviderID)
 			global.APP_LOG.Error("Provider连接后仍然不可用",
 				zap.Uint("taskId", task.ID),
 				zap.Uint("providerId", localProviderID),
@@ -506,10 +506,10 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 			return fmt.Errorf("Incus/LXD NAT IPv4 + 独立IPv6的native模式需要已配置且可用的IPv6地址池或节点地址文件")
 		}
 		if ipv6PoolService.RequiresRoutedStaticIPv6(localProviderType) && !hasConfiguredPool {
-			return fmt.Errorf("Provider类型 %s 的IPv6网络必须使用已启用的IPv6隧道路由地址池；请先在节点IPv6隧道面板创建并启用路由前缀", localProviderType)
+			return fmt.Errorf("节点类型 %s 的IPv6网络必须使用已启用的IPv6隧道路由地址池；请先在节点IPv6隧道面板创建并启用路由前缀", localProviderType)
 		}
 		if hasConfiguredPool && !ipv6PoolService.SupportsStaticIPv6(localProviderType) {
-			return fmt.Errorf("Provider类型 %s 当前网络后端不支持控制面静态IPv6分配；QEMU/KubeVirt等环境需要可声明静态地址的CNI或网桥", localProviderType)
+			return fmt.Errorf("节点类型 %s 当前网络后端不支持控制面静态IPv6分配；QEMU/KubeVirt等环境需要可声明静态地址的CNI或网桥", localProviderType)
 		}
 		allocatedIPv6 := ""
 		var allocErr error
@@ -534,7 +534,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 				return releaseAllocatedIPv6(fmt.Errorf("已分配IPv6地址与路由元数据不一致"))
 			}
 			if ipv6PoolService.RequiresRoutedStaticIPv6(localProviderType) && strings.TrimSpace(allocationMetadata.CIDR) == "" {
-				return releaseAllocatedIPv6(fmt.Errorf("Provider类型 %s 需要隧道路由IPv6前缀、网关和网桥，当前IPv6地址池不是隧道地址池", localProviderType))
+				return releaseAllocatedIPv6(fmt.Errorf("节点类型 %s 需要隧道路由IPv6前缀、网关和网桥，当前IPv6地址池不是隧道地址池", localProviderType))
 			}
 			if allocationMetadata.CIDR != "" {
 				instanceConfig.Metadata["static_ipv6_cidr"] = allocationMetadata.CIDR
@@ -654,7 +654,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 		zap.String("instanceName", instance.Name))
 
 	if err := providerInstance.CreateInstanceWithProgress(ctx, instanceConfig, progressCallback); err != nil {
-		err := fmt.Errorf("Provider创建实例失败: %v", err)
+		err := fmt.Errorf("节点创建实例失败: %v", err)
 		utils.AppendTaskError(task.ID, 70, "step.providerCreateFailed", err)
 		global.APP_LOG.Error("Provider创建实例失败", zap.Uint("taskId", task.ID), zap.Error(err))
 		return err

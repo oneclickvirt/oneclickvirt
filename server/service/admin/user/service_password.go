@@ -1,17 +1,14 @@
 package user
 
 import (
-	"crypto/rand"
 	"errors"
 	"fmt"
-	"math/big"
 
 	"oneclickvirt/global"
 	"oneclickvirt/model/admin"
 	"oneclickvirt/model/common"
 	userModel "oneclickvirt/model/user"
 	"oneclickvirt/service/cache"
-	"oneclickvirt/service/userquota"
 	"oneclickvirt/utils"
 	"oneclickvirt/utils/messaging"
 	"time"
@@ -239,40 +236,6 @@ func (s *Service) sendPasswordBySMS(phone, username, newPassword string) error {
 		return nil
 	}
 	global.APP_LOG.Warn("短信服务未配置，跳过发送", zap.String("phone", phone))
-	return nil
-}
-
-// generateRandomPassword 生成随机密码（仅包含数字和大小写英文字母，长度不低于8位）
-func (s *Service) generateRandomPassword(length int) string {
-	if length < 8 {
-		length = 8
-	}
-	const charset = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-	password := make([]byte, length)
-	for i := range password {
-		num, _ := rand.Int(rand.Reader, big.NewInt(int64(len(charset))))
-		password[i] = charset[num.Int64()]
-	}
-	return string(password)
-}
-
-// syncSingleUserResourceLimits 同步单个用户的资源限制
-func (s *Service) syncSingleUserResourceLimits(level int, userID uint) error {
-	updateData, err := userquota.BuildLimitUpdateMap(level)
-	if err != nil {
-		return err
-	}
-	if err := global.GetDB().Model(&userModel.User{}).
-		Where("id = ?", userID).
-		Updates(updateData).Error; err != nil {
-		return err
-	}
-
-	global.APP_LOG.Debug("用户资源限制已同步",
-		zap.Uint("userID", userID),
-		zap.Int("level", level),
-		zap.Any("updateData", updateData))
-
 	return nil
 }
 

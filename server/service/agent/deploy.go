@@ -914,7 +914,7 @@ func syncAgentConfig(ctx context.Context, providerInstance provider.Provider, cf
 	}
 	if reverseAgent && (strings.Contains(output, "restart-scheduled") || strings.Contains(output, "restart-pending")) {
 		if previousConn == nil {
-			return fmt.Errorf("Agent 配置已写入并安排重启，但无法确认原连接；请检查节点 Agent 状态")
+			return fmt.Errorf("节点 Agent 配置已写入并安排重启，但无法确认原连接；请检查节点 Agent 状态")
 		}
 		poll := time.NewTicker(250 * time.Millisecond)
 		defer poll.Stop()
@@ -924,7 +924,7 @@ func syncAgentConfig(ctx context.Context, providerInstance provider.Provider, cf
 			}
 			select {
 			case <-syncCtx.Done():
-				return fmt.Errorf("Agent 配置已写入并安排重启，但未在规定时限内确认重连；检查 systemctl status %s 和 journalctl -u %s: %w", AgentServiceName, AgentServiceName, syncCtx.Err())
+				return fmt.Errorf("节点 Agent 配置已写入并安排重启，但未在规定时限内确认重连；检查 systemctl status %s 和 journalctl -u %s: %w", AgentServiceName, AgentServiceName, syncCtx.Err())
 			case <-poll.C:
 			}
 		}

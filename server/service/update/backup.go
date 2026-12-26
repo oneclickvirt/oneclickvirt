@@ -193,10 +193,10 @@ func copyDir(source, destination string) error {
 			return os.MkdirAll(target, entry.Mode().Perm())
 		}
 		if entry.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("Web 目录包含不安全的符号链接: %s", relative)
+			return fmt.Errorf("前端目录包含不安全的符号链接: %s", relative)
 		}
 		if !entry.Mode().IsRegular() {
-			return fmt.Errorf("Web 目录包含不支持的文件类型: %s", relative)
+			return fmt.Errorf("前端目录包含不支持的文件类型: %s", relative)
 		}
 		return copyFile(path, target, entry.Mode().Perm())
 	})

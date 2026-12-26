@@ -23,10 +23,10 @@ func (i *IncusProvider) apiEndpoint(path string) string {
 // operation before another mutation is sent to the same instance.
 func (i *IncusProvider) waitForAPIMutation(ctx context.Context, resp *http.Response, operation string) error {
 	if resp == nil {
-		return fmt.Errorf("Incus %s响应为空", operation)
+		return fmt.Errorf("当前 Incus %s 响应为空", operation)
 	}
 	if resp.Body == nil {
-		return fmt.Errorf("Incus %s响应缺少响应体", operation)
+		return fmt.Errorf("当前 Incus %s 响应缺少响应体", operation)
 	}
 	body, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
@@ -35,14 +35,14 @@ func (i *IncusProvider) waitForAPIMutation(ctx context.Context, resp *http.Respo
 	}
 	parsed, asynchronous, err := utils.ParseAsyncOperationResponse(body, resp.StatusCode)
 	if err != nil {
-		return fmt.Errorf("Incus %s失败: %w", operation, err)
+		return fmt.Errorf("当前 Incus %s 失败: %w", operation, err)
 	}
 	if !asynchronous {
 		return nil
 	}
 	baseURL := i.apiEndpoint("/")
 	if baseURL == "" {
-		return fmt.Errorf("Incus %s无法构造API基址", operation)
+		return fmt.Errorf("当前 Incus %s 无法构造 API 基址", operation)
 	}
 	if err := utils.WaitForAsyncOperation(ctx, i.apiClient, parsed.Operation, baseURL, utils.AsyncOperationWaitOptions{
 		Timeout:      incusAPIOperationWaitTimeout,

@@ -61,7 +61,7 @@ func (s *QuotaService) validateInTransaction(tx *gorm.DB, req ResourceRequest) (
 		var err error
 		var providerModel provider.Provider
 		if err := tx.First(&providerModel, req.ProviderID).Error; err != nil {
-			return nil, fmt.Errorf("Provider 不存在: %v", err)
+			return nil, fmt.Errorf("节点不存在: %v", err)
 		}
 		prov = &providerModel
 
@@ -341,19 +341,6 @@ func (s *QuotaService) GetLevelMaxResources(levelLimits config.LevelLimitInfo) R
 	return maxResources
 }
 
-// getLevelBandwidthLimit 获取等级带宽限制
-func (s *QuotaService) getLevelBandwidthLimit(level int) int {
-	levelLimit, err := userquota.ResolveLevelLimit(level)
-	if err != nil {
-		return 100
-	}
-	bandwidth := userquota.ResourceInt(levelLimit.MaxResources, "bandwidth")
-	if bandwidth <= 0 {
-		return 100
-	}
-	return bandwidth
-}
-
 // checkInstanceTypePermission 检查实例类型权限
 func (s *QuotaService) checkInstanceTypePermission(level int, instanceType string) bool {
 	// 从配置中获取实例类型权限设置
@@ -375,7 +362,7 @@ func (s *QuotaService) checkInstanceTypePermission(level int, instanceType strin
 func (s *QuotaService) getProviderLevelLimits(tx *gorm.DB, providerID uint, userLevel int) (*config.LevelLimitInfo, error) {
 	var prov provider.Provider
 	if err := tx.First(&prov, providerID).Error; err != nil {
-		return nil, fmt.Errorf("Provider 不存在: %v", err)
+		return nil, fmt.Errorf("节点不存在: %v", err)
 	}
 
 	// 如果 Provider 没有配置 LevelLimits，返回 nil
@@ -397,49 +384,6 @@ func (s *QuotaService) getProviderLevelLimits(tx *gorm.DB, providerID uint, user
 
 	// 如果没有配置该等级的限制，返回 nil
 	return nil, nil
-}
-
-// mergeLevelLimits 合并用户等级限制和 Provider 等级限制，取两者最小值
-func (s *QuotaService) mergeLevelLimits(userLimits, providerLimits config.LevelLimitInfo) config.LevelLimitInfo {
-	merged := config.LevelLimitInfo{
-		MaxInstances: userLimits.MaxInstances,
-		MaxResources: make(map[string]interface{}),
-		MaxTraffic:   userLimits.MaxTraffic,
-	}
-
-	// 取实例数量的最小值
-	if providerLimits.MaxInstances > 0 && providerLimits.MaxInstances < userLimits.MaxInstances {
-		merged.MaxInstances = providerLimits.MaxInstances
-	}
-
-	// 取流量限制的最小值
-	if providerLimits.MaxTraffic > 0 && providerLimits.MaxTraffic < userLimits.MaxTraffic {
-		merged.MaxTraffic = providerLimits.MaxTraffic
-	}
-
-	// 合并资源限制，取每项的最小值
-	resourceKeys := []string{"cpu", "memory", "disk", "bandwidth"}
-	for _, key := range resourceKeys {
-		userVal := s.getResourceValue(userLimits.MaxResources, key)
-		providerVal := s.getResourceValue(providerLimits.MaxResources, key)
-
-		// 如果 Provider 没有配置该资源，使用用户限制
-		if providerVal == 0 {
-			merged.MaxResources[key] = userVal
-		} else if userVal == 0 {
-			// 如果用户没有配置该资源（理论上不应该发生），使用 Provider 限制
-			merged.MaxResources[key] = providerVal
-		} else {
-			// 取两者最小值
-			if providerVal < userVal {
-				merged.MaxResources[key] = providerVal
-			} else {
-				merged.MaxResources[key] = userVal
-			}
-		}
-	}
-
-	return merged
 }
 
 // mergeLevelLimitsWithOvercommit 合并用户等级限制和 Provider 等级限制，同时考虑超分配设置

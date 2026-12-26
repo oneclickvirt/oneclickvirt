@@ -625,11 +625,6 @@ func kubeVirtVMIIsRunning(raw string) bool {
 	return json.Unmarshal([]byte(strings.TrimSpace(raw)), &value) == nil && strings.EqualFold(strings.TrimSpace(value.Status.Phase), "Running")
 }
 
-func kubeVirtPodIsRunning(raw string) bool {
-	_, ok := kubeVirtRunningPod(raw)
-	return ok
-}
-
 type kubeVirtPodConsoleInfo struct {
 	name            string
 	stdin           bool

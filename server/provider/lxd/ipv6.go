@@ -341,18 +341,6 @@ func (l *LXDProvider) getContainerIPv6(ctx context.Context, containerName string
 	return "", fmt.Errorf("容器无内网IPv6地址: output=%s", summarizeIPv6ProbeOutput(lastOutput))
 }
 
-// getHostIPv6Prefix 获取宿主机IPv6子网前缀
-func (l *LXDProvider) getHostIPv6Prefix(ctx context.Context) (string, error) {
-	selected, err := l.selectHostIPv6InterfaceNetwork(ctx, false)
-	if err != nil {
-		return "", fmt.Errorf("无IPv6子网: %w", err)
-	}
-
-	prefix := selected.Network.CIDR()
-	global.APP_LOG.Debug("获取到IPv6子网前缀", zap.String("prefix", prefix))
-	return prefix, nil
-}
-
 // getIPv6GatewayInfo 获取IPv6网关信息
 func (l *LXDProvider) getIPv6GatewayInfo(ctx context.Context) (string, error) {
 	output, err := l.sshClient.Execute("LC_ALL=C NO_COLOR=1 ip -j -6 route show default")
@@ -367,115 +355,6 @@ func (l *LXDProvider) getIPv6GatewayInfo(ctx context.Context) (string, error) {
 		return "Y", nil
 	}
 	return "N", nil
-}
-
-// installSipcalc 安装sipcalc工具
-func (l *LXDProvider) installSipcalc(ctx context.Context) error {
-	// 检查是否已安装
-	_, err := l.sshClient.Execute("command -v sipcalc")
-	if err == nil {
-		return nil // 已安装
-	}
-
-	global.APP_LOG.Debug("开始安装sipcalc工具")
-
-	// 检测OS类型
-	osCmd := "cat /etc/os-release | grep ^ID= | cut -d= -f2 | tr -d '\"'"
-	osOutput, err := l.sshClient.Execute(osCmd)
-	if err != nil {
-		return fmt.Errorf("检测操作系统失败: %w", err)
-	}
-
-	osType := utils.CleanCommandOutput(osOutput)
-	global.APP_LOG.Debug("检测到操作系统类型", zap.String("os", osType))
-
-	switch osType {
-	case "centos", "almalinux", "rocky":
-		return l.installSipcalcRHEL(ctx)
-	case "ubuntu", "debian":
-		return l.installSipcalcDebian(ctx)
-	case "arch":
-		_, err := l.sshClient.Execute("pacman -S --noconfirm --needed sipcalc")
-		return err
-	default:
-		// 尝试通用方法
-		_, err := l.sshClient.Execute("apt update -y && apt install -y sipcalc")
-		if err != nil {
-			_, err = l.sshClient.Execute("yum install -y sipcalc")
-		}
-		return err
-	}
-}
-
-// installSipcalcRHEL 在RHEL系列系统上安装sipcalc
-func (l *LXDProvider) installSipcalcRHEL(ctx context.Context) error {
-	// 获取架构
-	archCmd := "uname -m"
-	archOutput, err := l.sshClient.Execute(archCmd)
-	if err != nil {
-		return fmt.Errorf("获取系统架构失败: %w", err)
-	}
-
-	arch := utils.CleanCommandOutput(archOutput)
-	var relPath string
-
-	switch arch {
-	case "x86_64":
-		relPath = "x86_64/Packages/s/sipcalc-1.1.6-17.el8.x86_64.rpm"
-	case "aarch64":
-		relPath = "aarch64/Packages/s/sipcalc-1.1.6-17.el8.aarch64.rpm"
-	default:
-		return fmt.Errorf("不支持的架构: %s", arch)
-	}
-
-	mirrors := []string{
-		"https://dl.fedoraproject.org/pub/epel/8/Everything/" + relPath,
-		"https://mirrors.aliyun.com/epel/8/Everything/" + relPath,
-		"https://repo.huaweicloud.com/epel/8/Everything/" + relPath,
-		"https://mirrors.tuna.tsinghua.edu.cn/epel/8/Everything/" + relPath,
-	}
-
-	filename := "sipcalc-1.1.6-17.el8." + arch + ".rpm"
-
-	for _, mirror := range mirrors {
-		global.APP_LOG.Debug("尝试从镜像下载sipcalc", zap.String("mirror", mirror))
-		downloadCmd := fmt.Sprintf("curl -fLO '%s'", mirror)
-		_, err := l.sshClient.Execute(downloadCmd)
-		if err == nil {
-			break
-		}
-	}
-
-	// 安装rpm包
-	installCmd := fmt.Sprintf("rpm -ivh %s", shellSingleQuote(filename))
-	_, err = l.sshClient.Execute(installCmd)
-	if err != nil {
-		// 尝试使用dnf/yum安装
-		_, err = l.sshClient.Execute("dnf install -y " + shellSingleQuote(filename))
-		if err != nil {
-			_, err = l.sshClient.Execute("yum install -y " + shellSingleQuote(filename))
-		}
-	}
-
-	// 清理下载的文件
-	if _, cleanupErr := l.sshClient.Execute("rm -f " + shellSingleQuote(filename)); err == nil && cleanupErr != nil {
-		return fmt.Errorf("清理sipcalc安装包失败: %w", cleanupErr)
-	}
-
-	return err
-}
-
-// installSipcalcDebian 在Debian系列系统上安装sipcalc
-func (l *LXDProvider) installSipcalcDebian(ctx context.Context) error {
-	updateCmd := "apt update -y"
-	_, err := l.sshClient.Execute(updateCmd)
-	if err != nil {
-		global.APP_LOG.Warn("apt update失败", zap.Error(err))
-	}
-
-	installCmd := "apt install -y sipcalc"
-	_, err = l.sshClient.Execute(installCmd)
-	return err
 }
 
 // setupNetworkDeviceIPv6 配置网络设备方式的IPv6

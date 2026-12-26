@@ -121,7 +121,7 @@ func (s *TaskService) syncProviderPortMappings(ctx context.Context, prov *provid
 
 	// 检查Provider连接状态
 	if err := provider2.CheckProviderConnection(provInstance); err != nil {
-		return 0, 0, fmt.Errorf("Provider连接失败: %v", err)
+		return 0, 0, fmt.Errorf("节点连接失败: %v", err)
 	}
 
 	// 2. 批量获取Provider上的所有实例（避免N+1）
@@ -563,25 +563,6 @@ func (s *TaskService) cleanNoPortMappingAutoPorts(ctx context.Context, provInsta
 		return 0, fmt.Errorf("清理无端口映射自动端口映射事务失败: %w", err)
 	}
 	return cleaned, nil
-}
-
-// removeNodeSidePortMappingsBestEffort 尽力清理孤立实例在节点侧的实际端口映射规则。
-// 由于实例已不在 Provider 上存在，部分操作（如 LXD device_proxy 删除）可能失败，仅记录日志。
-func (s *TaskService) removeNodeSidePortMappingsBestEffort(ctx context.Context, provInstance provider.Provider, prov *providerModel.Provider, instance *providerModel.Instance) {
-	if provInstance == nil || instance == nil || instance.Name == "" {
-		return
-	}
-
-	// 获取该实例的所有端口映射记录
-	var ports []providerModel.Port
-	if err := global.GetDB().Where("instance_id = ?", instance.ID).Find(&ports).Error; err != nil {
-		global.APP_LOG.Warn("获取孤立实例端口映射失败，跳过节点侧清理",
-			zap.Uint("instanceId", instance.ID),
-			zap.Error(err))
-		return
-	}
-
-	s.removePortMappingsFromNode(ctx, provInstance, prov, instance, ports)
 }
 
 // removePortMappingsFromNode 从节点侧移除指定实例的端口映射规则。

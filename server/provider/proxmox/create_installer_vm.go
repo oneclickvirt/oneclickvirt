@@ -62,10 +62,10 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	kvmOutput, _ := p.sshClient.Execute("[ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ] && echo 'kvm_available' || echo 'kvm_unavailable'")
 	kvmAvailableNow := strings.TrimSpace(kvmOutput) == "kvm_available"
 	if macOSInstaller && normalizedArch != "amd64" {
-		return fmt.Errorf("Proxmox macOS 安装镜像仅支持 amd64/x86_64 宿主，当前架构为 %s", systemArch)
+		return fmt.Errorf("在 Proxmox 上安装 macOS 仅支持 amd64/x86_64 宿主，当前架构为 %s", systemArch)
 	}
 	if macOSInstaller && !kvmAvailableNow {
-		return fmt.Errorf("Proxmox macOS 安装镜像需要可读写的 /dev/kvm，当前宿主不支持硬件虚拟化")
+		return fmt.Errorf("在 Proxmox 上安装 macOS 需要可读写的 /dev/kvm，当前宿主不支持硬件虚拟化")
 	}
 	p.kvmUnavailable = !kvmAvailableNow
 	if !kvmAvailableNow {
@@ -93,7 +93,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	}
 
 	updateProgress(30, "准备安装镜像...")
-	_, isoFileName, err := p.prepareInstallerISO(imageURL, config.Image, useCDN)
+	isoPath, isoFileName, err := p.prepareInstallerISO(imageURL, config.Image, useCDN)
 	if err != nil {
 		return err
 	}
@@ -153,8 +153,12 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		return fmt.Errorf("创建空白系统盘失败: %v", err)
 	}
 	if macOSInstaller {
-		if _, err := p.sshClient.Execute(macOSInstallerMediaCommand(vmid, isoFileName)); err != nil {
-			return fmt.Errorf("挂载 macOS OpenCore 和安装 ISO 失败: %w", err)
+		cmd, err := macOSInstallerMediaCommand(vmid, storage, isoPath)
+		if err != nil {
+			return err
+		}
+		if output, err := p.sshClient.ExecuteWithTimeout(cmd, 2*time.Hour); err != nil {
+			return fmt.Errorf("导入 OpenCore 引导盘和 macOS 安装介质失败，请检查存储空间和 qm import-from 支持: %w (%s)", err, utils.TruncateString(output, 500))
 		}
 	} else {
 		cdromArg := fmt.Sprintf("local:iso/%s,media=cdrom", isoFileName)
@@ -203,10 +207,25 @@ const (
 
 const macOSAppleSMCOSK = "ourhardworkbythesewordsguardedpleasedontsteal(c)AppleComputerInc"
 
-func macOSInstallerMediaCommand(vmid int, installerISO string) string {
-	openCore := "local:iso/ocv-opencore-9577a0ec.iso,media=cdrom,cache=unsafe"
-	installer := "local:iso/" + installerISO + ",media=cdrom,cache=unsafe"
-	return fmt.Sprintf("qm set %d --ide0 %s --ide1 %s", vmid, shellSingleQuote(openCore), shellSingleQuote(installer))
+// The pinned OpenCore file is a partitioned raw disk despite its .iso name.
+// Its FAT partition starts at LBA 1 (512-byte sectors). OVMF cannot read it
+// through a 2048-byte CD-ROM. Import a private copy into the VM storage.
+func macOSInstallerMediaCommand(vmid int, storage, installerPath string) (string, error) {
+	const dir = "/var/lib/vz/template/iso/"
+	name, ok := strings.CutPrefix(installerPath, dir)
+	if !ok || name == "" || strings.ContainsAny(name, "/,\r\n") || strings.ContainsAny(storage, ",\r\n:") || storage == "" {
+		return "", fmt.Errorf("无效的安装介质路径或存储池")
+	}
+	// Some macOS installers are also disk images. Keep real optical
+	// media read-only and never make a shared source image writable.
+	boot := shellSingleQuote(storage + ":0,import-from=" + openCorePath)
+	disk := shellSingleQuote(storage + ":0,import-from=" + installerPath)
+	cd := shellSingleQuote("local:iso/" + name + ",media=cdrom")
+	return fmt.Sprintf(`case "$(blkid -p -s TYPE -o value -- %s 2>/dev/null)" in
+  iso9660|udf) installer=%s ;;
+  *) installer=%s ;;
+esac
+qm set %d --sata1 %s --sata2 "$installer"`, shellSingleQuote(installerPath), cd, disk, vmid, boot), nil
 }
 
 func macOSMachineFlags(storage, cpuArgs string) string {
@@ -217,7 +236,7 @@ func macOSMachineFlags(storage, cpuArgs string) string {
 func installerBootCommand(vmid int, mac bool) string {
 	order := "ide2;sata0"
 	if mac {
-		order = "ide0;ide1;sata0"
+		order = "sata1;sata2;sata0"
 	}
 	return fmt.Sprintf("qm set %d --boot %s", vmid, shellSingleQuote("order="+order))
 }
@@ -235,7 +254,7 @@ func (p *ProxmoxProvider) prepareOpenCore(vmid int, useCDN bool) error {
 		return fmt.Errorf("下载 OpenCore 启动盘失败: %w", err)
 	}
 	if _, err := p.sshClient.Execute(check(staged) + " && mv -- " + shellSingleQuote(staged) + " " + shellSingleQuote(openCorePath)); err != nil {
-		return fmt.Errorf("OpenCore 启动盘校验或安装失败: %w", err)
+		return fmt.Errorf("校验或安装 OpenCore 启动盘失败: %w", err)
 	}
 	return nil
 }

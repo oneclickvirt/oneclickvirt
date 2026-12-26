@@ -29,12 +29,57 @@ func (d *DockerProvider) rejectInfrastructureContainer(ctx context.Context, id s
 	return nil
 }
 
+func isAndroidViewer(name, parent string) bool {
+	return parent != "" && strings.TrimPrefix(name, "/") == androidWebContainerName(parent)
+}
+
+// viewerForGuest resolves both guest names and IDs. Require the controller's
+// label and the exact viewer name. Never act on a name collision alone.
+func (d *DockerProvider) viewerForGuest(ctx context.Context, id string) (string, error) {
+	if d.runtime.ProviderType != "docker" && d.runtime.ProviderType != "orbstack" {
+		return "", nil
+	}
+	cmd := fmt.Sprintf(`parent=$(%[1]s inspect --type container -f '{{.Name}}' %[2]s) || exit 1
+parent=${parent#/}
+%[1]s ps -a --no-trunc --filter "label=oneclickvirt.parent-instance=$parent" --format '{{.ID}}	{{.Names}}	{{.Label "oneclickvirt.parent-instance"}}'`, d.runtime.CLI, shellSingleQuote(id))
+	output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, cmd)
+	if err != nil {
+		return "", fmt.Errorf("查找控制台容器失败: %w", err)
+	}
+	for _, line := range strings.Split(utils.StripTerminalCSI(output), "\n") {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
+		if len(fields) == 3 && isAndroidViewer(fields[1], fields[2]) && utils.IsValidContainerRuntimeName(fields[0]) {
+			return fields[0], nil
+		}
+	}
+	return "", nil
+}
+
+func (d *DockerProvider) stopViewer(ctx context.Context, id string) error {
+	viewer, err := d.viewerForGuest(ctx, id)
+	if err != nil || viewer == "" {
+		return err
+	}
+	return utils.StopRuntimeContainer(ctx, d.sshClient, d.runtime.CLI, viewer)
+}
+
+func (d *DockerProvider) restoreGuestServices(ctx context.Context, id string) error {
+	if err := d.restoreRoutedIPv6AfterStart(id, ctx); err != nil {
+		return err
+	}
+	viewer, err := d.viewerForGuest(ctx, id)
+	if err != nil || viewer == "" {
+		return err
+	}
+	return utils.EnsureRuntimeContainerRunning(ctx, d.sshClient, d.runtime.CLI, viewer)
+}
+
 // sshStartInstance starts without restarting a running guest.
 func (d *DockerProvider) sshStartInstance(ctx context.Context, id string) error {
 	if err := utils.EnsureRuntimeContainerRunning(ctx, d.sshClient, d.runtime.CLI, id); err != nil {
 		return err
 	}
-	return d.restoreRoutedIPv6AfterStart(id, ctx)
+	return d.restoreGuestServices(ctx, id)
 }
 
 // sshStopInstance confirms stopped state before returning success.
@@ -42,11 +87,17 @@ func (d *DockerProvider) sshStopInstance(ctx context.Context, id string) error {
 	if err := d.rejectInfrastructureContainer(ctx, id); err != nil {
 		return err
 	}
+	if err := d.stopViewer(ctx, id); err != nil {
+		return err
+	}
 	return utils.StopRuntimeContainer(ctx, d.sshClient, d.runtime.CLI, id)
 }
 
 // sshRestartInstance 重启实例
 func (d *DockerProvider) sshRestartInstance(ctx context.Context, id string) error {
+	if err := d.stopViewer(ctx, id); err != nil {
+		return err
+	}
 	restartCmd := fmt.Sprintf("%s restart %s", d.runtime.CLI, shellSingleQuote(id))
 	global.APP_LOG.Debug("开始重启Docker实例",
 		zap.String("id", utils.TruncateString(id, 32)),
@@ -63,15 +114,7 @@ func (d *DockerProvider) sshRestartInstance(ctx context.Context, id string) erro
 	}
 
 	global.APP_LOG.Info("Docker实例重启成功", zap.String("id", utils.TruncateString(id, 32)))
-	return d.restoreRoutedIPv6AfterStart(id, ctx)
-}
-
-func isDockerIptablesChainError(output string) bool {
-	lower := strings.ToLower(output)
-	return strings.Contains(lower, "iptables") &&
-		(strings.Contains(lower, "no chain") ||
-			strings.Contains(lower, "no chain/target/match") ||
-			strings.Contains(lower, "no such file or directory"))
+	return d.restoreGuestServices(ctx, id)
 }
 
 // sshDeleteInstance 删除实例 - 增强版，多重删除策略
@@ -108,9 +151,9 @@ func (d *DockerProvider) sshDeleteInstance(ctx context.Context, id string) (dele
 		zap.String("id", utils.TruncateString(id, 32)))
 	// ReDroid's browser viewer runs as a managed sidecar in the same provider
 	// namespace. Remove only sidecars carrying the controller-owned parent label.
-	webCleanup := fmt.Sprintf("%s ps -aq --filter %s | xargs -r %s rm -f", d.runtime.CLI, shellSingleQuote("label=oneclickvirt.parent-instance="+cleanupName), d.runtime.CLI)
+	webCleanup := fmt.Sprintf("%s ps -aq --filter %s --filter %s | xargs -r %s rm -f", d.runtime.CLI, shellSingleQuote("label=oneclickvirt.parent-instance="+cleanupName), containerNameFilter("/"+androidWebContainerName(cleanupName)), d.runtime.CLI)
 	if output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, webCleanup); err != nil {
-		global.APP_LOG.Warn("清理 Android Web Console sidecar 失败", zap.String("id", utils.TruncateString(id, 32)), zap.String("output", utils.TruncateString(output, 600)), zap.Error(err))
+		return fmt.Errorf("清理 Android Web Console 失败: %w; output: %s", err, utils.TruncateString(output, 600))
 	}
 
 	// 预清理：先尝试删除所有同名的已停止容器（Exited状态）

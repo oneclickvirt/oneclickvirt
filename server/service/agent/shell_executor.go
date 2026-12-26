@@ -498,7 +498,7 @@ func parseAgentPID(raw string) (string, error) {
 	value := strings.TrimSpace(raw)
 	pid, err := strconv.Atoi(value)
 	if err != nil || pid <= 0 {
-		return "", fmt.Errorf("Agent returned an invalid process ID")
+		return "", fmt.Errorf("agent returned an invalid process ID")
 	}
 	return strconv.Itoa(pid), nil
 }

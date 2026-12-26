@@ -36,8 +36,6 @@ const (
 
 type Service struct{}
 
-var snapshotTaskSemaphore = make(chan struct{}, 4)
-
 type ListFilter struct {
 	Page         int
 	PageSize     int
@@ -225,18 +223,6 @@ func (s *Service) StartRestoreSnapshotTask(snapshotID uint, createdBy uint) (*Sn
 	return s.startSnapshotOperationTask(&snapshot, SnapshotTaskActionRestore, createdBy)
 }
 
-func (s *Service) createUnifiedSnapshotTask(snapshotTask *providerModel.SnapshotTask, snapshot *providerModel.InstanceSnapshot, action string, createdBy uint) (*adminModel.Task, error) {
-	if err := taskgate.EnsureAccepting(); err != nil {
-		return nil, err
-	}
-	task, err := s.createUnifiedSnapshotTaskInTx(global.GetDB(), snapshotTask, snapshot, action, createdBy)
-	if err != nil {
-		return nil, err
-	}
-	triggerUnifiedTaskProcessing()
-	return task, nil
-}
-
 func (s *Service) createUnifiedSnapshotTaskInTx(tx *gorm.DB, snapshotTask *providerModel.SnapshotTask, snapshot *providerModel.InstanceSnapshot, action string, createdBy uint) (*adminModel.Task, error) {
 	if err := taskgate.EnsureAcceptingInTx(tx); err != nil {
 		return nil, err
@@ -359,79 +345,6 @@ func (s *Service) executeCreateSnapshotForTask(ctx context.Context, adminTaskID 
 		}
 	}
 	return nil
-}
-
-func (s *Service) runCreateSnapshotTask(taskID uint, snapshotID uint) {
-	release := acquireSnapshotTaskSlot()
-	defer release()
-	s.markSnapshotTaskRunning(taskID)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-
-	var snapshot providerModel.InstanceSnapshot
-	err := global.GetDB().First(&snapshot, snapshotID).Error
-	if err == nil {
-		var inst *providerModel.Instance
-		inst, err = loadInstance(snapshot.InstanceID)
-		if err == nil {
-			err = ensureInstanceSnapshotReady(*inst)
-			if err == nil {
-				var cmd string
-				cmd, err = buildSnapshotCommand(SnapshotTaskActionCreate, *inst, snapshot)
-				if err == nil {
-					err = executeProviderCommand(ctx, inst.ProviderID, cmd)
-				}
-			}
-		}
-	}
-	if err != nil {
-		markSnapshotFailed(snapshotID, err)
-		s.finishSnapshotTask(taskID, SnapshotTaskStatusFailed, err)
-		return
-	}
-	if err := global.GetDB().Model(&snapshot).Updates(map[string]interface{}{"status": StatusAvailable, "error_message": ""}).Error; err != nil {
-		s.finishSnapshotTask(taskID, SnapshotTaskStatusFailed, err)
-		return
-	}
-
-	var task providerModel.SnapshotTask
-	if err := global.GetDB().First(&task, taskID).Error; err == nil && task.ScheduleID > 0 {
-		var schedule providerModel.SnapshotSchedule
-		if err := global.GetDB().First(&schedule, task.ScheduleID).Error; err == nil && (schedule.RetentionDays > 0 || schedule.MaxSnapshots > 0) {
-			s.pruneScheduledSnapshots(ctx, schedule)
-		}
-	}
-	s.finishSnapshotTask(taskID, SnapshotTaskStatusSuccess, nil)
-}
-
-func (s *Service) runSnapshotOperationTask(taskID uint, action string, snapshotID uint) {
-	release := acquireSnapshotTaskSlot()
-	defer release()
-	s.markSnapshotTaskRunning(taskID)
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-
-	var err error
-	switch action {
-	case SnapshotTaskActionDelete:
-		err = s.DeleteSnapshot(ctx, snapshotID)
-	case SnapshotTaskActionRestore:
-		err = s.RestoreSnapshot(ctx, snapshotID)
-	default:
-		err = fmt.Errorf("unsupported snapshot task action: %s", action)
-	}
-	if err != nil {
-		s.finishSnapshotTask(taskID, SnapshotTaskStatusFailed, err)
-		return
-	}
-	s.finishSnapshotTask(taskID, SnapshotTaskStatusSuccess, nil)
-}
-
-func acquireSnapshotTaskSlot() func() {
-	snapshotTaskSemaphore <- struct{}{}
-	return func() { <-snapshotTaskSemaphore }
 }
 
 func (s *Service) markSnapshotTaskRunning(taskID uint) {
@@ -816,7 +729,7 @@ func buildSnapshotCommand(action string, inst providerModel.Instance, snap provi
 	case "kubevirt":
 		return kubevirtSnapshotCommand(action, target, snapName), nil
 	default:
-		return "", fmt.Errorf("Provider %s 暂未实现快照命令", providerType)
+		return "", fmt.Errorf("节点 %s 暂未实现快照命令", providerType)
 	}
 }
 

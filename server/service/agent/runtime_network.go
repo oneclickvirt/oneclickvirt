@@ -653,10 +653,6 @@ func ScheduleProviderRecoveryRuntimeNetworkRefresh(db *gorm.DB, providerID uint)
 	}()
 }
 
-func waitForProviderRecoveryStartQuiescence(db *gorm.DB, providerID uint) bool {
-	return waitForProviderRecoveryStartQuiescenceContext(agentShutdownContext(), db, providerID)
-}
-
 func waitForProviderRecoveryStartQuiescenceContext(ctx context.Context, db *gorm.DB, providerID uint) bool {
 	if ctx == nil {
 		ctx = context.Background()

@@ -374,33 +374,6 @@ func getAdminConfig(cm *config.ConfigManager) map[string]interface{} {
 
 	return result
 } // unflattenConfig 将扁平化的配置（如 quota.defaultLevel）转换为嵌套结构（如 quota: { defaultLevel: 1 }）
-func unflattenConfig(flatConfig map[string]interface{}) map[string]interface{} {
-	result := make(map[string]interface{})
-
-	for key, value := range flatConfig {
-		setNestedValue(result, key, value)
-	}
-
-	return result
-}
-
-// setNestedValue 将点分隔的键设置为嵌套结构
-func setNestedValue(target map[string]interface{}, key string, value interface{}) {
-	keys := strings.Split(key, ".")
-	current := target
-
-	for i := 0; i < len(keys)-1; i++ {
-		k := keys[i]
-		if _, exists := current[k]; !exists {
-			current[k] = make(map[string]interface{})
-		}
-		if nested, ok := current[k].(map[string]interface{}); ok {
-			current = nested
-		}
-	}
-
-	current[keys[len(keys)-1]] = value
-}
 
 // hasConfigUpdatePermission 检查配置更新权限（使用服务端权限验证）
 func hasConfigUpdatePermission(authCtx *authModel.AuthContext, scope string) bool {

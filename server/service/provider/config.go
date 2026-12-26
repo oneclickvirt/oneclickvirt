@@ -94,7 +94,7 @@ func (s *ProviderConfigService) ensureCertificateFiles(providerUUID string, cert
 		return nil
 	}
 	if strings.TrimSpace(providerUUID) == "" {
-		return fmt.Errorf("Provider UUID为空")
+		return fmt.Errorf("节点 UUID为空")
 	}
 	if err := s.ensureDirectories(); err != nil {
 		return err
@@ -312,7 +312,7 @@ func (s *ProviderConfigService) saveConfigBackupFile(provider *providerModel.Pro
 func (s *ProviderConfigService) LoadProviderConfig(providerID uint) (*providerModel.ProviderAuthConfig, error) {
 	var provider providerModel.Provider
 	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
-		return nil, fmt.Errorf("Provider不存在: %w", err)
+		return nil, fmt.Errorf("节点不存在: %w", err)
 	}
 
 	if provider.AuthConfig == "" {

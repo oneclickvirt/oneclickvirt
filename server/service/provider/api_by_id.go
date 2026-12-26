@@ -65,7 +65,7 @@ func (s *ProviderApiService) GetProviderByIDForOperation(providerID uint, operat
 			zap.Uint("providerId", providerID),
 			zap.String("name", dbProvider.Name),
 			zap.Error(err))
-		return nil, nil, fmt.Errorf("Provider连接失败: %v", err)
+		return nil, nil, fmt.Errorf("节点连接失败: %v", err)
 	}
 
 	// 再次获取（使用ID），必须确认已连接，避免把 stale provider 返回给调用方。

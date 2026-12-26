@@ -5,6 +5,7 @@ package agent
 import (
 	cryptoRand "crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	mathRand "math/rand"
 	"strconv"
@@ -128,15 +129,26 @@ func GenerateAgentSecret(providerID uint) (string, error) {
 	return secret, nil
 }
 
+// ErrAgentStoreUnavailable distinguishes a retryable outage from an invalid secret.
+var ErrAgentStoreUnavailable = errors.New("节点鉴权数据库暂时不可用")
+
 // LookupProviderBySecret 根据 AgentSecret 查找 Provider ID。
 func LookupProviderBySecret(secret string) (uint, error) {
 	if secret == "" {
 		return 0, fmt.Errorf("agent_secret 为空")
 	}
+	db := global.GetDB()
+	if db == nil {
+		return 0, ErrAgentStoreUnavailable
+	}
 	var provider providerModel.Provider
-	if err := global.GetDB().Select("id").
+	if err := db.Select("id").
 		Where("agent_secret = ? AND connection_type = ?", secret, "agent").
 		First(&provider).Error; err != nil {
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			// Never propagate driver errors containing query parameters.
+			return 0, ErrAgentStoreUnavailable
+		}
 		return 0, fmt.Errorf("无效的 agent_secret")
 	}
 	return provider.ID, nil

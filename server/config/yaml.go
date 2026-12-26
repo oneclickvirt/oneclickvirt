@@ -79,51 +79,6 @@ func (cm *ConfigManager) handleYAMLFirst() error {
 	return nil
 }
 
-// writeConfigToYAML 将配置写回到YAML文件（保留原始key格式）
-func (cm *ConfigManager) writeConfigToYAML(updates map[string]interface{}) error {
-	// 读取现有配置文件
-	file, err := os.ReadFile("config.yaml")
-	if err != nil {
-		cm.logger.Error("读取配置文件失败", zap.Error(err))
-		return err
-	}
-
-	// 使用yaml.v3的Node API来精确控制更新，保持原有格式
-	var node yaml.Node
-	if err := yaml.Unmarshal(file, &node); err != nil {
-		cm.logger.Error("解析YAML失败", zap.Error(err))
-		return err
-	}
-
-	// 将驼峰格式的updates转换为连接符格式
-	kebabUpdates := convertMapKeysToKebab(updates)
-	cm.logger.Info("转换配置格式为连接符",
-		zap.Int("originalCount", len(updates)),
-		zap.Int("convertedCount", len(kebabUpdates)))
-
-	// 使用Node API更新值,保持原有key格式不变
-	for key, value := range kebabUpdates {
-		if err := updateYAMLNode(&node, key, value); err != nil {
-			// 只在debug级别记录配置键不存在的警告，避免日志噪音
-			cm.logger.Debug("更新YAML节点失败", zap.String("key", key), zap.Error(err))
-		}
-	} // 序列化Node，这样可以保持原有的key格式
-	out, err := yaml.Marshal(&node)
-	if err != nil {
-		cm.logger.Error("序列化YAML失败", zap.Error(err))
-		return err
-	}
-
-	// 写回文件
-	if err := os.WriteFile("config.yaml", out, 0644); err != nil {
-		cm.logger.Error("写入配置文件失败", zap.Error(err))
-		return err
-	}
-
-	cm.logger.Info("配置已成功写回YAML文件")
-	return nil
-}
-
 // updateYAMLNode 使用Node API更新YAML节点的值，保持key格式不变
 func updateYAMLNode(node *yaml.Node, path string, value interface{}) error {
 	// 分割路径
@@ -297,46 +252,6 @@ func splitKey(key string) []string {
 
 	if current != "" {
 		result = append(result, current)
-	}
-
-	return result
-}
-
-// kebabToCamel 将连接符格式转换为驼峰格式
-// 例如: "enable-oauth2" -> "enableOAuth2", "enable-email" -> "enableEmail"
-func kebabToCamel(s string) string {
-	// 特殊词汇映射表
-	specialWords := map[string]string{
-		"oauth2": "OAuth2",
-		"smtp":   "SMTP",
-		"qq":     "QQ",
-		"id":     "ID",
-		"ip":     "IP",
-		"url":    "URL",
-		"cdn":    "CDN",
-		"db":     "DB",
-		"api":    "API",
-		"http":   "HTTP",
-		"https":  "HTTPS",
-		"ssl":    "SSL",
-		"tls":    "TLS",
-	}
-
-	parts := strings.Split(s, "-")
-	if len(parts) == 1 {
-		return s
-	}
-
-	result := parts[0]
-	for i := 1; i < len(parts); i++ {
-		part := parts[i]
-		// 检查是否是特殊词汇
-		if special, exists := specialWords[strings.ToLower(part)]; exists {
-			result += special
-		} else if len(part) > 0 {
-			// 首字母大写
-			result += strings.ToUpper(part[:1]) + part[1:]
-		}
 	}
 
 	return result

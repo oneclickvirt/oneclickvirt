@@ -17,11 +17,10 @@ import (
 type DashboardService struct{}
 
 var (
-	statsCache      *utils.StatsCache
-	statsCacheOnce  sync.Once
-	statsCacheMutex sync.RWMutex
-	cacheStopChan   chan struct{}
-	cacheStopOnce   sync.Once
+	statsCache     *utils.StatsCache
+	statsCacheOnce sync.Once
+	cacheStopChan  chan struct{}
+	cacheStopOnce  sync.Once
 )
 
 // StopDashboardCache 停止Dashboard缓存刷新任务
@@ -214,13 +213,6 @@ func (s *DashboardService) getUserStats() (*dashboard.UserStat, error) {
 }
 
 func (s *DashboardService) getResourceUsageStats() (*dashboard.ResourceUsageStats, error) {
-	type ResourceAggregation struct {
-		VMCount        int64
-		ContainerCount int64
-		UsedCPUCores   int64
-		UsedMemory     int64
-		UsedDisk       int64
-	}
 
 	var instanceCounts struct {
 		VMCount        int64

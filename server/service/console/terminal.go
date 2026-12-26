@@ -5,7 +5,6 @@ package console
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -532,8 +531,4 @@ func handleSSHCommandTerminal(ws *websocket.Conn, provider providerModel.Provide
 		case <-time.After(3 * time.Second):
 		}
 	}
-}
-
-func execTransportError(connectionType string) error {
-	return fmt.Errorf("节点连接方式 %q 不支持容器 Exec", connectionType)
 }

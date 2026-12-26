@@ -107,13 +107,13 @@ func (s *TaskService) executeAgentDeployTask(ctx context.Context, taskID uint, p
 		return fmt.Errorf("读取Provider失败: %w", err)
 	}
 	if dbProvider.ConnectionType == "agent" {
-		return fmt.Errorf("Agent 模式节点已由节点端 ocv 管理，无需从主控重复部署监控 Agent")
+		return fmt.Errorf("该节点由本机 ocv 管理，无需从主控重复部署监控 Agent")
 	}
 
 	utils.UpdateTaskProgress(taskID, 15, "agent.connectProvider")
 	providerInstance, err := providerService.GetProviderInstanceByID(providerID)
 	if err != nil {
-		return fmt.Errorf("Provider未连接: %w", err)
+		return fmt.Errorf("节点未连接: %w", err)
 	}
 
 	if config.TrafficCollectMethod == "" || config.TrafficCollectMethod == "nft" {
@@ -190,12 +190,12 @@ func (s *TaskService) executeAgentUninstallTask(ctx context.Context, taskID uint
 		return fmt.Errorf("读取Provider失败: %w", err)
 	}
 	if dbProvider.ConnectionType == "agent" {
-		return fmt.Errorf("Agent 模式节点不能从主控端卸载，请在节点上执行 ocv uninstall")
+		return fmt.Errorf("该节点的 Agent 不能从主控端卸载，请在节点上执行 ocv uninstall")
 	}
 
 	providerInstance, err := providerService.GetProviderInstanceByID(providerID)
 	if err != nil {
-		return fmt.Errorf("Provider未连接: %w", err)
+		return fmt.Errorf("节点未连接: %w", err)
 	}
 	utils.UpdateTaskProgress(taskID, 40, "agent.uninstallRemote")
 	uninstallCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)

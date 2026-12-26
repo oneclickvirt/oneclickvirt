@@ -86,7 +86,7 @@ func extractServerArchive(archivePath, destination string) error {
 func extractWebArchive(archivePath, destination string) error {
 	reader, err := zip.OpenReader(archivePath)
 	if err != nil {
-		return fmt.Errorf("Web 发布包不是有效 zip: %w", err)
+		return fmt.Errorf("前端发布包不是有效 zip: %w", err)
 	}
 	defer reader.Close()
 	files := 0
@@ -94,7 +94,7 @@ func extractWebArchive(archivePath, destination string) error {
 	for _, entry := range reader.File {
 		files++
 		if files > maxArchiveFiles {
-			return fmt.Errorf("Web 发布包包含过多文件")
+			return fmt.Errorf("前端发布包包含过多文件")
 		}
 		name, err := safeArchivePath(entry.Name)
 		if err != nil {
@@ -104,14 +104,14 @@ func extractWebArchive(archivePath, destination string) error {
 			continue
 		}
 		if entry.UncompressedSize64 > maxWebArchiveSize || total+int64(entry.UncompressedSize64) > maxWebArchiveSize {
-			return fmt.Errorf("Web 发布包大小异常")
+			return fmt.Errorf("前端发布包大小异常")
 		}
 		// Zip symlinks can escape the staging directory after extraction.
 		if entry.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("Web 发布包包含不安全的符号链接")
+			return fmt.Errorf("前端发布包包含不安全的符号链接")
 		}
 		if !entry.Mode().IsRegular() {
-			return fmt.Errorf("Web 发布包包含不支持的文件类型")
+			return fmt.Errorf("前端发布包包含不支持的文件类型")
 		}
 		input, err := entry.Open()
 		if err != nil {
@@ -139,7 +139,7 @@ func extractWebArchive(archivePath, destination string) error {
 		total += written
 	}
 	if !fileExists(filepath.Join(destination, "index.html")) {
-		return fmt.Errorf("Web 发布包中未找到 index.html")
+		return fmt.Errorf("前端发布包中未找到 index.html")
 	}
 	return nil
 }

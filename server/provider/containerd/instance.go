@@ -286,7 +286,7 @@ func (c *ContainerdProvider) sshCreateInstanceWithProgress(ctx context.Context, 
 	}
 
 	if err := c.ensureContainerdRuntimeImageRef(imageNameWithPrefix); err != nil {
-		return fmt.Errorf("Containerd镜像运行引用不可用: %w", err)
+		return fmt.Errorf("当前 Containerd 镜像运行引用不可用: %w", err)
 	}
 	if !registryFallback {
 		inspectCmd := fmt.Sprintf("%s image inspect --mode=native %s", cliName, shellSingleQuote(containerdRuntimeImageRef(imageNameWithPrefix)))

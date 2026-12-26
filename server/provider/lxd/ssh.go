@@ -385,14 +385,6 @@ func (l *LXDProvider) sshInstanceRunning(ctx context.Context, id string) bool {
 	return strings.EqualFold(strings.TrimSpace(statusOutput), "running")
 }
 
-func (l *LXDProvider) sshInstanceStopped(ctx context.Context, id string) bool {
-	statusOutput, err := utils.ExecuteShellCommandContext(ctx, l.sshClient, lxdInstanceStatusCommand(id))
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(strings.TrimSpace(statusOutput), "stopped")
-}
-
 func (l *LXDProvider) collectStartDiagnostics(ctx context.Context, id string) (string, error) {
 	commands := []struct {
 		name string

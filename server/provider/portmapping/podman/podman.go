@@ -154,7 +154,7 @@ func (p *PodmanPortMapping) UpdatePortMapping(ctx context.Context, req *portmapp
 	}
 
 	if req.HostPort != portModel.HostPort || req.GuestPort != portModel.GuestPort || req.Protocol != portModel.Protocol {
-		return nil, fmt.Errorf("Podman containers do not support dynamic port mapping updates. Port mappings are fixed at container creation time. To change port mappings, you need to recreate the container with new port settings")
+		return nil, fmt.Errorf("recreate the Podman container to change its port mappings")
 	}
 
 	updates := map[string]interface{}{

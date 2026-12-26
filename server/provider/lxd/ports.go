@@ -10,7 +10,6 @@ import (
 	"oneclickvirt/utils"
 	"sort"
 	"strings"
-	"time"
 
 	"go.uber.org/zap"
 )
@@ -161,11 +160,6 @@ func (l *LXDProvider) removeHostFirewallPorts(portMappings []providerModel.Port)
 			global.APP_LOG.Warn("清理ufw端口规则失败", zap.Error(err))
 		}
 	}
-}
-
-// configurePortMappings 配置端口映射
-func (l *LXDProvider) configurePortMappings(instanceName string, networkConfig NetworkConfig, instanceIP string) error {
-	return l.configurePortMappingsWithIP(instanceName, networkConfig, instanceIP)
 }
 
 // configurePortMappingsWithIP 使用指定的实例IP配置端口映射
@@ -541,30 +535,6 @@ func (l *LXDProvider) setupDeviceProxyRangeMapping(instanceName string, startPor
 	return nil
 }
 
-// setupNATPortRangeMappingWithIP 使用指定的实例IP设置NAT端口范围映射
-func (l *LXDProvider) setupNATPortRangeMappingWithIP(instanceName string, startPort, endPort int, method, instanceIP string) error {
-	global.APP_LOG.Debug("设置NAT端口范围映射",
-		zap.String("instance", instanceName),
-		zap.Int("startPort", startPort),
-		zap.Int("endPort", endPort),
-		zap.String("method", method),
-		zap.String("instanceIP", instanceIP))
-	switch method {
-	case "device_proxy":
-		return l.setupNATPortRangeDeviceProxyWithIP(instanceName, startPort, endPort, instanceIP)
-	case "iptables":
-		for port := startPort; port <= endPort; port++ {
-			if err := l.setupIptablesMappingWithIP(instanceName, port, port, "both", instanceIP); err != nil {
-				return fmt.Errorf("设置NAT端口 %d 映射失败: %w", port, err)
-			}
-		}
-		return nil
-	default:
-		// 默认使用device proxy方式
-		return l.setupNATPortRangeDeviceProxyWithIP(instanceName, startPort, endPort, instanceIP)
-	}
-}
-
 // setupNATPortRangeDeviceProxyWithIP 使用device proxy设置NAT端口范围映射
 func (l *LXDProvider) setupNATPortRangeDeviceProxyWithIP(instanceName string, startPort, endPort int, instanceIP string) error {
 	// 从instanceIP中提取纯IP地址（去除接口名称等信息）
@@ -636,26 +606,6 @@ func (l *LXDProvider) setupNATPortRangeDeviceProxyWithIP(instanceName string, st
 	return nil
 }
 
-// setupPortMapping 设置端口映射
-func (l *LXDProvider) setupPortMapping(instanceName string, hostPort, guestPort int, protocol, method string) error {
-	global.APP_LOG.Debug("设置端口映射",
-		zap.String("instance", instanceName),
-		zap.Int("hostPort", hostPort),
-		zap.Int("guestPort", guestPort),
-		zap.String("protocol", protocol),
-		zap.String("method", method))
-
-	switch method {
-	case "device_proxy":
-		return l.setupDeviceProxyMapping(instanceName, hostPort, guestPort, protocol)
-	case "iptables":
-		return l.setupIptablesMapping(instanceName, hostPort, guestPort, protocol)
-	default:
-		// 默认使用device proxy方式
-		return l.setupDeviceProxyMapping(instanceName, hostPort, guestPort, protocol)
-	}
-}
-
 // setupPortMappingWithIP 使用指定的实例IP设置端口映射
 func (l *LXDProvider) setupPortMappingWithIP(instanceName string, hostPort, guestPort int, protocol, method, instanceIP string) error {
 	instanceIP = normalizeLXDMappingIP(instanceIP)
@@ -706,36 +656,6 @@ func normalizeLXDMappingIP(value string) string {
 		return ip
 	}
 	return ""
-}
-
-// setupDeviceProxyMapping 使用LXD device proxy设置端口映射
-func (l *LXDProvider) setupDeviceProxyMapping(instanceName string, hostPort, guestPort int, protocol string) error {
-	// 获取实例IP，添加重试逻辑
-	var instanceIP string
-	var err error
-
-	maxRetries := 5
-	for i := 0; i < maxRetries; i++ {
-		instanceIP, err = l.getInstanceIP(instanceName)
-		if err == nil {
-			break
-		}
-
-		if i < maxRetries-1 {
-			global.APP_LOG.Warn("获取实例IP失败，重试中",
-				zap.String("instanceName", instanceName),
-				zap.Int("attempt", i+1),
-				zap.Int("maxRetries", maxRetries),
-				zap.Error(err))
-			time.Sleep(time.Duration(2*(i+1)) * time.Second) // 递增延迟
-		}
-	}
-
-	if err != nil {
-		return fmt.Errorf("获取实例IP失败: %w", err)
-	}
-
-	return l.setupDeviceProxyMappingWithIP(instanceName, hostPort, guestPort, protocol, instanceIP)
 }
 
 // setupDeviceProxyMappingWithIP 使用指定的实例IP设置LXD device proxy端口映射
@@ -846,15 +766,6 @@ func (l *LXDProvider) setupDeviceProxyMappingWithIP(instanceName string, hostPor
 	return nil
 }
 
-// setupIptablesMapping 使用防火墙设置端口映射（nft优先，iptables回退）
-func (l *LXDProvider) setupIptablesMapping(instanceName string, hostPort, guestPort int, protocol string) error {
-	instanceIP, err := l.getInstanceIP(instanceName)
-	if err != nil {
-		return fmt.Errorf("获取实例IP失败: %w", err)
-	}
-	return l.setupIptablesMappingWithIP(instanceName, hostPort, guestPort, protocol, instanceIP)
-}
-
 // setupIptablesMappingWithIP 使用指定的实例IP设置防火墙端口映射（nft优先，iptables回退）
 func (l *LXDProvider) setupIptablesMappingWithIP(instanceName string, hostPort, guestPort int, protocol, instanceIP string) error {
 	global.APP_LOG.Debug("设置防火墙端口映射(使用已知IP)",
@@ -926,15 +837,6 @@ printf 'lxc device removal failed: %%s\n' "$output" >&2
 exit "$status"`, shellSingleQuote(instanceName), shellSingleQuote(deviceName))
 }
 
-func (l *LXDProvider) removeDeviceProxyRangeMapping(instanceName string, hostPort, hostPortEnd int, protocol string) error {
-	for _, ipv6 := range []bool{false, true} {
-		if err := l.removeDeviceProxyRangeMappingForFamily(instanceName, hostPort, hostPortEnd, protocol, ipv6); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (l *LXDProvider) removeDeviceProxyRangeMappingForFamily(instanceName string, hostPort, hostPortEnd int, protocol string, ipv6 bool) error {
 	protocols := []string{strings.ToLower(strings.TrimSpace(protocol))}
 	if protocols[0] == "" {
@@ -986,42 +888,6 @@ func (l *LXDProvider) removeDeviceProxyMapping(instanceName string, hostPort int
 		zap.String("instance", instanceName),
 		zap.Int("hostPort", hostPort),
 		zap.String("protocol", protocol))
-
-	return nil
-}
-
-// removeIptablesMapping 移除iptables端口映射
-func (l *LXDProvider) removeIptablesMapping(instanceName string, hostPort int, protocol string) error {
-	// 获取实例IP
-	instanceIP, err := l.getInstanceIP(instanceName)
-	if err != nil {
-		return fmt.Errorf("获取实例IP失败: %w", err)
-	}
-
-	// 移除DNAT规则
-	dnatCmd := fmt.Sprintf("iptables -t nat -D PREROUTING -p %s --dport %d -j DNAT --to-destination %s",
-		protocol, hostPort, instanceIP)
-
-	_, err = l.sshClient.Execute(dnatCmd)
-	if err != nil {
-		global.APP_LOG.Warn("移除DNAT规则失败",
-			zap.String("instance", instanceName),
-			zap.Error(err))
-	}
-
-	// 移除FORWARD规则
-	forwardCmd := fmt.Sprintf("iptables -D FORWARD -p %s -d %s --dport %d -j ACCEPT",
-		protocol, instanceIP, hostPort)
-
-	_, err = l.sshClient.Execute(forwardCmd)
-	if err != nil {
-		global.APP_LOG.Warn("移除FORWARD规则失败",
-			zap.String("instance", instanceName),
-			zap.Error(err))
-	}
-
-	global.APP_LOG.Debug("Iptables端口映射移除成功",
-		zap.String("instance", instanceName))
 
 	return nil
 }

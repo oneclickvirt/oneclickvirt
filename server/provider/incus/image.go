@@ -216,7 +216,7 @@ func (i *IncusProvider) downloadAndImportImage(ctx context.Context, config *prov
 					zap.String("alias", utils.TruncateString(aliasKey, 100)),
 					zap.String("fingerprint", utils.TruncateString(existingFP, 64)))
 				if err := i.ensureImageAliasFromFingerprint(aliasKey, existingFP); err != nil {
-					return nil, trySpiritlhlFallback("alias-repair-existing-fingerprint", fmt.Errorf("Incus%s镜像已存在但别名修补失败: %w", imageTypeStr, err))
+					return nil, trySpiritlhlFallback("alias-repair-existing-fingerprint", fmt.Errorf("当前 Incus %s 镜像已存在但别名修补失败: %w", imageTypeStr, err))
 				}
 				return nil, nil
 			}
@@ -284,16 +284,16 @@ func (i *IncusProvider) downloadAndImportImage(ctx context.Context, config *prov
 				zap.String("incusOutput", utils.TruncateString(errText, 1000)),
 				zap.Error(importErr))
 			_ = i.removeRemoteFile(imagePath)
-			return nil, trySpiritlhlFallback("import", fmt.Errorf("Incus%s镜像导入失败: %s (incus output: %s)", imageTypeStr, importErr.Error(), utils.TruncateString(errText, 500)))
+			return nil, trySpiritlhlFallback("import", fmt.Errorf("当前 Incus %s 镜像导入失败: %s (incus output: %s)", imageTypeStr, importErr.Error(), utils.TruncateString(errText, 500)))
 		}
 
 		if !i.imageExists(aliasKey) {
 			if plan.fingerprint != "" {
 				if err := i.ensureImageAliasFromFingerprint(aliasKey, plan.fingerprint); err != nil {
-					return nil, trySpiritlhlFallback("post-import-alias-verify", fmt.Errorf("Incus%s镜像导入成功但别名不可用，自动修补失败: %w", imageTypeStr, err))
+					return nil, trySpiritlhlFallback("post-import-alias-verify", fmt.Errorf("当前 Incus %s 镜像导入成功但别名不可用，自动修补失败: %w", imageTypeStr, err))
 				}
 			} else {
-				return nil, trySpiritlhlFallback("post-import-alias-empty-fingerprint", fmt.Errorf("Incus%s镜像导入成功但别名不可用: %s", imageTypeStr, aliasKey))
+				return nil, trySpiritlhlFallback("post-import-alias-empty-fingerprint", fmt.Errorf("当前 Incus %s 镜像导入成功但别名不可用: %s", imageTypeStr, aliasKey))
 			}
 		}
 
@@ -635,12 +635,6 @@ func (i *IncusProvider) findImageFingerprintByURLAliasSuffix(alias, instanceType
 		return "", ""
 	}
 	return strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1])
-}
-
-// findImageByPrefix 兼容旧调用：返回第一个匹配的别名。
-func (i *IncusProvider) findImageByPrefix(prefix string) string {
-	_, alias := i.findImageFingerprintByPrefix(prefix)
-	return alias
 }
 
 // getImageFingerprint 获取 Incus 镜像的指纹。

@@ -151,7 +151,7 @@ func (s *Service) SaveHardwareReport(ctx context.Context, providerID, userID uin
 	// 验证Provider存在
 	var providerInfo providerModel.Provider
 	if err := global.GetDB().First(&providerInfo, providerID).Error; err != nil {
-		return nil, fmt.Errorf("Provider不存在: %w", err)
+		return nil, fmt.Errorf("节点不存在: %w", err)
 	}
 
 	// 从粘贴板URL下载内容

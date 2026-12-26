@@ -138,7 +138,7 @@ func (s *Service) UpdateProvider(req admin.UpdateProviderRequest) error {
 			global.APP_LOG.Warn("Provider更新失败：名称已存在",
 				zap.Uint("providerID", req.ID),
 				zap.String("name", utils.TruncateString(req.Name, 32)))
-			return fmt.Errorf("Provider名称 '%s' 已被其他Provider使用，请使用其他名称", req.Name)
+			return fmt.Errorf("节点名称 '%s' 已被其他节点使用，请使用其他名称", req.Name)
 		}
 	}
 

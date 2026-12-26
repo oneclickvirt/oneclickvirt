@@ -632,7 +632,7 @@ func (s *Service) ImportDiscoveredInstances(ctx context.Context, options ImportO
 			return nil
 		})
 		if err != nil {
-			return nil, fmt.Errorf("Provider配额更新事务失败: %w", err)
+			return nil, fmt.Errorf("节点配额更新事务失败: %w", err)
 		}
 	}
 

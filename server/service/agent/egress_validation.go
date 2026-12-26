@@ -31,25 +31,6 @@ func validateEgressIdentifier(value, field string, max int, required bool) (stri
 	return value, nil
 }
 
-func validateIPOrCIDR(value, field string, required bool) (string, error) {
-	value, err := cleanEgressValue(value, field, 128, required)
-	if err != nil || value == "" {
-		return value, err
-	}
-	if strings.Contains(value, "/") {
-		prefix, parseErr := netip.ParsePrefix(value)
-		if parseErr != nil || prefix.Addr().IsUnspecified() || prefix.Addr().IsMulticast() {
-			return "", fmt.Errorf("%s必须是有效的IP地址或CIDR", field)
-		}
-		return prefix.Masked().String(), nil
-	}
-	address, parseErr := netip.ParseAddr(value)
-	if parseErr != nil || address.IsUnspecified() || address.IsMulticast() {
-		return "", fmt.Errorf("%s必须是有效的IP地址或CIDR", field)
-	}
-	return address.String(), nil
-}
-
 func validateHostIP(value *string, field string, family int) error {
 	if value == nil || strings.TrimSpace(*value) == "" {
 		return nil

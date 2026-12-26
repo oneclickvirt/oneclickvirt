@@ -212,61 +212,6 @@ exit 1
 	return interfaceName, nil
 }
 
-// detectProxmoxInterfaceByMAC 通过MAC地址匹配Proxmox网络接口
-// 适用于无法通过实例ID直接匹配的场景
-func (s *Service) detectProxmoxInterfaceByMAC(providerInstance provider.Provider, instanceName, macAddress string) (string, error) {
-	if macAddress == "" {
-		return "", fmt.Errorf("MAC地址为空")
-	}
-
-	global.APP_LOG.Debug("通过MAC地址检测Proxmox网络接口",
-		zap.String("instance", instanceName),
-		zap.String("mac", macAddress))
-
-	detectCmd := fmt.Sprintf(`
-# 通过MAC地址查找对应的网络接口
-MAC='%s'
-
-# 查找具有该MAC地址的接口
-INTERFACE=$(ip link | grep -B1 "$MAC" | head -n1 | awk '{print $2}' | cut -d':' -f1 | cut -d'@' -f1)
-
-if [ -n "$INTERFACE" ]; then
-    # 验证是 veth 或 tap 接口
-    if echo "$INTERFACE" | grep -qE '^(veth|tap)'; then
-        echo "$INTERFACE"
-        exit 0
-    fi
-fi
-
-echo "ERROR: 未找到MAC地址 $MAC 对应的veth/tap接口" >&2
-exit 1
-`, macAddress)
-
-	ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
-	defer cancel()
-
-	output, err := providerInstance.ExecuteSSHCommand(ctx, detectCmd)
-	if err != nil {
-		global.APP_LOG.Error("通过MAC地址检测接口失败",
-			zap.String("instance", instanceName),
-			zap.String("mac", macAddress),
-			zap.Error(err))
-		return "", fmt.Errorf("failed to detect interface by MAC: %w", err)
-	}
-
-	interfaceName, parseErr := utils.ParseFirstNetworkInterfaceOutput(output)
-	if parseErr != nil {
-		return "", fmt.Errorf("无法通过MAC地址 %s 找到接口: %w", macAddress, parseErr)
-	}
-
-	global.APP_LOG.Debug("通过MAC地址成功检测到网络接口",
-		zap.String("instance", instanceName),
-		zap.String("mac", macAddress),
-		zap.String("interface", interfaceName))
-
-	return interfaceName, nil
-}
-
 // NetworkInterfaceInfo 网络接口信息
 type NetworkInterfaceInfo struct {
 	IPv4Interface string // IPv4流量监控的网络接口

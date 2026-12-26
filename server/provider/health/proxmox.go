@@ -222,7 +222,7 @@ func (p *ProxmoxHealthChecker) checkAPI(ctx context.Context) error {
 
 	resp, err := p.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("Proxmox API连接失败 (检查Proxmox是否运行且API端口8006可访问，以及Token配置是否正确): %w", err)
+		return fmt.Errorf("当前 Proxmox API 连接失败 (检查Proxmox是否运行且 API 端口8006可访问，以及Token配置是否正确): %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -230,9 +230,9 @@ func (p *ProxmoxHealthChecker) checkAPI(ctx context.Context) error {
 	// 401表示认证失败，说明Token配置有问题
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusUnauthorized {
-			return fmt.Errorf("Proxmox API认证失败 (状态码: %d) - 请检查API Token和TokenID配置", resp.StatusCode)
+			return fmt.Errorf("当前 Proxmox API 认证失败 (状态码: %d) - 请检查 API Token和TokenID配置", resp.StatusCode)
 		}
-		return fmt.Errorf("Proxmox API返回错误状态码: %d", resp.StatusCode)
+		return fmt.Errorf("当前 Proxmox API 返回错误状态码: %d", resp.StatusCode)
 	}
 
 	if p.logger != nil {
@@ -277,11 +277,11 @@ func (p *ProxmoxHealthChecker) checkProxmoxService(ctx context.Context) error {
 	envCommand := utils.BuildEnvCommand("pveversion")
 	output, err := session.CombinedOutput(envCommand)
 	if err != nil {
-		return fmt.Errorf("Proxmox服务不可用: %w", err)
+		return fmt.Errorf("当前 Proxmox 服务不可用: %w", err)
 	}
 
 	if !strings.Contains(string(output), "proxmox-ve") {
-		return fmt.Errorf("Proxmox VE未正确安装")
+		return fmt.Errorf("当前 Proxmox VE 未正确安装")
 	}
 
 	// 检查关键服务状态
@@ -309,7 +309,7 @@ func (p *ProxmoxHealthChecker) checkProxmoxService(ctx context.Context) error {
 		session.Close()
 
 		if err != nil {
-			return fmt.Errorf("Proxmox服务 %s 未运行: %w", service, err)
+			return fmt.Errorf("当前 Proxmox 服务 %s 未运行: %w", service, err)
 		}
 	}
 

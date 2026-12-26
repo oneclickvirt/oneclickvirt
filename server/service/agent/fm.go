@@ -56,7 +56,7 @@ func (a *AgentConn) sendFMRequest(msgType string, payload interface{}, timeout t
 	select {
 	case <-a.doneCh:
 		a.mu.Unlock()
-		return "", nil, fmt.Errorf("Agent 已断开连接")
+		return "", nil, fmt.Errorf("节点 Agent 已断开连接")
 	default:
 	}
 	a.fmPending[reqID] = respCh
@@ -85,7 +85,7 @@ func (a *AgentConn) sendFMRequest(msgType string, payload interface{}, timeout t
 	case <-time.After(timeout):
 		return "", nil, fmt.Errorf("FM 请求超时（%s）", timeout)
 	case <-a.doneCh:
-		return "", nil, fmt.Errorf("Agent 连接断开")
+		return "", nil, fmt.Errorf("节点 Agent 连接断开")
 	}
 }
 

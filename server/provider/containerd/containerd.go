@@ -263,7 +263,7 @@ func (c *ContainerdProvider) CreateInstance(ctx context.Context, config provider
 		return fmt.Errorf("not connected")
 	}
 	if c.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Containerd provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Containerd 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return c.sshCreateInstance(ctx, config)
 }
@@ -276,7 +276,7 @@ func (c *ContainerdProvider) CreateInstanceWithProgress(ctx context.Context, con
 		return fmt.Errorf("not connected")
 	}
 	if c.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Containerd provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Containerd 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return c.sshCreateInstanceWithProgress(ctx, config, progressCallback)
 }
@@ -286,7 +286,7 @@ func (c *ContainerdProvider) StartInstance(ctx context.Context, id string) error
 		return fmt.Errorf("not connected")
 	}
 	if c.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Containerd provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Containerd 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return c.sshStartInstance(ctx, id)
 }
@@ -296,7 +296,7 @@ func (c *ContainerdProvider) StopInstance(ctx context.Context, id string) error 
 		return fmt.Errorf("not connected")
 	}
 	if c.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Containerd provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Containerd 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return c.sshStopInstance(ctx, id)
 }
@@ -306,14 +306,14 @@ func (c *ContainerdProvider) RestartInstance(ctx context.Context, id string) err
 		return fmt.Errorf("not connected")
 	}
 	if c.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Containerd provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Containerd 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return c.sshRestartInstance(ctx, id)
 }
 
 func (c *ContainerdProvider) DeleteInstance(ctx context.Context, id string) error {
 	if c.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Containerd provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Containerd 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	maxReconnectAttempts := 3
 	for attempt := 1; attempt <= maxReconnectAttempts; attempt++ {
@@ -567,7 +567,7 @@ func (c *ContainerdProvider) resolveContainerdNetwork(networkType, staticIPv6 st
 // ExecuteSSHCommand 执行SSH命令
 func (c *ContainerdProvider) ExecuteSSHCommand(ctx context.Context, command string) (string, error) {
 	if !c.connected || c.sshClient == nil {
-		return "", fmt.Errorf("Containerd provider not connected")
+		return "", fmt.Errorf("not connected to the Containerd provider")
 	}
 	output, err := utils.ExecuteShellCommandContext(ctx, c.sshClient, command)
 	if err != nil {

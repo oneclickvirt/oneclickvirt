@@ -225,7 +225,7 @@ func (d *DockerPortMapping) UpdatePortMapping(ctx context.Context, req *portmapp
 
 	// 检查是否尝试修改端口配置
 	if req.HostPort != portModel.HostPort || req.GuestPort != portModel.GuestPort || req.Protocol != portModel.Protocol {
-		return nil, fmt.Errorf("Docker containers do not support dynamic port mapping updates. Port mappings are fixed at container creation time. To change port mappings, you need to recreate the container with new port settings")
+		return nil, fmt.Errorf("recreate the Docker container to change its port mappings")
 	}
 
 	// 只允许更新描述和状态等非端口相关字段

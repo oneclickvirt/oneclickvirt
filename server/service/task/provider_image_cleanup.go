@@ -6,16 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
-	"oneclickvirt/global"
 	adminModel "oneclickvirt/model/admin"
 	providerSvc "oneclickvirt/service/provider"
 	"oneclickvirt/utils"
-
-	"go.uber.org/zap"
 )
 
 type ProviderImageCleanupItem struct {
@@ -64,7 +60,7 @@ func (s *TaskService) executeProviderImageCleanupTask(ctx context.Context, task 
 
 	providerInstance, err := providerSvc.GetProviderInstanceByID(*task.ProviderID)
 	if err != nil {
-		return fmt.Errorf("Provider未连接: %w", err)
+		return fmt.Errorf("节点未连接: %w", err)
 	}
 
 	total := len(payload.Items)
@@ -182,15 +178,4 @@ func isSafeImageID(id string) bool {
 
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
-}
-
-func parseUintOrZero(s string) uint64 {
-	v, _ := strconv.ParseUint(strings.TrimSpace(s), 10, 64)
-	return v
-}
-
-func logProviderCleanupWarning(msg string, fields ...zap.Field) {
-	if global.APP_LOG != nil {
-		global.APP_LOG.Warn(msg, fields...)
-	}
 }

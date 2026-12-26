@@ -6,9 +6,52 @@ import (
 	"strings"
 	"testing"
 
+	"oneclickvirt/global"
+
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
+
+func TestAgentWebSocketStoreUnavailable(t *testing.T) {
+	oldDB, oldLog := global.GetDB(), global.APP_LOG
+	t.Cleanup(func() { global.SetDB(oldDB); global.APP_LOG = oldLog })
+	global.SetDB(nil)
+	global.APP_LOG = nil
+	router := gin.New()
+	router.GET("/api/v1/ws/agent", AgentWebSocket)
+	check := func(want int) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/ws/agent", nil)
+		r.Header.Set("X-Agent-Secret", "private-test-value")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		if w.Code != want || strings.Contains(w.Body.String(), "private-test-value") {
+			t.Fatalf("agent status = %d, want %d, body = %s", w.Code, want, w.Body.String())
+		}
+		if (want == http.StatusServiceUnavailable) != (w.Header().Get("Retry-After") != "") {
+			t.Fatalf("invalid retry policy for HTTP %d", want)
+		}
+	}
+	check(http.StatusServiceUnavailable)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	global.SetDB(db)
+	check(http.StatusServiceUnavailable) // Migration has not created the table yet.
+	if err := db.Exec("CREATE TABLE providers(id INTEGER PRIMARY KEY, agent_secret TEXT, connection_type TEXT, deleted_at DATETIME)").Error; err != nil {
+		t.Fatal(err)
+	}
+	check(http.StatusUnauthorized)
+}
 
 func TestAgentWebSocketAnonymousProbe(t *testing.T) {
 	for _, tls := range []bool{false, true} {

@@ -217,7 +217,7 @@ func (i *IncusHealthChecker) checkAPI(ctx context.Context) error {
 		// 创建带证书认证的HTTP客户端
 		cert, err := tls.LoadX509KeyPair(i.config.CertPath, i.config.KeyPath)
 		if err != nil {
-			return fmt.Errorf("Incus客户端证书加载失败 (路径: %s, %s): %w", i.config.CertPath, i.config.KeyPath, err)
+			return fmt.Errorf("当前 Incus 客户端证书加载失败 (路径: %s, %s): %w", i.config.CertPath, i.config.KeyPath, err)
 		}
 
 		tlsConfig := &tls.Config{
@@ -262,7 +262,7 @@ func (i *IncusHealthChecker) checkAPI(ctx context.Context) error {
 	resp, err := i.httpClient.Do(req)
 	if err != nil {
 		// 如果是连接错误，提供更详细的信息
-		return fmt.Errorf("Incus API连接失败 (检查Incus是否运行且API端口8443可访问，以及客户端证书是否正确配置): %w", err)
+		return fmt.Errorf("当前 Incus API 连接失败 (检查 Incus是否运行且 API 端口8443可访问，以及客户端证书是否正确配置): %w", err)
 	}
 	defer resp.Body.Close()
 
@@ -270,9 +270,9 @@ func (i *IncusHealthChecker) checkAPI(ctx context.Context) error {
 	// 403/401表示认证失败，说明证书配置有问题
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusUnauthorized {
-			return fmt.Errorf("Incus API认证失败 (状态码: %d) - 请检查客户端证书配置", resp.StatusCode)
+			return fmt.Errorf("当前 Incus API 认证失败 (状态码: %d) - 请检查客户端证书配置", resp.StatusCode)
 		}
-		return fmt.Errorf("Incus API返回错误状态码: %d", resp.StatusCode)
+		return fmt.Errorf("当前 Incus API 返回错误状态码: %d", resp.StatusCode)
 	}
 
 	if i.logger != nil {
@@ -317,7 +317,7 @@ func (i *IncusHealthChecker) checkIncusService(ctx context.Context) error {
 	envCommand := utils.BuildEnvCommand("incus --version")
 	output, err := session.CombinedOutput(envCommand)
 	if err != nil {
-		return fmt.Errorf("Incus服务不可用: %w", err)
+		return fmt.Errorf("当前 Incus 服务不可用: %w", err)
 	}
 
 	if strings.TrimSpace(string(output)) == "" {
@@ -345,7 +345,7 @@ func (i *IncusHealthChecker) checkIncusService(ctx context.Context) error {
 	envCommand2 := utils.BuildEnvCommand("incus list")
 	_, err = session2.CombinedOutput(envCommand2)
 	if err != nil {
-		return fmt.Errorf("Incus守护进程未运行或无法连接: %w", err)
+		return fmt.Errorf("当前 Incus 守护进程未运行或无法连接: %w", err)
 	}
 
 	if i.logger != nil {

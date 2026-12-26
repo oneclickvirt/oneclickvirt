@@ -132,28 +132,6 @@ func normalizeMonitorInterfaces(raw string) []string {
 	return interfaces
 }
 
-func cachedInterfacesForInstance(instance *providerModel.Instance) []string {
-	interfaces := make([]string, 0, 2)
-	if v4 := strings.TrimSpace(instance.PmacctInterfaceV4); v4 != "" {
-		interfaces = append(interfaces, v4)
-	}
-	if isIPv6Capable(instance.NetworkType) {
-		if v6 := strings.TrimSpace(instance.PmacctInterfaceV6); v6 != "" {
-			duplicate := false
-			for _, iface := range interfaces {
-				if iface == v6 {
-					duplicate = true
-					break
-				}
-			}
-			if !duplicate {
-				interfaces = append(interfaces, v6)
-			}
-		}
-	}
-	return interfaces
-}
-
 func cachedBindingsForInstance(instance *providerModel.Instance) []TrafficBinding {
 	return buildTrafficBindings(instance, &InstanceInterfaces{
 		V4: strings.TrimSpace(instance.PmacctInterfaceV4),

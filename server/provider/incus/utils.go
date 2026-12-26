@@ -84,14 +84,6 @@ func convertDiskFormat(disk string) string {
 	return disk
 }
 
-// m 辅助函数，返回两个整数中的较小值
-func m(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
 // getDownloadURL 确定下载URL
 func (i *IncusProvider) getDownloadURL(originalURL string, useCDN bool) string {
 	// 如果不使用CDN，直接返回原始URL

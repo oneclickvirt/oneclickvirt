@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	monitoringModel "oneclickvirt/model/monitoring"
 	providerModel "oneclickvirt/model/provider"
 	agentService "oneclickvirt/service/agent"
-	providerService "oneclickvirt/service/provider"
 	taskService "oneclickvirt/service/task"
 
 	"github.com/gin-gonic/gin"
@@ -281,68 +279,6 @@ func buildMonitorSyncTaskResponse(task *monitoringModel.MonitorSyncTask) map[str
 			"errors":    errs,
 		},
 	}
-}
-
-func runProviderMonitorSyncTask(taskID string, providerID uint, config monitoringModel.MonitoringConfig) {
-	now := time.Now()
-	_ = global.GetDB().Model(&monitoringModel.MonitorSyncTask{}).Where("task_id = ?", taskID).
-		Updates(map[string]interface{}{"status": monitoringModel.MonitorSyncTaskStatusRunning, "started_at": &now}).Error
-
-	finish := func(status string, summary *agentService.MonitorSyncSummary, taskErr error) {
-		if summary == nil {
-			summary = &agentService.MonitorSyncSummary{}
-		}
-		finished := time.Now()
-		errorMessage := ""
-		if taskErr != nil {
-			errorMessage = taskErr.Error()
-			if len(summary.Errors) == 0 || summary.Errors[len(summary.Errors)-1] != errorMessage {
-				summary.Errors = append(summary.Errors, errorMessage)
-			}
-		}
-		errorsJSON, _ := json.Marshal(summary.Errors)
-		updates := map[string]interface{}{
-			"status":        status,
-			"total":         summary.Total,
-			"created":       summary.Created,
-			"updated":       summary.Updated,
-			"unchanged":     summary.Unchanged,
-			"failed":        summary.Failed,
-			"cleaned":       summary.Cleaned,
-			"error_message": errorMessage,
-			"errors_json":   string(errorsJSON),
-			"finished_at":   &finished,
-		}
-		if err := global.GetDB().Model(&monitoringModel.MonitorSyncTask{}).Where("task_id = ?", taskID).Updates(updates).Error; err != nil && global.APP_LOG != nil {
-			global.APP_LOG.Warn("update monitor sync task failed", zap.String("task_id", taskID), zap.Error(err))
-		}
-	}
-
-	providerInstance, err := providerService.GetProviderInstanceByID(providerID)
-	if err != nil {
-		finish(monitoringModel.MonitorSyncTaskStatusFailed, &agentService.MonitorSyncSummary{Failed: 1}, fmt.Errorf("Provider未连接: %w", err))
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-	monitorSvc := agentService.NewMonitorService(ctx, global.GetDB().Session(&gorm.Session{}))
-	summary, err := monitorSvc.EnsureMonitorsForProvider(providerInstance, providerID, &config)
-	if err != nil {
-		finish(monitoringModel.MonitorSyncTaskStatusFailed, summary, err)
-		return
-	}
-
-	cleaned, cleanupErr := monitorSvc.CleanupStaleMonitors(providerID, &config)
-	if cleanupErr != nil {
-		if global.APP_LOG != nil {
-			global.APP_LOG.Warn("cleanup stale monitors failed during provider sync", zap.Uint("provider_id", providerID), zap.Error(cleanupErr))
-		}
-		summary.Errors = append(summary.Errors, "cleanup: "+cleanupErr.Error())
-		summary.Failed++
-	}
-	summary.Cleaned = cleaned
-	finish(monitoringModel.MonitorSyncTaskStatusCompleted, summary, nil)
 }
 
 // ListAgentMonitors godoc

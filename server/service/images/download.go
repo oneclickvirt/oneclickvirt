@@ -449,15 +449,6 @@ func (s *ImageDownloadService) validateGzipFile(file *os.File) bool {
 	return err == nil
 }
 
-// getDownloadURL 根据Provider国家和URL确定下载地址
-func (s *ImageDownloadService) getDownloadURL(originalURL, providerCountry string) string {
-	candidates := s.getDownloadURLs(originalURL, providerCountry)
-	if len(candidates) == 0 {
-		return originalURL
-	}
-	return candidates[0]
-}
-
 func (s *ImageDownloadService) getDownloadURLs(originalURL, providerCountry string) []string {
 	// Build the list without probing CDN servers before the primary node.
 	endpoints := append([]string(nil), s.cdnEndpoints...)
@@ -483,46 +474,6 @@ func (s *ImageDownloadService) downloadFromCandidates(candidates []string, fileP
 		lastErr = fmt.Errorf("没有可用的镜像地址")
 	}
 	return lastErr
-}
-
-// getCDNURL 获取随机CDN加速URL
-func (s *ImageDownloadService) getCDNURL(originalURL string) string {
-	// 随机打乱CDN端点顺序
-	endpoints := make([]string, len(s.cdnEndpoints))
-	copy(endpoints, s.cdnEndpoints)
-
-	rand.Shuffle(len(endpoints), func(i, j int) {
-		endpoints[i], endpoints[j] = endpoints[j], endpoints[i]
-	})
-
-	// 尝试每个CDN端点
-	for _, endpoint := range endpoints {
-		cdnURL := endpoint + originalURL
-		if s.testCDNEndpoint(cdnURL) {
-			global.APP_LOG.Debug("使用CDN加速下载",
-				zap.String("originalURL", originalURL),
-				zap.String("cdnURL", cdnURL),
-				zap.String("endpoint", endpoint))
-			return cdnURL
-		}
-	}
-
-	// 如果所有CDN都不可用，回退到原始URL
-	global.APP_LOG.Warn("所有CDN端点都不可用，使用原始URL",
-		zap.String("originalURL", originalURL))
-	return originalURL
-}
-
-// testCDNEndpoint 测试CDN端点是否可用
-func (s *ImageDownloadService) testCDNEndpoint(url string) bool {
-	client := utils.GetHTTPClientWithTimeout(5 * time.Second)
-	resp, err := client.Head(url)
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-
-	return resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent
 }
 
 // downloadFile 下载文件

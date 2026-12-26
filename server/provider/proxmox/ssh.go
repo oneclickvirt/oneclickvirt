@@ -305,7 +305,7 @@ func (p *ProxmoxProvider) sshRestartInstance(ctx context.Context, id string) err
 
 // A confirmed absent guest makes deletion idempotent. Transport/parse failures
 // are deliberately different and must never release its controller allocations.
-var errProxmoxInstanceNotFound = errors.New("Proxmox instance does not exist")
+var errProxmoxInstanceNotFound = errors.New("no such Proxmox instance")
 
 // findVMIDByNameOrID uses one authoritative inventory and exact names. Substring
 // matching could delete a different guest after a failed create reused its VMID.

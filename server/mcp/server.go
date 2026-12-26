@@ -17,7 +17,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"oneclickvirt/constant"
@@ -133,7 +132,6 @@ type PromptArgument struct {
 
 // MCPServer is the MCP protocol handler
 type MCPServer struct {
-	mu         sync.RWMutex
 	apiURL     string
 	apiToken   string
 	httpClient *http.Client

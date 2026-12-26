@@ -188,32 +188,3 @@ func getDefaultConfigMap() map[string]interface{} {
 		},
 	}
 }
-
-// unflattenConfig 将扁平化的配置还原为嵌套结构
-func unflattenConfig(flat map[string]interface{}) map[string]interface{} {
-	result := make(map[string]interface{})
-
-	for key, value := range flat {
-		keys := splitKey(key)
-		if len(keys) == 0 {
-			continue
-		}
-
-		current := result
-		for i := 0; i < len(keys)-1; i++ {
-			k := keys[i]
-			if next, ok := current[k].(map[string]interface{}); ok {
-				current = next
-			} else {
-				newMap := make(map[string]interface{})
-				current[k] = newMap
-				current = newMap
-			}
-		}
-
-		lastKey := keys[len(keys)-1]
-		current[lastKey] = value
-	}
-
-	return result
-}

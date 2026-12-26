@@ -535,7 +535,7 @@ func (s *Service) resolveCreateProvider(req adminModel.CreateInstanceRequest, ow
 				return nil, errors.New("Provider不存在或无权操作该Provider")
 			}
 			if providerID > 0 {
-				return nil, fmt.Errorf("Provider不存在: %d", providerID)
+				return nil, fmt.Errorf("节点不存在: %d", providerID)
 			}
 			return nil, fmt.Errorf("提供商不存在: %s", req.Provider)
 		}

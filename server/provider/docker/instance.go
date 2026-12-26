@@ -18,23 +18,20 @@ import (
 
 // sshListInstances 列出所有实例
 func (d *DockerProvider) sshListInstances(ctx context.Context) ([]provider.Instance, error) {
-	output, err := d.sshClient.ExecuteWithLogging(d.runtime.CLI+" ps -a --format 'table {{.Names}}\\t{{.Status}}\\t{{.Image}}\\t{{.ID}}\\t{{.CreatedAt}}'", "DOCKER_LIST")
+	// Status contains spaces (e.g. "Up 2 hours"). A table split on whitespace
+	// used to return the uptime as the image and the time unit as the ID.
+	output, err := d.sshClient.ExecuteWithLogging(d.runtime.CLI+` ps -a --format '{{.Names}}\t{{.Status}}\t{{.Image}}\t{{.ID}}\t{{.Label "oneclickvirt.parent-instance"}}'`, "DOCKER_LIST")
 	if err != nil {
 		return nil, err
 	}
 
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if len(lines) <= 1 {
-		return []provider.Instance{}, nil
-	}
-
-	var instances []provider.Instance
-	for _, line := range lines[1:] {
-		fields := strings.Fields(line)
+	instances := []provider.Instance{}
+	for _, line := range strings.Split(utils.StripTerminalCSI(output), "\n") {
+		fields := strings.Split(strings.TrimSpace(line), "\t")
 		if len(fields) < 4 {
 			continue
 		}
-		if provider.IsRuntimeInfrastructureContainer(fields[0]) {
+		if provider.IsRuntimeInfrastructureContainer(fields[0]) || (len(fields) > 4 && isAndroidViewer(fields[0], fields[4])) {
 			continue
 		}
 

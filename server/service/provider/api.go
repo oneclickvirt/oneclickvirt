@@ -120,7 +120,7 @@ func (s *ProviderApiService) ConnectProvider(ctx context.Context, req ConnectPro
 	// 连接Provider
 	if err := prov.Connect(ctx, config); err != nil {
 		global.APP_LOG.Error("Provider连接失败", zap.Error(err))
-		return fmt.Errorf("Provider连接失败: %v", err)
+		return fmt.Errorf("节点连接失败: %v", err)
 	}
 
 	global.APP_LOG.Info("Provider连接成功", zap.String("name", req.Name), zap.String("type", req.Type))

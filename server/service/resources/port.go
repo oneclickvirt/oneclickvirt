@@ -827,7 +827,7 @@ func (s *PortMappingService) ActivatePendingControllerPortMappings(ctx context.C
 		return fmt.Errorf("查询控制端转发Provider失败: %w", err)
 	}
 	if !strings.EqualFold(strings.TrimSpace(providerInfo.ConnectionType), "agent") || strings.TrimSpace(providerInfo.PortIP) != "" {
-		return fmt.Errorf("Provider %d 已不再使用控制端转发，拒绝激活预留端口", providerID)
+		return fmt.Errorf("节点 %d 已不再使用控制端转发，拒绝激活预留端口", providerID)
 	}
 
 	ids := make([]uint, 0, len(pending))

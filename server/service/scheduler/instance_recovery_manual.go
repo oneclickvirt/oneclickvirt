@@ -196,7 +196,7 @@ func RecoverProviderManually(ctx context.Context, providerID uint) (*ManualProvi
 	report, err := adminProviderService.NewService().CompareInstancesWithRemoteForRecovery(probeCtx, providerID)
 	cancel()
 	if err != nil {
-		return nil, fmt.Errorf("Provider强制恢复同步远端核对失败: %w", err)
+		return nil, fmt.Errorf("节点强制恢复同步远端核对失败: %w", err)
 	}
 
 	queued, err := enqueueRecoveredInstanceStartsWithOptionsContext(ctx, providerID, report.MatchedInstances, true)
@@ -286,10 +286,6 @@ func manualRecoveryProviderCandidateScope(db *gorm.DB, now time.Time) *gorm.DB {
 			healthAutoFreezeReasonPattern(), agentHealthAutoFreezeReasonPattern()).
 		Where("recovery_lease_expires_at IS NULL OR recovery_lease_expires_at <= ?", now).
 		Where("recovery_last_recovery_attempt_at IS NULL OR recovery_last_recovery_attempt_at <= ?", now.Add(-instanceRecoveryManualCooldown))
-}
-
-func loadManualRecoveryProvider(providerID uint) (providerModel.Provider, error) {
-	return loadManualRecoveryProviderContext(context.Background(), providerID)
 }
 
 func loadManualRecoveryProviderContext(ctx context.Context, providerID uint) (providerModel.Provider, error) {

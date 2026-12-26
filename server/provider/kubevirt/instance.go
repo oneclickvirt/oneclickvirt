@@ -59,19 +59,6 @@ func (p *KubeVirtProvider) GetInstance(ctx context.Context, id string) (*provide
 	return nil, fmt.Errorf("instance %s not found", id)
 }
 
-// vmStatusJSON kubectl get vmi 的JSON输出结构
-type vmStatusJSON struct {
-	Items []struct {
-		Metadata struct {
-			Name string `json:"name"`
-			UID  string `json:"uid"`
-		} `json:"metadata"`
-		Status struct {
-			Phase string `json:"phase"`
-		} `json:"status"`
-	} `json:"items"`
-}
-
 // sshListInstances 通过kubectl列出所有KubeVirt虚拟机
 func (p *KubeVirtProvider) sshListInstances(ctx context.Context) ([]provider.Instance, error) {
 	output, err := p.sshClient.Execute(fmt.Sprintf(

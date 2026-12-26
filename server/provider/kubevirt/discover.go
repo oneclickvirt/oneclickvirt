@@ -365,11 +365,6 @@ func filterPortMappings(allSvcs []svcItem, vmName string) []provider.DiscoveredP
 	return mappings
 }
 
-// discoverPortMappings 发现VM的端口映射（NodePort Service）- 保留供单VM查询使用
-func (p *KubeVirtProvider) discoverPortMappings(ctx context.Context, vmName string) []provider.DiscoveredPortMapping {
-	return filterPortMappings(p.fetchAllServices(), vmName)
-}
-
 // parseMemoryString 解析内存字符串 (如 "1Gi", "512Mi", "2048M")
 func parseMemoryString(memStr string) int64 {
 	memStr = strings.TrimSpace(memStr)

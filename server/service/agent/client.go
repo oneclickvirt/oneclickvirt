@@ -261,11 +261,6 @@ func (c *Client) doRequest(method, path string, body interface{}, result interfa
 	return c.doHTTPRequestWithTimeout(method, path, body, result, requestTimeout)
 }
 
-// doHTTPRequest performs the actual HTTP call.
-func (c *Client) doHTTPRequest(method, path string, body interface{}, result interface{}) error {
-	return c.doHTTPRequestWithTimeout(method, path, body, result, 0)
-}
-
 func (c *Client) doHTTPRequestWithTimeout(method, path string, body interface{}, result interface{}, timeout time.Duration) error {
 	return c.doHTTPRequestContext(context.Background(), method, path, body, result, timeout)
 }

@@ -137,7 +137,7 @@ func (s *TaskService) executeDeleteInstanceTask(ctx context.Context, task *admin
 				case <-ctx.Done():
 					timer.Stop()
 					if restoreErr := domainSvc.RestoreInstanceDomainsAfterDeleteFailure(instance.ID); restoreErr != nil {
-						return fmt.Errorf("Provider删除取消，恢复域名代理也失败: %w", errors.Join(ctx.Err(), restoreErr))
+						return fmt.Errorf("节点删除取消，恢复域名代理也失败: %w", errors.Join(ctx.Err(), restoreErr))
 					}
 					return ctx.Err()
 				case <-timer.C:
@@ -171,9 +171,9 @@ func (s *TaskService) executeDeleteInstanceTask(ctx context.Context, task *admin
 			lastErr = fmt.Errorf("provider deletion failed without an error")
 		}
 		if restoreErr := domainSvc.RestoreInstanceDomainsAfterDeleteFailure(instance.ID); restoreErr != nil {
-			return fmt.Errorf("Provider删除实例失败，保留实例及端口记录以便重试；恢复域名代理也失败: %w", errors.Join(lastErr, restoreErr))
+			return fmt.Errorf("节点删除实例失败，保留实例及端口记录以便重试；恢复域名代理也失败: %w", errors.Join(lastErr, restoreErr))
 		}
-		return fmt.Errorf("Provider删除实例失败，保留实例及端口记录以便重试: %w", lastErr)
+		return fmt.Errorf("节点删除实例失败，保留实例及端口记录以便重试: %w", lastErr)
 	}
 
 	// 更新进度 (80%)

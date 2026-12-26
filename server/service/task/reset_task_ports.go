@@ -14,7 +14,6 @@ import (
 	providerModel "oneclickvirt/model/provider"
 	systemModel "oneclickvirt/model/system"
 	providerCore "oneclickvirt/provider"
-	"oneclickvirt/provider/portmapping"
 	traffic_monitor "oneclickvirt/service/admin/traffic_monitor"
 	agentLifecycle "oneclickvirt/service/agent"
 	"oneclickvirt/service/firewall"
@@ -212,65 +211,6 @@ func (s *TaskService) persistResetPortResults(ctx context.Context, resetCtx *Res
 	})
 }
 
-// createPortMappingDirect 直接创建端口映射（绕过任务系统）
-func (s *TaskService) createPortMappingDirect(ctx context.Context, resetCtx *ResetTaskContext, oldPort providerModel.Port) error {
-	// 获取Provider实例（暂时不需要直接使用prov）
-	// portmapping.Manager会自动处理provider连接
-
-	// 确定端口映射类型
-	portMappingType := resetCtx.Provider.Type
-	if portMappingType == "proxmox" || portMappingType == "proxmoxve" {
-		portMappingType = "iptables"
-	}
-
-	// 使用portmapping管理器创建端口映射
-	manager := portmapping.NewManager(&portmapping.ManagerConfig{
-		DefaultMappingMethod: resetCtx.Provider.IPv4PortMappingMethod,
-	})
-
-	portReq := &portmapping.PortMappingRequest{
-		InstanceID:    fmt.Sprintf("%d", resetCtx.NewInstanceID),
-		ProviderID:    resetCtx.Provider.ID,
-		Protocol:      oldPort.Protocol,
-		HostPort:      oldPort.HostPort,
-		GuestPort:     oldPort.GuestPort,
-		Description:   oldPort.Description,
-		MappingMethod: resetCtx.Provider.IPv4PortMappingMethod,
-		IsSSH:         &oldPort.IsSSH,
-	}
-
-	// 创建端口映射（在远程服务器上）
-	result, err := manager.CreatePortMapping(ctx, portMappingType, portReq)
-	if err != nil {
-		// 即使远程创建失败，也尝试创建数据库记录（状态为failed）
-		s.dbService.ExecuteTransaction(ctx, func(tx *gorm.DB) error {
-			newPort := providerModel.Port{
-				InstanceID:    resetCtx.NewInstanceID,
-				ProviderID:    resetCtx.Provider.ID,
-				HostPort:      oldPort.HostPort,
-				GuestPort:     oldPort.GuestPort,
-				Protocol:      oldPort.Protocol,
-				Description:   oldPort.Description,
-				Status:        "failed",
-				IsSSH:         oldPort.IsSSH,
-				IsAutomatic:   oldPort.IsAutomatic,
-				PortType:      oldPort.PortType,
-				MappingMethod: oldPort.MappingMethod,
-				IPv6Enabled:   oldPort.IPv6Enabled,
-			}
-			return tx.Create(&newPort).Error
-		})
-		return fmt.Errorf("在远程服务器上创建端口映射失败: %v", err)
-	}
-
-	global.APP_LOG.Debug("端口映射已应用到远程服务器",
-		zap.Uint("portId", result.ID),
-		zap.Int("hostPort", result.HostPort),
-		zap.Int("guestPort", result.GuestPort))
-
-	return nil
-}
-
 // resetTask_ReinitializeMonitoring 阶段8: 重新初始化监控
 func (s *TaskService) resetTask_ReinitializeMonitoring(ctx context.Context, task *adminModel.Task, resetCtx *ResetTaskContext) error {
 	s.updateTaskProgress(task.ID, 96, "step.reinitMonitoringService")
@@ -439,7 +379,7 @@ func (s *TaskService) configureProviderPortMappingsDetailed(ctx context.Context,
 		SetupPortMappingWithIP(context.Context, string, int, int, string, string, string) error
 	})
 	if !ok {
-		return nil, fmt.Errorf("Provider不支持重建端口映射: %s", resetCtx.Provider.Type)
+		return nil, fmt.Errorf("节点不支持重建端口映射: %s", resetCtx.Provider.Type)
 	}
 	// Cache both success and failure once per family. Never fall back to the old
 	// guest IP or use IPv6 for a missing IPv4 lease after the guest was replaced.

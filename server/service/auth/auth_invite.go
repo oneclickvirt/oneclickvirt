@@ -13,36 +13,6 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// verifyInviteCode 验证邀请码
-func (s *AuthService) verifyInviteCode(code string) error {
-	var inviteCode system.InviteCode
-	err := global.GetDB().Where("code = ? AND status = ?", code, 1).First(&inviteCode).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return common.NewError(common.CodeInviteCodeInvalid)
-		}
-		return err
-	}
-	// 检查使用次数
-	if inviteCode.MaxUses > 0 && inviteCode.UsedCount >= inviteCode.MaxUses {
-		return common.NewError(common.CodeInviteCodeUsed)
-	}
-	// 检查过期时间
-	if inviteCode.ExpiresAt != nil {
-		now := time.Now()
-		global.APP_LOG.Debug("verifyInviteCode邀请码过期时间检查",
-			zap.Uint("inviteCodeID", inviteCode.ID),
-			zap.Time("expiresAt", *inviteCode.ExpiresAt),
-			zap.Time("now", now),
-			zap.Bool("isExpired", inviteCode.ExpiresAt.Before(now)))
-
-		if inviteCode.ExpiresAt.Before(now) {
-			return common.NewError(common.CodeInviteCodeExpired)
-		}
-	}
-	return nil
-}
-
 // useInviteCodeWithTx 使用邀请码（带事务支持）
 // 在事务内验证并标记邀请码为已使用，确保原子性
 func (s *AuthService) useInviteCodeWithTx(db *gorm.DB, code string, ip string, userAgent string) error {

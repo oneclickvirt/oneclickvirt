@@ -81,7 +81,7 @@ func (s *ResourceService) CheckProviderResourcesWithTx(tx *gorm.DB, req resource
 				zap.Uint("providerId", req.ProviderID),
 				zap.String("error", utils.TruncateString(err.Error(), 200)))
 		}
-		return nil, fmt.Errorf("Provider不存在: %v", err)
+		return nil, fmt.Errorf("节点不存在: %v", err)
 	}
 
 	// 实时刷新实例计数（传入事务以确保一致性读取）
@@ -120,7 +120,7 @@ func (s *ResourceService) RecordExistingInstanceResourceUsageInTx(tx *gorm.DB, p
 		global.APP_LOG.Error("锁定Provider失败",
 			zap.Uint("providerId", providerID),
 			zap.String("error", utils.TruncateString(err.Error(), 200)))
-		return fmt.Errorf("Provider不存在或无法锁定: %v", err)
+		return fmt.Errorf("节点不存在或无法锁定: %v", err)
 	}
 
 	s.refreshInstanceCountsInTx(tx, &provider)
@@ -190,7 +190,7 @@ func (s *ResourceService) checkResourcesInTransaction(req resource.ResourceCheck
 				zap.Uint("providerId", req.ProviderID),
 				zap.String("error", utils.TruncateString(err.Error(), 200)))
 		}
-		return nil, fmt.Errorf("Provider不存在: %v", err)
+		return nil, fmt.Errorf("节点不存在: %v", err)
 	}
 
 	// 实时刷新实例计数（缓存值可能过时）
@@ -361,7 +361,7 @@ func (s *ResourceService) AllocateResourcesInTx(tx *gorm.DB, providerID uint, in
 		global.APP_LOG.Error("锁定Provider失败",
 			zap.Uint("providerId", providerID),
 			zap.String("error", utils.TruncateString(err.Error(), 200)))
-		return fmt.Errorf("Provider不存在或无法锁定: %v", err)
+		return fmt.Errorf("节点不存在或无法锁定: %v", err)
 	}
 
 	availableCPU := provider.NodeCPUCores - provider.UsedCPUCores
@@ -492,7 +492,7 @@ func (s *ResourceService) ReleaseResourcesInTx(tx *gorm.DB, providerID uint, ins
 		global.APP_LOG.Error("锁定Provider失败",
 			zap.Uint("providerId", providerID),
 			zap.String("error", utils.TruncateString(err.Error(), 200)))
-		return fmt.Errorf("Provider不存在或无法锁定: %v", err)
+		return fmt.Errorf("节点不存在或无法锁定: %v", err)
 	}
 
 	// 更新资源占用（根据资源限制配置决定是否回收）
@@ -614,7 +614,7 @@ func (s *ResourceService) SyncProviderResources(providerID uint) error {
 	return dbService.ExecuteTransaction(context.Background(), func(tx *gorm.DB) error {
 		var provider providerModel.Provider
 		if err := tx.First(&provider, providerID).Error; err != nil {
-			return fmt.Errorf("Provider不存在: %v", err)
+			return fmt.Errorf("节点不存在: %v", err)
 		}
 
 		// 统计当前实例资源使用
@@ -703,7 +703,7 @@ func (s *ResourceService) SyncProviderResources(providerID uint) error {
 func (s *ResourceService) GetProviderResourceStatus(providerID uint) (map[string]interface{}, error) {
 	var provider providerModel.Provider
 	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
-		return nil, fmt.Errorf("Provider不存在: %v", err)
+		return nil, fmt.Errorf("节点不存在: %v", err)
 	}
 
 	status := map[string]interface{}{
@@ -748,7 +748,7 @@ func (s *ResourceService) GetProviderResourceStatus(providerID uint) (map[string
 func (s *ResourceService) ValidateInstanceTypeSupport(providerID uint, instanceType string) error {
 	var provider providerModel.Provider
 	if err := global.GetDB().First(&provider, providerID).Error; err != nil {
-		return fmt.Errorf("Provider不存在: %v", err)
+		return fmt.Errorf("节点不存在: %v", err)
 	}
 
 	switch instanceType {

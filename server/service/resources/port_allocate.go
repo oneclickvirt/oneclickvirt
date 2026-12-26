@@ -110,7 +110,7 @@ func (s *PortMappingService) allocateConsecutivePorts(providerID uint, rangeStar
 
 	var providerInfo provider.Provider
 	if err := global.GetDB().Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
-		return 0, fmt.Errorf("Provider不存在: %v", err)
+		return 0, fmt.Errorf("节点不存在: %v", err)
 	}
 
 	// 检查端口段是否超出范围
@@ -127,7 +127,7 @@ func (s *PortMappingService) allocateConsecutivePorts(providerID uint, rangeStar
 	var allocatedPort int
 	err := global.GetDB().Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
-			return fmt.Errorf("Provider不存在: %v", err)
+			return fmt.Errorf("节点不存在: %v", err)
 		}
 		if providerInfo.PortRangeStart != rangeStart || providerInfo.PortRangeEnd != rangeEnd {
 			return fmt.Errorf("Provider端口范围在分配期间发生变化，请重试")
@@ -170,7 +170,7 @@ func (s *PortMappingService) OptimizeNextAvailablePortInTx(tx *gorm.DB, provider
 	// 获取Provider当前配置
 	var providerInfo provider.Provider
 	if err := tx.Where("id = ?", providerID).First(&providerInfo).Error; err != nil {
-		return fmt.Errorf("Provider不存在: %v", err)
+		return fmt.Errorf("节点不存在: %v", err)
 	}
 
 	// 找到最小的已释放端口

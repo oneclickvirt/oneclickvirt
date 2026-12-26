@@ -85,7 +85,7 @@ func (d *DockerProvider) DiscoverInstances(ctx context.Context) ([]provider.Disc
 	var discoveredInstances []provider.DiscoveredInstance
 
 	for _, container := range containers {
-		if provider.IsRuntimeInfrastructureContainer(container.Name) {
+		if provider.IsRuntimeInfrastructureContainer(container.Name) || isAndroidViewer(container.Name, container.Config.Labels["oneclickvirt.parent-instance"]) {
 			continue
 		}
 		discovered := provider.DiscoveredInstance{

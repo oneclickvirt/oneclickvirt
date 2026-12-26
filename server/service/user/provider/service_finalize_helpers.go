@@ -155,12 +155,6 @@ func applyFinalizedSSHPort(db *gorm.DB, instance providerModel.Instance, dbProvi
 	return nil
 }
 
-// waitForInstanceSSHReady 智能等待实例SSH服务就绪
-// 通过轮询检查SSH端口是否可连接，而不是盲目等待固定时间
-func (s *Service) waitForInstanceSSHReady(ctx context.Context, instanceID, providerID, taskID uint, maxWaitTime time.Duration) error {
-	return s.waitForInstanceSSHReadyInRange(ctx, instanceID, providerID, taskID, maxWaitTime, 75, 79)
-}
-
 func providerCreateSSHWaitTimeout(provider providerModel.Provider, instance providerModel.Instance) time.Duration {
 	providerType := utils.NormalizeProviderType(provider.Type)
 	instanceType := utils.NormalizeInstanceType(instance.InstanceType)
@@ -303,7 +297,7 @@ func (s *Service) ensureInstanceRunnableAfterCreate(ctx context.Context, instanc
 	providerSvc := providerService.GetProviderService()
 	providerInstance, exists := providerSvc.GetProviderByID(providerID)
 	if !exists || providerInstance == nil || !providerInstance.IsConnected() {
-		return fmt.Errorf("Provider %d 未连接，无法确认实例 %s 创建后状态", providerID, instance.Name)
+		return fmt.Errorf("节点 %d 未连接，无法确认实例 %s 创建后状态", providerID, instance.Name)
 	}
 
 	actual, err := providerInstance.GetInstance(ctx, instance.ProviderInstanceIdentifier())

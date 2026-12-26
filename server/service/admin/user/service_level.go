@@ -148,59 +148,6 @@ func (s *Service) BatchUpdateUserStatus(userIDs []uint, status int) error {
 	return nil
 }
 
-// syncUserResourceLimits 同步用户资源限制到对应等级配置
-func (s *Service) syncUserResourceLimits(userIDs []uint) error {
-	return s.syncUserResourceLimitsWithDB(global.GetDB(), userIDs)
-}
-
-// syncUserResourceLimitsWithDB 在指定 DB/事务中同步用户资源限制。
-func (s *Service) syncUserResourceLimitsWithDB(db *gorm.DB, userIDs []uint) error {
-	if len(userIDs) == 0 {
-		return nil
-	}
-
-	var users []userModel.User
-	if err := db.Select("id, level").Where("id IN ?", userIDs).Find(&users).Error; err != nil {
-		global.APP_LOG.Error("查询用户信息失败", zap.Error(err))
-		return err
-	}
-
-	levelGroups := make(map[int][]uint)
-	for _, user := range users {
-		levelGroups[user.Level] = append(levelGroups[user.Level], user.ID)
-	}
-
-	for level, ids := range levelGroups {
-		updateData, err := userquota.BuildLimitUpdateMap(level)
-		if err != nil {
-			global.APP_LOG.Error("构建用户资源限制失败",
-				zap.Int("level", level),
-				zap.Uints("userIDs", ids),
-				zap.Error(err))
-			return err
-		}
-
-		for _, batch := range splitUintBatch(ids, 500) {
-			if err := db.Model(&userModel.User{}).
-				Where("id IN ?", batch).
-				Updates(updateData).Error; err != nil {
-				global.APP_LOG.Error("同步用户资源限制失败",
-					zap.Int("level", level),
-					zap.Uints("userIDs", batch),
-					zap.Error(err))
-				return err
-			}
-		}
-
-		global.APP_LOG.Debug("同步用户资源限制成功",
-			zap.Int("level", level),
-			zap.Int("userCount", len(ids)),
-			zap.Any("updateData", updateData))
-	}
-
-	return nil
-}
-
 func splitUintBatch(ids []uint, size int) [][]uint {
 	if len(ids) == 0 {
 		return nil

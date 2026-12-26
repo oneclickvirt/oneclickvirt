@@ -417,7 +417,7 @@ func (s *TaskService) StartTask(taskID uint) error {
 			zap.Uint("providerID", task.ProviderID),
 			zap.Uint("existingTaskID", existing.ID),
 			zap.Uint("newTaskID", taskID))
-		return fmt.Errorf("Provider %d 已有配置任务 %d", task.ProviderID, existing.ID)
+		return fmt.Errorf("节点 %d 已有配置任务 %d", task.ProviderID, existing.ID)
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return fmt.Errorf("检查Provider配置任务失败: %w", err)
 	}
@@ -450,7 +450,7 @@ func (s *TaskService) StartTask(taskID uint) error {
 			zap.Uint("providerID", task.ProviderID),
 			zap.Uint("existingTaskID", ctx.Task.ID),
 			zap.Uint("newTaskID", taskID))
-		return fmt.Errorf("Provider %d 已有正在运行的任务 %d", task.ProviderID, ctx.Task.ID)
+		return fmt.Errorf("节点 %d 已有正在运行的任务 %d", task.ProviderID, ctx.Task.ID)
 	}
 	s.runningTasks[task.ProviderID] = taskCtx
 	s.mutex.Unlock()

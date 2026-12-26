@@ -496,21 +496,6 @@ func normalizePCIBus(bus string) string {
 	return bus
 }
 
-// splitGPUsNPUs 从缓存的设备列表中分离 GPU 和 NPU
-func splitGPUsNPUs(devices []map[string]interface{}) ([]map[string]interface{}, []map[string]interface{}) {
-	gpus := make([]map[string]interface{}, 0)
-	npus := make([]map[string]interface{}, 0)
-	for _, d := range devices {
-		kind, _ := d["kind"].(string)
-		if strings.EqualFold(strings.TrimSpace(kind), "npu") {
-			npus = append(npus, d)
-		} else {
-			gpus = append(gpus, d)
-		}
-	}
-	return gpus, npus
-}
-
 // parseLXDGPUInfo 解析 lxc/incus info --resources 中的GPU片段
 func parseLXDGPUInfo(raw string) []map[string]string {
 	gpus := make([]map[string]string, 0)

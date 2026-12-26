@@ -1,8 +1,6 @@
 package config
 
 import (
-	"time"
-
 	"go.uber.org/zap"
 )
 
@@ -157,44 +155,4 @@ func (cm *ConfigManager) handleDatabaseFirst() error {
 	cm.logger.Info("数据库配置已成功同步到全局配置")
 
 	return nil
-}
-
-// shouldPreferDatabaseConfig 智能判断是否应该优先使用数据库配置
-// 用于处理升级场景：数据库有配置但标志文件丢失的情况
-func (cm *ConfigManager) shouldPreferDatabaseConfig() bool {
-	// 策略1：检查数据库中是否有非默认配置（说明用户修改过）
-	var configs []SystemConfig
-	if err := cm.db.Find(&configs).Error; err != nil {
-		cm.logger.Warn("查询数据库配置失败，默认使用YAML", zap.Error(err))
-		return false
-	}
-
-	if len(configs) == 0 {
-		return false
-	}
-
-	// 策略2：只要数据库中有任何配置数据，就认为系统已经初始化过
-	// 应该优先使用数据库配置，避免用户配置丢失
-	var count int64
-	cm.db.Model(&SystemConfig{}).Count(&count)
-	if count > 0 {
-		cm.logger.Info("数据库system_configs表存在且有数据，优先使用数据库",
-			zap.Int64("count", count))
-		return true
-	}
-
-	// 策略3：检查数据库配置的更新时间（作为补充验证）
-	// 如果最近有更新，说明是用户修改过的配置
-	var latestConfig SystemConfig
-	if err := cm.db.Order("updated_at DESC").First(&latestConfig).Error; err == nil {
-		// 只要有配置记录，就认为应该使用数据库（移除24小时限制）
-		cm.logger.Info("数据库配置存在，优先使用数据库",
-			zap.Time("lastUpdate", latestConfig.UpdatedAt),
-			zap.Duration("timeSince", time.Since(latestConfig.UpdatedAt)))
-		return true
-	}
-
-	// 默认情况：使用YAML配置
-	cm.logger.Info("判断为首次启动，使用YAML配置")
-	return false
 }

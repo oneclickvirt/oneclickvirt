@@ -318,7 +318,7 @@ func (d *DockerProvider) CreateInstance(ctx context.Context, config provider.Ins
 
 	// Docker provider只支持SSH，检查执行规则
 	if d.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Docker provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Docker 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 
 	return d.sshCreateInstance(ctx, config)
@@ -336,7 +336,7 @@ func (d *DockerProvider) CreateInstanceWithProgress(ctx context.Context, config 
 
 	// Docker provider只支持SSH，检查执行规则
 	if d.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Docker provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Docker 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 
 	global.APP_LOG.Debug("准备调用sshCreateInstanceWithProgress",
@@ -353,7 +353,7 @@ func (d *DockerProvider) StartInstance(ctx context.Context, id string) error {
 
 	// Docker provider只支持SSH，检查执行规则
 	if d.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Docker provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Docker 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 
 	return d.sshStartInstance(ctx, id)
@@ -366,7 +366,7 @@ func (d *DockerProvider) StopInstance(ctx context.Context, id string) error {
 
 	// Docker provider只支持SSH，检查执行规则
 	if d.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Docker provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Docker 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 
 	return d.sshStopInstance(ctx, id)
@@ -379,7 +379,7 @@ func (d *DockerProvider) RestartInstance(ctx context.Context, id string) error {
 
 	// Docker provider只支持SSH，检查执行规则
 	if d.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Docker provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Docker 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 
 	return d.sshRestartInstance(ctx, id)
@@ -388,7 +388,7 @@ func (d *DockerProvider) RestartInstance(ctx context.Context, id string) error {
 func (d *DockerProvider) DeleteInstance(ctx context.Context, id string) error {
 	// Docker provider只支持SSH，检查执行规则
 	if d.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Docker provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Docker 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 
 	// 增强版删除实例，带重连机制
@@ -766,7 +766,7 @@ func (d *DockerProvider) resolveDockerContainerNetwork(networkType, staticIPv6 s
 // ExecuteSSHCommand 执行SSH命令
 func (d *DockerProvider) ExecuteSSHCommand(ctx context.Context, command string) (string, error) {
 	if !d.connected || !d.sshClient.HasExecutor() {
-		return "", fmt.Errorf("Docker provider not connected")
+		return "", fmt.Errorf("not connected to the Docker provider")
 	}
 
 	global.APP_LOG.Debug("执行SSH命令",

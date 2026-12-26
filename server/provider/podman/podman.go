@@ -273,7 +273,7 @@ func (p *PodmanProvider) CreateInstance(ctx context.Context, config provider.Ins
 		return fmt.Errorf("not connected")
 	}
 	if p.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Podman provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Podman 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return p.sshCreateInstance(ctx, config)
 }
@@ -286,7 +286,7 @@ func (p *PodmanProvider) CreateInstanceWithProgress(ctx context.Context, config 
 		return fmt.Errorf("not connected")
 	}
 	if p.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Podman provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Podman 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return p.sshCreateInstanceWithProgress(ctx, config, progressCallback)
 }
@@ -296,7 +296,7 @@ func (p *PodmanProvider) StartInstance(ctx context.Context, id string) error {
 		return fmt.Errorf("not connected")
 	}
 	if p.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Podman provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Podman 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return p.sshStartInstance(ctx, id)
 }
@@ -306,7 +306,7 @@ func (p *PodmanProvider) StopInstance(ctx context.Context, id string) error {
 		return fmt.Errorf("not connected")
 	}
 	if p.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Podman provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Podman 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return p.sshStopInstance(ctx, id)
 }
@@ -316,14 +316,14 @@ func (p *PodmanProvider) RestartInstance(ctx context.Context, id string) error {
 		return fmt.Errorf("not connected")
 	}
 	if p.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Podman provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Podman 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	return p.sshRestartInstance(ctx, id)
 }
 
 func (p *PodmanProvider) DeleteInstance(ctx context.Context, id string) error {
 	if p.config.ExecutionRule == "api_only" {
-		return fmt.Errorf("Podman provider不支持API调用，无法使用api_only执行规则")
+		return fmt.Errorf("当前 Podman 节点不支持 API 调用，无法使用 api_only 执行规则")
 	}
 	maxReconnectAttempts := 3
 	for attempt := 1; attempt <= maxReconnectAttempts; attempt++ {
@@ -438,12 +438,6 @@ func (p *PodmanProvider) enrichInstanceWithNetworkInfo(instance *provider.Instan
 	instances := []provider.Instance{*instance}
 	p.enrichInstancesWithNetworkInfo(&instances)
 	*instance = instances[0]
-}
-
-// checkIPv6NetworkAvailable 检查IPv6网络是否可用
-func (p *PodmanProvider) checkIPv6NetworkAvailable() bool {
-	_, available := p.podmanIPv6NetworkAvailability()
-	return available
 }
 
 // podmanIPv6NetworkAvailability validates the installer-owned IPv6 network
@@ -585,7 +579,7 @@ func parsePodmanIPv6NetworkMode(value string) (string, bool) {
 // ExecuteSSHCommand 执行SSH命令
 func (p *PodmanProvider) ExecuteSSHCommand(ctx context.Context, command string) (string, error) {
 	if !p.connected || !p.sshClient.HasExecutor() {
-		return "", fmt.Errorf("Podman provider not connected")
+		return "", fmt.Errorf("not connected to the Podman provider")
 	}
 	output, err := utils.ExecuteShellCommandContext(ctx, p.sshClient, command)
 	if err != nil {

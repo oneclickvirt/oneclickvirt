@@ -141,7 +141,7 @@ func (s *AuthService) sendTelegramCode(telegram, code string) error {
 
 	// 检查Bot Token是否配置
 	if config.TelegramBotToken == "" {
-		return errors.New("Telegram Bot Token未配置")
+		return errors.New("未配置 Telegram Bot Token")
 	}
 
 	global.APP_LOG.Debug("发送验证码到Telegram",
@@ -162,7 +162,7 @@ func (s *AuthService) sendTelegramCode(telegram, code string) error {
 		global.APP_LOG.Error("发送Telegram验证码失败",
 			zap.String("telegram", telegram),
 			zap.Error(err))
-		return fmt.Errorf("Telegram消息发送失败: %w", err)
+		return fmt.Errorf("通过 Telegram 发送消息失败: %w", err)
 	}
 
 	return nil
@@ -203,22 +203,6 @@ func (s *AuthService) sendQQCode(qq, code string) error {
 	// 如果未配置可用的QQ消息通道，返回友好错误
 	_ = message // keep for future webhook implementation
 	return fmt.Errorf("QQ验证码发送未配置有效的消息通道（QQ号: %s, 验证码: 已生成）。建议使用邮箱或Telegram接收验证码", qq)
-}
-
-func (s *AuthService) sendSMSCode(phone, code string) error {
-	global.APP_LOG.Debug("发送验证码到手机",
-		zap.String("phone", phone),
-		zap.String("operation", "send_verification_code"))
-
-	// 在非生产环境下直接返回成功
-	if global.GetAppConfig().System.Env != "production" {
-		global.APP_LOG.Debug("非生产环境模拟短信验证码发送成功", zap.String("phone", phone))
-		return nil
-	}
-
-	global.APP_LOG.Warn("短信验证码服务未配置",
-		zap.String("phone", phone))
-	return errors.New("短信验证码服务未配置，请使用邮箱、Telegram或QQ验证码")
 }
 
 func (s *AuthService) sendEmail(to, subject, body string) error {

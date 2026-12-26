@@ -15,7 +15,6 @@ import (
 	domainService "oneclickvirt/service/domain"
 	"oneclickvirt/service/firewall"
 	ipv6TunnelService "oneclickvirt/service/ipv6tunnel"
-	"oneclickvirt/service/pmacct"
 	providerService "oneclickvirt/service/provider"
 	"oneclickvirt/service/task"
 	"os"
@@ -538,14 +537,4 @@ func (s *Service) batchCleanupProviderTrafficData(providerID uint, instanceIDs [
 			zap.Uint("providerID", providerID),
 			zap.Int64("count", metricResult.RowsAffected))
 	}
-}
-
-// cleanupPmacctDataOptimized 使用预加载的数据清理pmacct
-func (s *Service) cleanupPmacctDataOptimized(
-	pmacctService *pmacct.Service,
-	instance *providerModel.Instance,
-	providerInstance provider.Provider,
-) error {
-	// 调用原有的清理方法，它会处理宿主机清理和数据库清理
-	return pmacctService.CleanupPmacctData(instance.ID)
 }

@@ -482,14 +482,6 @@ func recoveryProviderMayBeProbed(providerID uint) (bool, error) {
 	return recoveryProviderMayBeProbedWithOptionsContext(context.Background(), providerID, false)
 }
 
-// recoveryProviderMayBeProbedWithOptions is the post-claim authorization
-// check shared by periodic and explicitly requested recovery. A manual run may
-// verify an inactive-but-not-frozen node whose health status has not caught up
-// yet; it still never bypasses expiry or a manual freeze.
-func recoveryProviderMayBeProbedWithOptions(providerID uint, allowInactive bool) (bool, error) {
-	return recoveryProviderMayBeProbedWithOptionsContext(context.Background(), providerID, allowInactive)
-}
-
 func recoveryProviderMayBeProbedWithOptionsContext(ctx context.Context, providerID uint, allowInactive bool) (bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -564,10 +556,6 @@ func enqueueRecoveredInstanceStarts(providerID uint, snapshots []adminProviderSe
 	return enqueueRecoveredInstanceStartsWithOptionsContext(context.Background(), providerID, snapshots, false)
 }
 
-func enqueueRecoveredInstanceStartsWithOptions(providerID uint, snapshots []adminProviderService.MatchedInstanceSnapshot, allowInactive bool) (int, error) {
-	return enqueueRecoveredInstanceStartsWithOptionsContext(context.Background(), providerID, snapshots, allowInactive)
-}
-
 func enqueueRecoveredInstanceStartsWithOptionsContext(ctx context.Context, providerID uint, snapshots []adminProviderService.MatchedInstanceSnapshot, allowInactive bool) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -612,10 +600,6 @@ func enqueueRecoveredInstanceStartsWithOptionsContext(ctx context.Context, provi
 		}
 	}
 	return totalStarted, nil
-}
-
-func enqueueRecoveredInstanceStartBatch(providerID uint, candidates []recoveryStartCandidate, allowInactive bool) (int, error) {
-	return enqueueRecoveredInstanceStartBatchContext(context.Background(), providerID, candidates, allowInactive)
 }
 
 func enqueueRecoveredInstanceStartBatchContext(parentCtx context.Context, providerID uint, candidates []recoveryStartCandidate, allowInactive bool) (int, error) {
@@ -809,10 +793,6 @@ func recoveryInstanceEligible(instance providerModel.Instance, now time.Time) bo
 		return false
 	}
 	return instance.Status == constant.InstanceStatusRunning || instance.Status == constant.InstanceStatusStopped
-}
-
-func completeProviderRecovery(candidate providerModel.Provider, claim *providerRecoveryClaim) error {
-	return completeProviderRecoveryContext(context.Background(), candidate, claim)
 }
 
 func completeProviderRecoveryContext(ctx context.Context, candidate providerModel.Provider, claim *providerRecoveryClaim) error {

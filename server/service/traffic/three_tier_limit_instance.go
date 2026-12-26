@@ -278,25 +278,6 @@ func (s *ThreeTierLimitService) checkInstanceTrafficLimitWithStats(instance prov
 	return false, nil
 }
 
-// limitInstance 限制单个实例（原子性：实例状态更新与停止任务创建在同一事务中）
-// 支持两种限制模式：stop（停机）和speed_limit（限速）
-func (s *ThreeTierLimitService) limitInstance(instanceID uint, reason string, message string) (bool, error) {
-	var instance provider.Instance
-	if err := global.GetDB().First(&instance, instanceID).Error; err != nil {
-		return false, err
-	}
-
-	// 查询Provider的流量超限动作配置
-	var p provider.Provider
-	if err := global.GetDB().Select("traffic_over_limit_action, traffic_speed_limit_kbps").
-		First(&p, instance.ProviderID).Error; err != nil {
-		global.APP_LOG.Warn("获取Provider限流配置失败，使用默认停机", zap.Error(err))
-		p.TrafficOverLimitAction = provider.TrafficOverLimitActionStop
-	}
-
-	return s.limitInstanceWithAction(instance, reason, message, p.TrafficOverLimitAction, p.TrafficSpeedLimitKbps)
-}
-
 // limitInstanceWithAction 使用预加载的Provider动作配置限制实例（避免重复DB查询）
 func (s *ThreeTierLimitService) limitInstanceWithAction(instance provider.Instance, reason string, message string, trafficOverLimitAction string, trafficSpeedLimitKbps int) (bool, error) {
 	instanceID := instance.ID
