@@ -22,7 +22,7 @@ func TestLiveSoftDeleteUniqueMigrationRefusesActiveDuplicates(t *testing.T) {
 	}
 
 	config := mysqlDriver.NewConfig()
-	config.User = "oneclickvirt"
+	config.User = liveDatabaseTestUser()
 	config.Passwd = password
 	config.Net = "tcp"
 	config.Addr = address
@@ -80,7 +80,7 @@ func TestLiveSoftDeleteUniqueIndexesMigrationCoversEverySpec(t *testing.T) {
 	}
 
 	config := mysqlDriver.NewConfig()
-	config.User = "oneclickvirt"
+	config.User = liveDatabaseTestUser()
 	config.Passwd = password
 	config.Net = "tcp"
 	config.Addr = address
@@ -115,6 +115,17 @@ func TestLiveSoftDeleteUniqueIndexesMigrationCoversEverySpec(t *testing.T) {
 			columnsByTable[spec.table][column] = struct{}{}
 		}
 	}
+	for _, spec := range softDeleteLookupIndexSpecs {
+		if columnsByTable[spec.table] == nil {
+			columnsByTable[spec.table] = make(map[string]struct{})
+		}
+		for _, column := range spec.columns {
+			if column == "deleted_at" {
+				continue
+			}
+			columnsByTable[spec.table][column] = struct{}{}
+		}
+	}
 
 	for _, table := range tables {
 		definitions := []string{"`id` BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY", "`deleted_at` DATETIME NULL"}
@@ -128,6 +139,16 @@ func TestLiveSoftDeleteUniqueIndexesMigrationCoversEverySpec(t *testing.T) {
 			oldColumns := append(append([]string(nil), spec.columns...), "deleted_at")
 			quoted := make([]string, len(oldColumns))
 			for index, column := range oldColumns {
+				quoted[index] = "`" + column + "`"
+			}
+			definitions = append(definitions, fmt.Sprintf("UNIQUE KEY `%s` (%s)", spec.old, strings.Join(quoted, ", ")))
+		}
+		for _, spec := range softDeleteLookupIndexSpecs {
+			if spec.table != table {
+				continue
+			}
+			quoted := make([]string, len(spec.columns))
+			for index, column := range spec.columns {
 				quoted[index] = "`" + column + "`"
 			}
 			definitions = append(definitions, fmt.Sprintf("UNIQUE KEY `%s` (%s)", spec.old, strings.Join(quoted, ", ")))
@@ -148,11 +169,37 @@ func TestLiveSoftDeleteUniqueIndexesMigrationCoversEverySpec(t *testing.T) {
 		}
 	}
 
+	// Multiple built-in catalogue entries may intentionally describe the same
+	// artifact URL. The legacy indexes include nullable deleted_at, so MySQL
+	// permits these rows and the replacement lookup indexes must remain
+	// non-unique without losing either entry.
+	if err := db.Exec("INSERT INTO `system_images` (`uuid`, `provider_type`, `instance_type`, `architecture`, `url`) VALUES ('catalog-a', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2'), ('catalog-b', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')").Error; err != nil {
+		t.Fatalf("seed image catalogue aliases: %v", err)
+	}
+
 	if err := EnsureSoftDeleteUniqueIndexes(db); err != nil {
 		t.Fatalf("migrate active-row indexes: %v", err)
 	}
 	if err := EnsureSoftDeleteUniqueIndexes(db); err != nil {
 		t.Fatalf("repeat active-row migration: %v", err)
+	}
+	for _, spec := range softDeleteLookupIndexSpecs {
+		if db.Migrator().HasIndex(spec.table, spec.old) {
+			t.Fatalf("legacy unique lookup index %s remains", spec.old)
+		}
+		if !db.Migrator().HasIndex(spec.table, spec.name) {
+			t.Fatalf("replacement lookup index %s is missing", spec.name)
+		}
+		var nonUnique int
+		if err := db.Raw("SELECT NON_UNIQUE FROM information_schema.statistics WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ? LIMIT 1", spec.table, spec.name).Scan(&nonUnique).Error; err != nil {
+			t.Fatalf("check replacement index uniqueness %s: %v", spec.name, err)
+		}
+		if nonUnique != 1 {
+			t.Fatalf("catalogue lookup index %s must be non-unique, got NON_UNIQUE=%d", spec.name, nonUnique)
+		}
+	}
+	if err := db.Exec("INSERT INTO `system_images` (`uuid`, `provider_type`, `instance_type`, `architecture`, `url`) VALUES ('catalog-c', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')").Error; err != nil {
+		t.Fatalf("distinct image UUIDs must be allowed to share an artifact URL: %v", err)
 	}
 
 	for index, spec := range softDeleteUniqueSpecs {
@@ -205,6 +252,13 @@ func TestLiveSoftDeleteUniqueIndexesMigrationCoversEverySpec(t *testing.T) {
 			}
 		})
 	}
+}
+
+func liveDatabaseTestUser() string {
+	if user := os.Getenv("OCV_TEST_DB_USER"); user != "" {
+		return user
+	}
+	return "oneclickvirt"
 }
 
 func mysqlUniqueTestColumnType(column string) string {

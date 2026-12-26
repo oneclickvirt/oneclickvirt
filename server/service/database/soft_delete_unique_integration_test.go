@@ -24,7 +24,7 @@ func TestLivePortsActiveUniqueIndexMigration(t *testing.T) {
 	}
 
 	config := mysqlDriver.NewConfig()
-	config.User = "oneclickvirt"
+	config.User = liveDatabaseTestUser()
 	config.Passwd = password
 	config.Net = "tcp"
 	config.Addr = address
@@ -97,4 +97,11 @@ func TestLivePortsActiveUniqueIndexMigration(t *testing.T) {
 	if err := db.Exec("INSERT INTO `ports` (`provider_id`, `host_port`, `deleted_at`) VALUES (7, 22000, NULL)").Error; err == nil {
 		t.Fatal("active duplicate port was accepted after legacy hook")
 	}
+}
+
+func liveDatabaseTestUser() string {
+	if user := os.Getenv("OCV_TEST_DB_USER"); user != "" {
+		return user
+	}
+	return "oneclickvirt"
 }

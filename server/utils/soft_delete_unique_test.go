@@ -118,6 +118,20 @@ func TestEnsureSoftDeleteUniqueIndexesSQLiteCoversEverySpec(t *testing.T) {
 			columnsByTable[spec.table] = make(map[string]struct{})
 		}
 		for _, column := range spec.columns {
+			if column == "deleted_at" {
+				continue
+			}
+			columnsByTable[spec.table][column] = struct{}{}
+		}
+	}
+	for _, spec := range softDeleteLookupIndexSpecs {
+		if columnsByTable[spec.table] == nil {
+			columnsByTable[spec.table] = make(map[string]struct{})
+		}
+		for _, column := range spec.columns {
+			if column == "deleted_at" {
+				continue
+			}
 			columnsByTable[spec.table][column] = struct{}{}
 		}
 	}
@@ -131,8 +145,31 @@ func TestEnsureSoftDeleteUniqueIndexesSQLiteCoversEverySpec(t *testing.T) {
 			t.Fatalf("create %s: %v", table, err)
 		}
 	}
+	for _, spec := range softDeleteLookupIndexSpecs {
+		columns := make([]string, len(spec.columns))
+		for index, column := range spec.columns {
+			columns[index] = quote(column)
+		}
+		if err := db.Exec(fmt.Sprintf("CREATE UNIQUE INDEX %s ON %s (%s)", quote(spec.old), quote(spec.table), strings.Join(columns, ", "))).Error; err != nil {
+			t.Fatalf("create legacy lookup index %s: %v", spec.old, err)
+		}
+	}
+	if err := db.Exec(`INSERT INTO "system_images" ("uuid", "provider_type", "instance_type", "architecture", "url") VALUES ('image-a', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2'), ('image-b', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')`).Error; err != nil {
+		t.Fatalf("seed distinct image rows that share an artifact URL: %v", err)
+	}
 	if err := EnsureSoftDeleteUniqueIndexes(db); err != nil {
 		t.Fatal(err)
+	}
+	for _, spec := range softDeleteLookupIndexSpecs {
+		if db.Migrator().HasIndex(spec.table, spec.old) {
+			t.Fatalf("legacy unique lookup index %s remains", spec.old)
+		}
+		if !db.Migrator().HasIndex(spec.table, spec.name) {
+			t.Fatalf("replacement lookup index %s is missing", spec.name)
+		}
+	}
+	if err := db.Exec(`INSERT INTO "system_images" ("uuid", "provider_type", "instance_type", "architecture", "url") VALUES ('image-c', 'qemu', 'vm', 'amd64', 'https://example.invalid/image.qcow2')`).Error; err != nil {
+		t.Fatalf("distinct image UUIDs must be allowed to share an artifact URL: %v", err)
 	}
 
 	for specIndex, spec := range softDeleteUniqueSpecs {

@@ -14,6 +14,13 @@ type softDeleteUniqueSpec struct {
 	columns []string
 }
 
+type softDeleteLookupIndexSpec struct {
+	table   string
+	old     string
+	name    string
+	columns []string
+}
+
 var softDeleteUniqueSpecs = []softDeleteUniqueSpec{
 	{table: "users", old: "idx_user_username_deleted", name: "ux_users_username_active", columns: []string{"username"}},
 	{table: "instances", old: "idx_instance_name_provider", name: "ux_instances_name_provider_active", columns: []string{"name", "provider_id"}},
@@ -21,7 +28,6 @@ var softDeleteUniqueSpecs = []softDeleteUniqueSpec{
 	{table: "roles", old: "idx_role_name_deleted", name: "ux_roles_name_active", columns: []string{"name"}},
 	{table: "system_configs", old: "idx_system_configs_cat_key", name: "ux_system_configs_key_category_active", columns: []string{"key", "category"}},
 	{table: "system_images", old: "idx_system_image_uuid_deleted", name: "ux_system_images_uuid_active", columns: []string{"uuid"}},
-	{table: "system_images", old: "idx_system_image_provider_url_type_arch_deleted", name: "ux_system_images_provider_type_arch_url_active", columns: []string{"provider_type", "instance_type", "architecture", "url"}},
 	{table: "invite_codes", old: "idx_invite_code_deleted", name: "ux_invite_codes_code_active", columns: []string{"code"}},
 	{table: "block_rules", old: "idx_block_rule_name_deleted", name: "ux_block_rules_name_active", columns: []string{"name"}},
 	{table: "kyc_records", old: "idx_kyc_user_deleted", name: "ux_kyc_records_user_active", columns: []string{"user_id"}},
@@ -32,6 +38,15 @@ var softDeleteUniqueSpecs = []softDeleteUniqueSpec{
 	{table: "monitoring_configs", old: "uk_provider", name: "ux_monitoring_configs_provider_active", columns: []string{"provider_id"}},
 	{table: "pmacct_monitors", old: "idx_pmacct_monitor_instance_deleted", name: "ux_pmacct_monitors_instance_active", columns: []string{"instance_id"}},
 	{table: "hardware_test_reports", old: "idx_hardware_report_provider_deleted", name: "ux_hardware_test_reports_provider_active", columns: []string{"provider_id"}},
+}
+
+// System image URLs are lookup fields, not row identity. The built-in image
+// catalogue intentionally contains multiple entries for the same artifact
+// when OS labels, versions, or historical metadata differ. Keep these indexes
+// non-unique and enforce soft-delete uniqueness only for the image UUID.
+var softDeleteLookupIndexSpecs = []softDeleteLookupIndexSpec{
+	{table: "system_images", old: "idx_system_image_provider_url_deleted", name: "idx_system_images_provider_url_deleted", columns: []string{"provider_type", "url", "deleted_at"}},
+	{table: "system_images", old: "idx_system_image_provider_url_type_arch_deleted", name: "idx_system_images_provider_type_arch_url_deleted", columns: []string{"provider_type", "instance_type", "architecture", "url", "deleted_at"}},
 }
 
 // EnsureSoftDeleteUniqueIndexes replaces the common but incorrect
@@ -78,6 +93,34 @@ func EnsureSoftDeleteUniqueIndexes(db *gorm.DB) error {
 			}
 		} else if err := createMySQLActiveUnique(db, spec); err != nil {
 			return err
+		}
+	}
+	if err := ensureSoftDeleteLookupIndexes(db); err != nil {
+		return err
+	}
+	return nil
+}
+
+func ensureSoftDeleteLookupIndexes(db *gorm.DB) error {
+	for _, spec := range softDeleteLookupIndexSpecs {
+		if !db.Migrator().HasTable(spec.table) {
+			continue
+		}
+		if db.Migrator().HasIndex(spec.table, spec.old) {
+			if err := db.Migrator().DropIndex(spec.table, spec.old); err != nil {
+				return fmt.Errorf("删除镜像目录旧查找索引 %s.%s 失败: %w", spec.table, spec.old, err)
+			}
+		}
+		if db.Migrator().HasIndex(spec.table, spec.name) {
+			continue
+		}
+		columns := make([]string, len(spec.columns))
+		for index, column := range spec.columns {
+			columns[index] = quoteSoftDeleteIdentifier(column)
+		}
+		query := fmt.Sprintf("CREATE INDEX %s ON %s (%s)", quoteSoftDeleteIdentifier(spec.name), quoteSoftDeleteIdentifier(spec.table), strings.Join(columns, ", "))
+		if err := db.Exec(query).Error; err != nil {
+			return fmt.Errorf("创建镜像目录查找索引 %s 失败: %w", spec.name, err)
 		}
 	}
 	return nil
@@ -128,7 +171,7 @@ func ensureNoActiveDuplicate(db *gorm.DB, spec softDeleteUniqueSpec) error {
 	}
 	defer rows.Close()
 	if rows.Next() {
-		return fmt.Errorf("%s 存在活跃重复数据，无法安全建立唯一约束，请先人工处理", spec.table)
+		return fmt.Errorf("%s 的唯一键字段 %s 存在活跃重复数据，无法安全建立唯一约束，请先人工处理", spec.table, strings.Join(spec.columns, ", "))
 	}
 	return rows.Err()
 }
