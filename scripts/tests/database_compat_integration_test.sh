@@ -76,6 +76,11 @@ SQL
     (cd "$ROOT_DIR/server" && OCV_LOCAL_MYSQL_ADDR="$OCV_TEST_DB_ADDR" \
         OCV_LOCAL_MYSQL_PASSWORD="$OCV_TEST_DB_PASSWORD" \
         go test -count=1 -race -timeout=45s ./service/task -run '^TestLocalMySQLCompletionSerializesCancellation$')
+    docker exec -e MYSQL_PWD=ocv-disposable-test-root "$ACTIVE_CONTAINER" "$client" -uroot \
+        -e "CREATE DATABASE ocv_local_checkin; GRANT ALL ON ocv_local_checkin.* TO 'oneclickvirt'@'%';"
+    (cd "$ROOT_DIR/server" && OCV_LOCAL_MYSQL_ADDR="$OCV_TEST_DB_ADDR" \
+        OCV_LOCAL_MYSQL_PASSWORD="$OCV_TEST_DB_PASSWORD" \
+        go test -count=1 -race -timeout=45s ./service/checkin -run '^TestLocalMySQLConcurrentDailyCheckin$')
     docker exec -e "MYSQL_PWD=$OCV_TEST_DB_PASSWORD" "$ACTIVE_CONTAINER" "$client" -uoneclickvirt ocv_dbcompat \
         -e 'CREATE TABLE restart_sentinel (id INT PRIMARY KEY); INSERT INTO restart_sentinel VALUES (914);'
     # Restart the SAME data, not a fresh volume, and repeat all assertions.

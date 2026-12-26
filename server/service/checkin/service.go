@@ -22,6 +22,8 @@ import (
 	"oneclickvirt/service/database"
 	"oneclickvirt/utils"
 
+	mysqlDriver "github.com/go-sql-driver/mysql"
+	sqlite3 "github.com/mattn/go-sqlite3"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -330,7 +332,7 @@ func (s *Service) DoCheckin(userID, instanceID uint, req *DoCheckinRequest) erro
 			OldExpireAt: oldExpireAt,
 		}
 		if err := tx.Create(record).Error; err != nil {
-			if errors.Is(err, gorm.ErrDuplicatedKey) {
+			if isDuplicateCheckinError(err) {
 				return fmt.Errorf("今日已签到")
 			}
 			return err
@@ -357,6 +359,18 @@ func (s *Service) DoCheckin(userID, instanceID uint, req *DoCheckinRequest) erro
 	}
 
 	return nil
+}
+
+func isDuplicateCheckinError(err error) bool {
+	if errors.Is(err, gorm.ErrDuplicatedKey) {
+		return true
+	}
+	var mysqlErr *mysqlDriver.MySQLError
+	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1062 {
+		return true
+	}
+	var sqliteErr sqlite3.Error
+	return errors.As(err, &sqliteErr) && (sqliteErr.ExtendedCode == sqlite3.ErrConstraintUnique || sqliteErr.ExtendedCode == sqlite3.ErrConstraintPrimaryKey)
 }
 
 func (s *Service) verifyCaptchaCode(userID, instanceID uint, code string) error {
