@@ -9,6 +9,10 @@ concurrency:
 jobs:
   controller:
     name: Go controller Agent lifecycle race tests
+    env:
+      # The pipe also permits a direct module fetch on proxy TLS timeouts.
+      # Keep Go checksum verification and the same policy as full regressions.
+      GOPROXY: 'https://proxy.golang.org|direct'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
