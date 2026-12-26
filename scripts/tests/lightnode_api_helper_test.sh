@@ -56,4 +56,20 @@ LIGHTNODE_SSH_KEY_UUID='ssh-test-key'
 result=$(lightnode_platform_reinstall_instance test-instance ubuntu)
 jq -e '.sshKeyResourceUUID == "ssh-test-key"' "$LIGHTNODE_REQUEST_CAPTURE" >/dev/null
 
+# The API can omit packageCode. Disk size, region and billing must still
+# separate same-CPU packages, and an ambiguous match must never authorize reuse.
+detail='{"instance":{"regionCode":"region","zoneCode":"zone","cpu":8,"memory":16,"systemDiskSize":50,"dataDiskSize":300,"internetChargeType":"PAY_BY_TRAFFIC","freeFlow":5000}}'
+fixture_packages='{"success":true,"packages":[
+{"packageCode":"bandwidth","regionCode":"region","zoneCode":"zone","cpu":8,"memory":16,"systemDiskSize":50,"dataDiskSize":300,"publicIpChargeMode":"PayByBandwidth","bandwidth":10},
+{"packageCode":"traffic","regionCode":"region","zoneCode":"zone","cpu":8,"memory":16,"systemDiskSize":50,"dataDiskSize":300,"publicIpChargeMode":"PayByTraffic","freeFlow":5000}]}'
+lightnode_get_packages() {
+    [[ "$1" == region && "$2" == zone ]] || return 1
+    printf '%s\n202' "$fixture_packages"
+}
+[[ "$(_lightnode_instance_package_code "$detail")" == traffic ]]
+[[ "$(_lightnode_instance_package_code '{"instance":{"packageCode":"explicit"}}')" == explicit ]]
+if _lightnode_instance_package_code "${detail/300/500}" >/dev/null; then exit 1; fi
+if _lightnode_instance_package_code "${detail/5000/3000}" >/dev/null; then exit 1; fi
+fixture_packages=$(jq '.packages += [(.packages[1] | .packageCode="other")]' <<<"$fixture_packages")
+if _lightnode_instance_package_code "$detail" >/dev/null; then exit 1; fi
 echo "LightNode API helper tests passed"

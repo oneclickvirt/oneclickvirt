@@ -400,6 +400,31 @@ lightnode_platform_restart_instance() {
     _lightnode_action restart "{\"ecsResourceUUID\":\"$id\"}" "$LIGHTNODE_RESTART_TASK_MAX_WAIT"
 }
 
+# Some regions omit packageCode from both instance list and detail. Infer a
+# package only if the complete resource and billing tuple has one exact match.
+_lightnode_instance_package_code() {
+    local detail="$1" code region zone resp packages
+    code=$(jq -r '.instance.packageCode // .instance.packageConfig.packageCode // empty' <<<"$detail") || return 1
+    if [[ -n "$code" ]]; then
+        printf '%s\n' "$code"
+        return 0
+    fi
+    region=$(jq -er '.instance.regionCode | strings | select(length > 0)' <<<"$detail") || return 1
+    zone=$(jq -er '.instance.zoneCode | strings | select(length > 0)' <<<"$detail") || return 1
+    resp=$(lightnode_get_packages "$region" "$zone") || return 1
+    packages=$(_lightnode_response_body "$resp") || return 1
+    jq -er --argjson detail "$detail" '
+        def same($a;$b): ($a != null and $b != null and ($a|tonumber) == ($b|tonumber));
+        $detail.instance as $vm
+        | [.packages[] | select(.regionCode == $vm.regionCode and .zoneCode == $vm.zoneCode
+            and same(.cpu;$vm.cpu) and same(.memory;$vm.memory)
+            and same(.systemDiskSize;$vm.systemDiskSize) and same(.dataDiskSize;$vm.dataDiskSize)
+            and ((.publicIpChargeMode == "PayByTraffic" and $vm.internetChargeType == "PAY_BY_TRAFFIC" and same(.freeFlow;$vm.freeFlow))
+              or (.publicIpChargeMode == "PayByBandwidth" and $vm.internetChargeType == "PAY_BY_BANDWIDTH" and same(.bandwidth;$vm.bandwidth))))
+            | .packageCode] | unique | select(length == 1) | .[0] | strings | select(length > 0)
+    ' <<<"$packages"
+}
+
 lightnode_platform_reinstall_instance() {
     local id="$1" os_name="${2:-debian}" chk_resp chk_body
     [[ "$id" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
@@ -415,7 +440,7 @@ lightnode_platform_reinstall_instance() {
     if [[ "${LIGHTNODE_STRICT_RECOMMENDED_SPEC:-true}" == "true" ]]; then
         local required_package current_package
         required_package=$(_lightnode_get_default_package) || return 1
-        current_package=$(echo "$chk_body" | jq -r '.instance.packageCode // .instance.packageConfig.packageCode // empty' 2>/dev/null)
+        current_package=$(_lightnode_instance_package_code "$chk_body") || current_package=""
         if [[ -z "$current_package" || "$current_package" != "$required_package" ]]; then
             log_warning "[lightnode] Existing instance ${id} package '${current_package:-unknown}' does not match required package '${required_package}'; refusing to reuse it"
             return 1
