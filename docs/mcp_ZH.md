@@ -17,6 +17,8 @@
 | `restart_instance` | 重启实例 | `instance_id` |
 | `delete_instance` | 删除实例 ⚠️ | `instance_id`、`confirm` |
 | `get_instance_detail` | 获取实例详情 | `instance_id` |
+| `catalog` | 查询指定节点可创建的镜像和最低内存、磁盘规格。 | `provider_id`, `instance_type` |
+| `list_images` | 超级管理员查询镜像状态与已确认的启动备注。`requires_cgroup_v1` 表示该归档在纯 cgroup v2 宿主机上无法启动。 | `page`, `pageSize`, `search`, `provider_type`, `instance_type`, `os_type`, `architecture` |
 | `list_providers` | 列出节点 | _(无)_ |
 | `health_check` | 节点健康检查 | `provider_id` |
 | `get_instance_logs` | 获取实例日志 | `instance_id`、`lines`（可选） |

@@ -28,6 +28,13 @@ export function useSystemImageManagement() {
     minMemoryMB: null, minDiskMB: null, useCdn: true
   })
 
+  // Keep server diagnostics separate from the editable image and POST data.
+  const originalImage = ref(null)
+  const editBootWarning = computed(() => {
+    const original = originalImage.value
+    if (!original || !['url', 'providerType', 'architecture', 'instanceType'].every(key => form[key] === original[key])) return ''
+    return original.bootWarning || ''
+  })
   const formRef = ref()
   const isEdit = ref(false)
   const editId = ref(null)
@@ -102,6 +109,7 @@ export function useSystemImageManagement() {
 
   const handleEdit = (row) => {
     isEdit.value = true; editId.value = row.id
+    originalImage.value = row
     Object.assign(form, {
       name: row.name, providerType: row.providerType, instanceType: row.instanceType,
       architecture: row.architecture, url: row.url, checksum: row.checksum || '',
@@ -164,6 +172,7 @@ export function useSystemImageManagement() {
   const handleDialogClose = () => { dialogVisible.value = false; resetForm() }
 
   const resetForm = () => {
+    originalImage.value = null
     if (formRef.value) formRef.value.resetFields()
     Object.assign(form, {
       name: '', providerType: '', instanceType: '', architecture: '',
@@ -245,7 +254,7 @@ export function useSystemImageManagement() {
 
   return {
     loading, submitting, syncing, dialogVisible, selectedRows, tableData,
-    searchForm, pagination, form, formRef, isEdit, editId,
+    searchForm, pagination, form, formRef, isEdit, editId, editBootWarning,
     groupedOperatingSystems, dialogTitle, rules,
     fetchData, handleSearch, handleReset, handleSync, handleSelectionChange,
     handleCreate, handleEdit, handleSubmit, handleDelete,

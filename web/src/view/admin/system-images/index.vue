@@ -195,9 +195,27 @@
         <el-table-column
           prop="name"
           :label="$t('admin.systemImages.imageName')"
-          min-width="140"
-          show-overflow-tooltip
-        />
+          min-width="185"
+        >
+          <template #default="{ row }">
+            <div class="image-name">
+              {{ row.name }}
+            </div>
+            <el-tooltip
+              v-if="row.bootWarning === 'requires_cgroup_v1'"
+              :content="$t('admin.systemImages.cgroupV1Note')"
+              placement="top"
+            >
+              <el-tag
+                type="warning"
+                size="small"
+                tabindex="0"
+              >
+                {{ $t('admin.systemImages.cgroupV1Tag') }}
+              </el-tag>
+            </el-tooltip>
+          </template>
+        </el-table-column>
         <el-table-column
           :label="$t('admin.systemImages.providerType')"
           min-width="190"
@@ -546,6 +564,17 @@
             :placeholder="$t('admin.systemImages.tagsPlaceholder')"
           />
         </el-form-item>
+        <el-form-item
+          v-if="editBootWarning === 'requires_cgroup_v1'"
+          :label="$t('admin.systemImages.bootNote')"
+        >
+          <el-alert
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="$t('admin.systemImages.cgroupV1Note')"
+          />
+        </el-form-item>
         <el-form-item :label="$t('common.description')">
           <el-input
             v-model="form.description"
@@ -581,7 +610,7 @@ import { PROVIDER_TYPE_OPTIONS } from '@/utils/providerTypes'
 
 const {
   loading, submitting, syncing, dialogVisible, selectedRows, tableData,
-  searchForm, pagination, form, formRef,
+  searchForm, pagination, form, formRef, editBootWarning,
   groupedOperatingSystems, dialogTitle, rules,
   fetchData, handleSearch, handleReset, handleSync, handleSelectionChange,
   handleCreate, handleEdit, handleSubmit, handleDelete,
@@ -652,6 +681,11 @@ onMounted(() => {
 .pagination-container {
   margin-top: 20px;
   text-align: center;
+}
+
+.image-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .url-text {

@@ -20,6 +20,8 @@ TOOL_DESC_ZH = {
     "restart_instance":    "重启实例",
     "delete_instance":     "删除实例（危险：不可逆）",
     "get_instance_detail": "获取指定实例的详细信息",
+    "catalog":             "查询所选节点和实例类型可用的镜像及最低资源",
+    "list_images":         "超级管理员查询镜像目录，包含禁用项和已确认的启动兼容性备注",
     "list_providers":      "列出所有虚拟化节点",
     "health_check":        "对节点执行健康检查",
     "get_instance_logs":   "获取实例的最近日志",
@@ -31,10 +33,14 @@ TOOL_PARAM_DESC_ZH = {
     "page":        "页码（默认：1）",
     "pageSize":    "每页数量（默认：20）",
     "status":      "按状态筛选：running、stopped、deleted",
+    "os_type":     "操作系统，如 android、ios 或 macos",
+    "architecture": "镜像架构，如 amd64 或 arm64",
+    "search":      "搜索镜像名称、描述或操作系统",
+    "provider_type": "节点类型，如 proxmox",
     "provider_id": "节点 ID",
     "instance_id": "实例 ID",
     "instance_type": "container 或 vm",
-    "image":       "系统镜像（如 debian:12、ubuntu:22.04、alpine:latest）",
+    "image":       "所选节点 catalog 返回的完整镜像名称",
     "cpu":         "CPU 核心数",
     "memory":      "内存大小（MB）",
     "disk":        "磁盘大小（GB）",
@@ -348,6 +354,22 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
         "适用于实例管理、节点巡检、平台健康检查和故障排查。"
     )
     lines.append(t(overview_text_en, overview_text_zh))
+    lines.append("")
+    lines.append(t(
+        "Before creation, super administrators can use `list_images` to check image status and boot notes. "
+        "An archive marked `bootWarning=requires_cgroup_v1` fails to boot on cgroup v2-only hosts. "
+        "Select a compatible host or a newer image. A missing warning does not guarantee compatibility. "
+        "Filter with `os_type` and `architecture`. "
+        "In MCP and DSH, use `catalog` with `provider_id` and `instance_type` to check node-specific choices. "
+        "For Android, iOS (iDroid) and macOS, use the exact returned name and check `minMemoryMB` and `minDiskMB`. "
+        "The admin create API takes memory in MB and disk in GB. Open supported web consoles from the panel and keep session tickets private.",
+        "创建前，超级管理员可用 `list_images` 核对镜像状态和启动备注。"
+        "带有 `bootWarning=requires_cgroup_v1` 的归档在纯 cgroup v2 宿主机上无法启动，请选择兼容节点或较新的镜像。"
+        "没有备注也不能保证兼容。可用 `os_type` 和 `architecture` 筛选。"
+        "在 MCP 或 DSH 中，用 `provider_id` 和 `instance_type` 调用 `catalog`，只从该节点返回的可用镜像中选择。"
+        "查询 Android、iOS（iDroid）或 macOS 时，核对完整镜像名称、`minMemoryMB` 和 `minDiskMB`。"
+        "管理员创建接口的内存单位为 MB，磁盘单位为 GB。支持网页控制台的实例请从面板打开，勿分享会话票据。"
+    ))
     lines.append("")
     what_can_do_title = t("What this skill can do:", "此 Skill 可以完成：")
     lines.append(what_can_do_title)

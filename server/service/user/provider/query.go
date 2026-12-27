@@ -263,6 +263,7 @@ func (s *Service) GetSystemImages(userID uint, req userModel.SystemImagesRequest
 	var response []userModel.SystemImageResponse
 	for _, img := range images {
 		response = append(response, userModel.SystemImageResponse{
+			BootWarning:  img.BootWarning(),
 			ID:           img.ID,
 			Name:         img.Name,
 			DisplayName:  img.Name,
@@ -456,6 +457,7 @@ func (s *Service) GetFilteredSystemImages(userID uint, providerID uint, instance
 	var response []userModel.SystemImageResponse
 	for _, img := range images {
 		response = append(response, userModel.SystemImageResponse{
+			BootWarning:  img.BootWarning(),
 			ID:           img.ID,
 			Name:         img.Name,
 			DisplayName:  img.Name,

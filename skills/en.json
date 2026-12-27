@@ -59,6 +59,8 @@
   "instanceType": "Instance type",
   "container": "Container",
   "vm": "Virtual machine",
+  "cgroupV1Note": "This archive uses an older systemd that fails to boot on cgroup v2-only hosts. Choose a host with cgroup v1 support or a newer image.",
+  "cgroupV1Tag": "Requires cgroup v1",
   "image": "Image",
   "network": "Network type",
   "createHint": "Images and specification IDs come from the selected node. Quotas, availability and permissions are still checked by OneClickVirt.",

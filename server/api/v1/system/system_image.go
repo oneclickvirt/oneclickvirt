@@ -23,6 +23,11 @@ import (
 // SystemImageResponse 系统镜像响应结构
 type SystemImageResponse struct {
 	systemModel.SystemImage
+	BootWarning string `json:"bootWarning,omitempty"` // 仅已确认无法启动的归档返回兼容性提示
+}
+
+func systemImageResponse(image systemModel.SystemImage) SystemImageResponse {
+	return SystemImageResponse{SystemImage: image, BootWarning: image.BootWarning()}
 }
 
 // CreateSystemImageRequest 创建系统镜像请求
@@ -68,7 +73,7 @@ type SyncSystemImagesRequest struct {
 
 // GetSystemImageList 获取系统镜像列表
 // @Summary 获取系统镜像列表
-// @Description 获取系统镜像列表，支持分页和过滤条件
+// @Description 获取系统镜像列表，支持分页和过滤条件。bootWarning 为可选只读字段，requires_cgroup_v1 表示该归档无法在纯 cgroup v2 宿主机启动。
 // @Tags 系统镜像管理
 // @Accept json
 // @Produce json
@@ -137,7 +142,7 @@ func GetSystemImageList(c *gin.Context) {
 	// 直接返回镜像列表
 	var responses []SystemImageResponse
 	for _, image := range images {
-		response := SystemImageResponse{SystemImage: image}
+		response := systemImageResponse(image)
 		responses = append(responses, response)
 	}
 
@@ -295,7 +300,7 @@ func CreateSystemImage(c *gin.Context) {
 		return
 	}
 
-	common.ResponseSuccess(c, image, "创建成功")
+	common.ResponseSuccess(c, systemImageResponse(image), "创建成功")
 }
 
 // UpdateSystemImage 更新系统镜像
@@ -444,7 +449,7 @@ func UpdateSystemImage(c *gin.Context) {
 		return
 	}
 
-	common.ResponseSuccess(c, image, "更新成功")
+	common.ResponseSuccess(c, systemImageResponse(image), "更新成功")
 }
 
 // DeleteSystemImage 删除系统镜像

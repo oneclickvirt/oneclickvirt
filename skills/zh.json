@@ -59,6 +59,8 @@
   "instanceType": "实例类型",
   "container": "容器",
   "vm": "虚拟机",
+  "cgroupV1Note": "此归档的旧版 systemd 在纯 cgroup v2 宿主机上无法启动。请选用支持 cgroup v1 的节点，或改用较新的镜像。",
+  "cgroupV1Tag": "需 cgroup v1",
   "image": "镜像",
   "network": "网络类型",
   "createHint": "镜像和规格 ID 从所选节点读取，配额、可用性与权限仍由 OneClickVirt 校验。",

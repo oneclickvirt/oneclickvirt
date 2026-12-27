@@ -83,7 +83,16 @@ test('all Skill operations use role-specific contracts, filtered catalog, and sa
     for (const name of ['list_instances', 'get_system_status', 'list_providers']) assert(await f.service.call(name))
     const detail = await f.service.call('get_instance_detail', { instance_id: 7 })
     assert.equal(detail.password, '[redacted]'); assert.equal(detail.sshKey, '[redacted]'); assert.equal(detail.nested.api_token, '[redacted]')
+    const listImages = () => f.service.call('list_images', { search: 'test&more', provider_type: 'proxmox', os_type: 'centos', architecture: 'amd64' })
+    if (role === 'admin') {
+      const entries = await listImages()
+      assert.equal(entries.list[0].bootWarning, 'requires_cgroup_v1')
+      assert.equal(entries.list[0].status, 'inactive')
+      assert(!/signed-secret|admin-only/.test(JSON.stringify(entries)))
+    } else await assert.rejects(listImages, { code: 'FORBIDDEN' })
     const catalog = await f.service.call('catalog', { provider_id: 3, instance_type: 'vm' }); assert.equal(catalog.images[0].id, 9)
+    assert.equal(catalog.images[0].minMemoryMB, 512)
+    assert(!JSON.stringify(catalog).includes('signed-secret'))
     const args = { provider_id: 3, instance_type: 'vm', image: 'debian-12', cpu: 2, memory: 1024, disk: 20, image_id: 9, cpu_id: 'cpu-1', memory_id: 'memory-1', disk_id: 'disk-1', bandwidth_id: 'bandwidth-1' }
     assert.equal((await f.service.call('create_instance', args)).taskId, 'create-task')
     const request = f.state.requests.at(-1)
@@ -117,7 +126,8 @@ test('headless apply registers tools without connection or credentials services'
   const f = await setup(t), registered = [], effects = []
   apply({ effect: cb => effects.push(cb()), inject: (services, cb) => { if (services[0] === 'tools') cb({ tools: { register: spec => registered.push(spec) } }) } }, { stateDir: f.directory, environment: { ONE_CLICK_VIRT_API_URL: f.baseUrl, ONE_CLICK_VIRT_API_TOKEN: 'test-user-token' } })
   t.after(() => effects.forEach(cleanup => cleanup?.()))
-  assert.equal(registered.length, 17)
+  assert.equal(registered.length, 18)
+  assert.equal(registered.find(item => item.name === 'oneclickvirt_list_images').isConcurrencySafe(), true)
   const listed = await registered.find(item => item.name === 'oneclickvirt_list_instances').execute({})
   assert.equal(listed.list[0].id, 7)
   assert(guide().templates.create_ubuntu_vm)
@@ -163,4 +173,14 @@ test('polling during logout cannot rehydrate the record before its tombstone is 
   await assert.rejects(f.service.call('list_instances'), { code: 'LOGIN_REQUIRED' })
   release(); await signingOut
   assert.equal((await f.service.status()).connected, false)
+})
+
+test('a delegated administrator uses the filtered provider catalog without querying global images', async t => {
+  const f = await setup(t)
+  f.state.tokens.set('test-delegated-token', 'normal_admin')
+  await f.login({ mode: 'token', token: 'test-delegated-token' })
+  await assert.rejects(() => f.service.call('list_images'), { code: 'FORBIDDEN' })
+  assert(!f.state.requests.some(r => r.route === '/admin/system-images'))
+  const result = await f.service.call('catalog', { provider_id: 3, instance_type: 'container' })
+  assert.equal(result.images[1].bootWarning, 'requires_cgroup_v1')
 })

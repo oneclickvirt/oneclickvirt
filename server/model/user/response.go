@@ -280,6 +280,7 @@ type AvailableProviderResponse struct {
 
 // SystemImageResponse 系统镜像响应
 type SystemImageResponse struct {
+	BootWarning  string `json:"bootWarning,omitempty"`
 	ID           uint   `json:"id"`
 	Name         string `json:"name"`
 	DisplayName  string `json:"displayName"`

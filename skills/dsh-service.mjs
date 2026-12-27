@@ -30,6 +30,10 @@ const identity = data => {
   return { id: user.id, username: user.username, userType: user.userType }
 }
 
+// Image URLs may include download credentials. Keep only selection fields.
+const imageFields = new Set(['id', 'name', 'displayName', 'providerType', 'instanceType', 'osType', 'osVersion', 'version', 'architecture', 'status', 'isActive', 'minMemoryMB', 'minDiskMB', 'bootWarning'])
+const catalogImage = image => Object.fromEntries(Object.entries(image).filter(([key]) => imageFields.has(key)))
+
 export class OneClickVirtService {
   constructor(config = {}) {
     this.store = config.store || new SessionStore(config.stateDir)
@@ -223,6 +227,17 @@ export class OneClickVirtService {
     const query = () => new URLSearchParams({ page: String(integer(args.page, 1, 100000)), pageSize: String(integer(args.pageSize, 20, 100)), ...(args.name ? { name: String(args.name).slice(0, 128) } : {}), ...(args.status ? { status: String(args.status).slice(0, 30) } : {}) }).toString()
     if (name === 'list_instances') return this.request('/' + area + '/instances?' + query(), 'GET', undefined, signal)
     if (name === 'get_instance_detail') return this.request('/' + area + '/instances/' + id(), 'GET', undefined, signal)
+    if (name === 'list_images') {
+      if (this.session?.user.userType !== 'admin') throw new VirtError('FORBIDDEN', 'The global image catalog requires a super administrator account', 403)
+      if (args.instance_type && !['container', 'vm'].includes(args.instance_type)) throw new VirtError('INVALID_ARGUMENTS', 'Choose container or vm')
+      const params = new URLSearchParams({ page: String(integer(args.page, 1, 100000)), pageSize: String(integer(args.pageSize, 20, 100)) })
+      for (const [key, value] of [['search', args.search], ['providerType', args.provider_type], ['instanceType', args.instance_type], ['osType', args.os_type], ['architecture', args.architecture]]) {
+        if (value) params.set(key, String(value).slice(0, 128))
+      }
+      const data = await this.request('/admin/system-images?' + params, 'GET', undefined, signal)
+      const list = (data?.list || []).map(catalogImage)
+      return { list, total: data.total, page: data.page, pageSize: data.pageSize }
+    }
     if (name === 'list_providers') return this.request(this.admin ? '/admin/providers?' + query() : '/user/providers/available', 'GET', undefined, signal)
     if (name === 'get_system_status') return this.request('/' + area + '/dashboard', 'GET', undefined, signal)
     if (name === 'health_check') return this.request('/admin/providers/' + positive(args.provider_id, 'provider_id') + '/health-check', 'POST', {}, signal, true)
@@ -260,7 +275,9 @@ export class OneClickVirtService {
       if (!['container', 'vm'].includes(type)) throw new VirtError('INVALID_ARGUMENTS', 'Choose container or vm')
       const images = await this.request('/user/images/filtered?provider_id=' + provider + '&instance_type=' + type, 'GET', undefined, signal)
       const configuration = await this.request('/user/instance-config?provider_id=' + provider, 'GET', undefined, signal)
-      return { images, configuration }
+      const rows = Array.isArray(images) ? images : images?.list || []
+      const specs = Object.fromEntries(['cpuSpecs', 'memorySpecs', 'diskSpecs', 'bandwidthSpecs'].map(key => [key, configuration?.[key] || []]))
+      return { images: rows.map(catalogImage), configuration: specs }
     }
     if (name === 'tasks') {
       if (args.instance_id === undefined) return this.request('/' + area + '/tasks?' + query(), 'GET', undefined, signal)

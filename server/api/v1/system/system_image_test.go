@@ -1,6 +1,11 @@
 package system
 
-import "testing"
+import (
+	"encoding/json"
+	systemModel "oneclickvirt/model/system"
+	"strings"
+	"testing"
+)
 
 func TestValidateImageURLQEMUContainerRootfs(t *testing.T) {
 	if err := validateImageURL("qemu", "container", "https://example.com/rootfs.tar.xz"); err != nil {
@@ -62,5 +67,46 @@ func TestPVEGzipRootfs(t *testing.T) {
 	}
 	if err := validateImageURL("proxmox", "vm", "https://example.org/rootfs.tar.gz"); err == nil {
 		t.Fatal("container archive accepted as VM")
+	}
+}
+
+func TestBootWarningTracksTheArchiveAndPreservesDescription(t *testing.T) {
+	sample := systemModel.SystemImage{Description: "manual note", Architecture: "amd64", InstanceType: "container", ProviderType: "proxmox"}
+	const base = "https://github.com/oneclickvirt/pve_lxc_images/releases/download/images/"
+	for _, provider := range []string{"proxmox", "qemu"} {
+		sample.ProviderType = provider
+		for _, filename := range []string{"centos-7-default_20170504_amd64.tar.zst",
+			"centos-7-default_20171212_amd64.tar.zst",
+			"centos-7-default_20190926_amd64.tar.zst",
+			"fedora-24-default_20161207_amd64.tar.xz",
+			"opensuse-42.2-default_20170406_amd64.tar.zst",
+			"opensuse-42.3-default_20171214_amd64.tar.zst",
+			"ubuntu-16.04-standard_16.04-1_amd64.tar.zst",
+			"ubuntu-16.04-standard_16.04.5-1_amd64.tar.zst"} {
+			sample.URL = base + filename + "?download=1#fragment"
+			raw, err := json.Marshal(systemImageResponse(sample))
+			if err != nil || !strings.Contains(string(raw), `"bootWarning":"requires_cgroup_v1"`) || !strings.Contains(string(raw), `"description":"manual note"`) {
+				t.Fatalf("%s %s: %s (%v)", provider, filename, raw, err)
+			}
+		}
+	}
+	for _, filename := range []string{"fedora-36-default_20220622_amd64.tar.xz", "centos-7-default_20261212_amd64.tar.zst", "opensuse-15.6-default_20170406_amd64.tar.zst", "ubuntu-16.04-standard_16.04-1_arm64.tar.zst", "anything?file=centos-7-default_20171212_amd64.tar.zst"} {
+		sample.URL = base + filename
+		raw, err := json.Marshal(systemImageResponse(sample))
+		if err != nil || strings.Contains(string(raw), "bootWarning") {
+			t.Fatalf("unexpected warning %s", raw)
+		}
+	}
+	sample.URL = base + "centos-7-default_20171212_amd64.tar.zst"
+	for _, change := range []func(*systemModel.SystemImage){
+		func(s *systemModel.SystemImage) { s.InstanceType = "vm" },
+		func(s *systemModel.SystemImage) { s.ProviderType = "docker" },
+		func(s *systemModel.SystemImage) { s.Architecture = "arm64" },
+	} {
+		img := sample
+		change(&img)
+		if img.BootWarning() != "" {
+			t.Fatal("unrelated image warned")
+		}
 	}
 }

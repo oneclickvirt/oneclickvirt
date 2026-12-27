@@ -176,7 +176,7 @@ func (s *MCPServer) registerTools() {
 				Properties: map[string]interface{}{
 					"provider_id":   map[string]interface{}{"type": "integer", "description": "Provider node ID"},
 					"instance_type": map[string]interface{}{"type": "string", "description": "container or vm"},
-					"image":         map[string]interface{}{"type": "string", "description": "OS image (e.g., debian:12, ubuntu:22.04, alpine:latest)"},
+					"image":         map[string]interface{}{"type": "string", "description": "Exact image name returned by catalog for the selected provider and instance type"},
 					"cpu":           map[string]interface{}{"type": "integer", "description": "CPU cores"},
 					"memory":        map[string]interface{}{"type": "integer", "description": "Memory in MB"},
 					"disk":          map[string]interface{}{"type": "integer", "description": "Disk size in GB"},
@@ -239,6 +239,34 @@ func (s *MCPServer) registerTools() {
 					"instance_id": map[string]interface{}{"type": "integer", "description": "Instance ID"},
 				},
 				Required: []string{"instance_id"},
+			},
+		},
+		{
+			Name:        "catalog",
+			Description: "Read active images filtered for the selected provider and instance type before creating an instance. Use the exact returned name and check minMemoryMB and minDiskMB.",
+			InputSchema: InputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"provider_id":   map[string]interface{}{"type": "integer", "description": "Provider node ID"},
+					"instance_type": map[string]interface{}{"type": "string", "description": "container or vm", "enum": []string{"container", "vm"}},
+				},
+				Required: []string{"provider_id", "instance_type"},
+			},
+		},
+		{
+			Name:        "list_images",
+			Description: "Read the global image catalog including inactive images (super administrator only). Use catalog for node-specific choices. A bootWarning of requires_cgroup_v1 identifies an archive that fails to boot on cgroup v2-only hosts.",
+			InputSchema: InputSchema{
+				Type: "object",
+				Properties: map[string]interface{}{
+					"page":          map[string]interface{}{"type": "integer", "description": "Page number (default 1)"},
+					"pageSize":      map[string]interface{}{"type": "integer", "description": "Page size (1-100, default 20)"},
+					"search":        map[string]interface{}{"type": "string", "description": "Image name, description or operating system"},
+					"os_type":       map[string]interface{}{"type": "string", "description": "Operating system such as android, ios or macos"},
+					"architecture":  map[string]interface{}{"type": "string", "description": "Guest architecture such as amd64 or arm64"},
+					"provider_type": map[string]interface{}{"type": "string", "description": "Provider type, for example proxmox"},
+					"instance_type": map[string]interface{}{"type": "string", "description": "container or vm"},
+				},
 			},
 		},
 		{
@@ -561,6 +589,10 @@ func (s *MCPServer) executeTool(name string, args map[string]interface{}) (strin
 		return s.deleteInstance(args)
 	case "get_instance_detail":
 		return s.getInstanceDetail(args)
+	case "catalog":
+		return s.catalog(args)
+	case "list_images":
+		return s.listImages(args)
 	case "list_providers":
 		return s.listProviders(args)
 	case "health_check":
@@ -677,6 +709,81 @@ func (s *MCPServer) getInstanceDetail(args map[string]interface{}) (string, erro
 	}
 	resp, err := s.makeAPIRequest(http.MethodGet, fmt.Sprintf("/api/v1/admin/instances/%d", id), nil)
 	return string(resp), err
+}
+
+// Allow only creation metadata in both catalogs. URLs can contain signed
+// credentials, and descriptions may contain private operator notes.
+type catalogImage struct {
+	ID           uint   `json:"id"`
+	Name         string `json:"name"`
+	ProviderType string `json:"providerType"`
+	InstanceType string `json:"instanceType"`
+	Architecture string `json:"architecture"`
+	Status       string `json:"status,omitempty"`
+	BootWarning  string `json:"bootWarning,omitempty"`
+
+	OSType      string `json:"osType,omitempty"`
+	OSVersion   string `json:"osVersion,omitempty"`
+	Version     string `json:"version,omitempty"`
+	MinMemoryMB int    `json:"minMemoryMB,omitempty"`
+	MinDiskMB   int    `json:"minDiskMB,omitempty"`
+}
+
+func (s *MCPServer) catalog(args map[string]interface{}) (string, error) {
+	provider, kind := intArg(args, "provider_id", 0), stringArg(args, "instance_type", "")
+	if provider <= 0 || (kind != "container" && kind != "vm") {
+		return "", fmt.Errorf("catalog requires a provider_id and container or vm")
+	}
+	raw, err := s.makeAPIRequest(http.MethodGet, fmt.Sprintf("/api/v1/user/images/filtered?provider_id=%d&instance_type=%s", provider, kind), nil)
+	if err != nil {
+		return "", fmt.Errorf("cannot read provider images")
+	}
+	var result struct {
+		Code int            `json:"code"`
+		Data []catalogImage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil || (result.Code != 0 && result.Code != 200) {
+		return "", fmt.Errorf("invalid provider image response")
+	}
+	if result.Data == nil {
+		result.Data = []catalogImage{}
+	}
+	data, err := json.Marshal(map[string]any{"images": result.Data})
+	return string(data), err
+}
+
+func (s *MCPServer) listImages(args map[string]interface{}) (string, error) {
+	page, size := intArg(args, "page", 1), intArg(args, "pageSize", 20)
+	if page < 1 || page > 100000 || size < 1 || size > 100 {
+		return "", fmt.Errorf("invalid image page or pageSize")
+	}
+	query := url.Values{"page": {strconv.Itoa(page)}, "pageSize": {strconv.Itoa(size)}}
+	for arg, key := range map[string]string{"search": "search", "provider_type": "providerType", "instance_type": "instanceType", "os_type": "osType", "architecture": "architecture"} {
+		if value := strings.TrimSpace(stringArg(args, arg, "")); value != "" {
+			if arg == "instance_type" && value != "container" && value != "vm" {
+				return "", fmt.Errorf("invalid instance_type")
+			}
+			query.Set(key, value)
+		}
+	}
+	raw, err := s.makeAPIRequest(http.MethodGet, "/api/v1/admin/system-images?"+query.Encode(), nil)
+	if err != nil {
+		return "", fmt.Errorf("cannot read the administrator image catalog")
+	}
+	var result struct {
+		Code int `json:"code"`
+		Data *struct {
+			Page     int            `json:"page"`
+			PageSize int            `json:"pageSize"`
+			Total    int64          `json:"total"`
+			List     []catalogImage `json:"list"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &result); err != nil || result.Data == nil || (result.Code != 0 && result.Code != 200) {
+		return "", fmt.Errorf("invalid administrator image catalog response")
+	}
+	data, err := json.Marshal(result.Data)
+	return string(data), err
 }
 
 func (s *MCPServer) listProviders(args map[string]interface{}) (string, error) {

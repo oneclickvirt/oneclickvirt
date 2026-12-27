@@ -27,9 +27,16 @@ export async function fixture() {
       if (/^\/admin\/instances\/7$/.test(route) && req.method === 'DELETE') return send({ taskId: 'delete-task' })
       if (/^\/admin\/instances\/7\/action$/.test(route) || route === '/user/instances/action') return send({ taskId: 'power-task' })
       if (route === '/admin/providers' || route === '/user/providers/available') return send({ list: [{ id: 3, name: 'Lab', type: 'incus', status: 'active', sshPassword: 'provider-password' }], total: 1 })
+      if (route === '/admin/system-images' && req.method === 'GET') {
+        if (url.searchParams.get('search') !== 'test&more' || url.searchParams.get('providerType') !== 'proxmox' || url.searchParams.get('osType') !== 'centos' || url.searchParams.get('architecture') !== 'amd64') return send(null, 400)
+        return send({ total: 1, list: [{ id: 10, name: 'centos-20170504', status: 'inactive', bootWarning: 'requires_cgroup_v1', url: 'signed-secret', description: 'admin-only' }] })
+      }
       if (route === '/user/images/filtered') {
         if (url.searchParams.get('provider_id') !== '3' || !['container', 'vm'].includes(url.searchParams.get('instance_type'))) return send(null, 400)
-        return send([{ id: 9, name: 'debian-12', architecture: 'amd64', instanceType: url.searchParams.get('instance_type') }])
+        const type = url.searchParams.get('instance_type')
+        const images = [{ id: 9, name: 'debian-12', architecture: 'amd64', instanceType: type, imageUrl: 'signed-secret', minMemoryMB: 512 }]
+        if (type === 'container') images.push({ id: 10, name: 'centos-20170504', architecture: 'amd64', instanceType: type, bootWarning: 'requires_cgroup_v1' })
+        return send(images)
       }
       if (route === '/user/instance-config') return send(Object.fromEntries(['cpu', 'memory', 'disk', 'bandwidth'].map(key => [key === 'cpu' ? 'cpuSpecs' : key + 'Specs', [{ id: key + '-1', name: key + ' spec' }]])))
       if (/^\/(admin|user)\/tasks$/.test(route)) return send({ list: [{ id: 1, instanceId: 99, errorMessage: 'unrelated' }, { id: 2, instanceId: 7, progress: 60, status: 'running', taskData: '{"password":"hidden"}' }], total: 2 })

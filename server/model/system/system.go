@@ -1,6 +1,9 @@
 package system
 
 import (
+	"net/url"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -77,6 +80,32 @@ type SystemImage struct {
 
 	// 管理信息
 	CreatedBy *uint `json:"createdBy"` // 创建者用户ID（可为空，系统镜像）
+}
+
+// BootWarning is derived from the selected archive, never from its display
+// name or OS family. Do not persist it in the administrator's description.
+func (s SystemImage) BootWarning() string {
+	if s.InstanceType != "container" || (s.ProviderType != "proxmox" && s.ProviderType != "qemu") ||
+		(s.Architecture != "amd64" && s.Architecture != "x86_64") {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(s.URL))
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	// Historical releases are also distributed under CDN and mirror URLs.
+	switch path.Base(u.Path) {
+	case "centos-7-default_20170504_amd64.tar.zst",
+		"centos-7-default_20171212_amd64.tar.zst",
+		"centos-7-default_20190926_amd64.tar.zst",
+		"fedora-24-default_20161207_amd64.tar.xz",
+		"opensuse-42.2-default_20170406_amd64.tar.zst",
+		"opensuse-42.3-default_20171214_amd64.tar.zst",
+		"ubuntu-16.04-standard_16.04-1_amd64.tar.zst",
+		"ubuntu-16.04-standard_16.04.5-1_amd64.tar.zst":
+		return "requires_cgroup_v1"
+	}
+	return ""
 }
 
 func (s *SystemImage) BeforeCreate(tx *gorm.DB) error {

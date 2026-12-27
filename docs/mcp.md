@@ -17,6 +17,8 @@
 | `restart_instance` | Restart an instance | `instance_id` |
 | `delete_instance` | Delete an instance ⚠️ | `instance_id`, `confirm` |
 | `get_instance_detail` | Get instance details | `instance_id` |
+| `catalog` | List eligible images for a node, including minimum memory and disk in MB. | `provider_id`, `instance_type` |
+| `list_images` | Read image status and confirmed boot warnings as a super administrator. `requires_cgroup_v1` means the archive fails on a cgroup v2-only host. | `page`, `pageSize`, `search`, `provider_type`, `instance_type`, `os_type`, `architecture` |
 | `list_providers` | List provider nodes | _(none)_ |
 | `health_check` | Check provider health | `provider_id` |
 | `get_instance_logs` | Get instance logs | `instance_id`, `lines` (optional) |

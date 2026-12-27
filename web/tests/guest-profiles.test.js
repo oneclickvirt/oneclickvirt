@@ -177,3 +177,40 @@ test('server unavailable reason blocks a low-resource KVM emulator host', () => 
   }
   assert.equal(isGuestImageSelectable(image, caps), false)
 })
+
+test('only the original failing archive displays a read-only boot note in the image editor', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { runInNewContext } = await import('node:vm')
+  const { ref, computed, reactive } = await import('vue')
+  const source = readFileSync(new URL('../src/view/admin/system-images/composables/useSystemImageManagement.js', import.meta.url), 'utf8')
+    .replace(/^import [\s\S]*? from '[^']+'$/gm, '').replace('export function ', 'function ')
+  let submitted
+  const ui = runInNewContext(source + '\nuseSystemImageManagement()', {
+    ref, reactive, computed,
+    getOperatingSystemsByCategory: () => [], getDisplayName: name => name,
+    useI18n: () => ({ t: key => key, locale: ref('zh-CN') }),
+    ElMessage: { success: () => {}, error: assert.fail },
+    systemImageApi: {
+      update: async (_, data) => { submitted = data },
+      getList: async () => ({ code: 200, data: { list: [], total: 0 } })
+    }
+  })
+  const row = { id: 1, name: 'CentOS 7', url: 'https://example.org/centos-7-default_20170504_amd64.tar.zst', providerType: 'proxmox', instanceType: 'container', architecture: 'amd64', description: 'manual', bootWarning: 'requires_cgroup_v1' }
+  ui.handleEdit(row)
+  assert.equal(ui.editBootWarning.value, row.bootWarning)
+  for (const key of ['url', 'providerType', 'instanceType', 'architecture']) {
+    ui.form[key] = 'changed'
+    assert.equal(ui.editBootWarning.value, '')
+    ui.form[key] = row[key]
+  }
+  ui.formRef.value = { validate: async () => {}, resetFields: () => {} }
+  ui.form.description = 'edited'
+  await ui.handleSubmit()
+  assert.equal(submitted.description, 'edited')
+  assert(!Object.hasOwn(submitted, 'bootWarning'))
+  ui.handleEdit({ ...row, bootWarning: undefined })
+  assert.equal(ui.editBootWarning.value, '')
+  ui.handleEdit(row)
+  ui.handleCreate()
+  assert.equal(ui.editBootWarning.value, '')
+})

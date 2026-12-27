@@ -179,3 +179,38 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
+
+func TestListImagesReportsBootCaveatWithoutSignedURLs(t *testing.T) {
+	s := NewMCPServer("http://oneclickvirt.test", "test-token")
+	s.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		q := r.URL.Query()
+		if r.Method != "GET" || r.URL.Path != "/api/v1/admin/system-images" || q.Get("providerType") != "proxmox" || q.Get("instanceType") != "container" || q.Get("osType") != "centos" || q.Get("architecture") != "amd64" || q.Get("search") != "test&more" || q.Get("pageSize") != "20" {
+			t.Fatalf("unexpected request %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":200,"data":{"list":[{"id":13,"name":"legacy","status":"inactive","bootWarning":"requires_cgroup_v1","url":"signed-secret","description":"admin-only"},{"id":14,"name":"debian"}]}}`))}, nil
+	})}
+	result, err := s.executeTool("list_images", map[string]interface{}{"search": "test&more", "os_type": "centos", "architecture": "amd64", "provider_type": "proxmox", "instance_type": "container"})
+	if err != nil || strings.Count(result, "requires_cgroup_v1") != 1 || !strings.Contains(result, "inactive") || strings.Contains(result, "signed-secret") || strings.Contains(result, "admin-only") {
+		t.Fatalf("result %s, err %v", result, err)
+	}
+	if _, err := s.listImages(map[string]interface{}{"pageSize": 101}); err == nil {
+		t.Fatal("accepted an unbounded catalog query")
+	}
+}
+
+func TestCatalogUsesNodeImagesAndOmitsDownloadCredentials(t *testing.T) {
+	s := NewMCPServer("http://oneclickvirt.test", "test-token")
+	s.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" || r.URL.Path != "/api/v1/user/images/filtered" || r.URL.Query().Get("provider_id") != "3" || r.URL.Query().Get("instance_type") != "container" {
+			t.Fatalf("unexpected request %s", r.URL)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":200,"data":[{"name":"idroid","osType":"ios","architecture":"arm64","minDiskMB":40960,"imageUrl":"signed-secret","description":"private"}]}`))}, nil
+	})}
+	output, err := s.executeTool("catalog", map[string]interface{}{"provider_id": 3, "instance_type": "container"})
+	if err != nil || !strings.Contains(output, `"osType":"ios"`) || !strings.Contains(output, `"minDiskMB":40960`) || strings.Contains(output, "signed-secret") || strings.Contains(output, "private") {
+		t.Fatalf("bad catalog: %s %v", output, err)
+	}
+	if _, err = s.executeTool("catalog", map[string]interface{}{"provider_id": 3, "instance_type": "any"}); err == nil {
+		t.Fatal("invalid instance type accepted")
+	}
+}
