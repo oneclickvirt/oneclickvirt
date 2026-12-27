@@ -36,9 +36,15 @@ export async function fixture() {
         const type = url.searchParams.get('instance_type')
         const images = [{ id: 9, name: 'debian-12', architecture: 'amd64', instanceType: type, imageUrl: 'signed-secret', minMemoryMB: 512 }]
         if (type === 'container') images.push({ id: 10, name: 'centos-20170504', architecture: 'amd64', instanceType: type, bootWarning: 'requires_cgroup_v1' })
+        if (type === 'vm') images.push({ id: 11, name: 'idroid-arm64', displayName: 'iDroid ARM64', architecture: 'arm64', instanceType: type, minMemoryMB: 8192, minDiskMB: 40960 })
         return send(images)
       }
-      if (route === '/user/instance-config') return send(Object.fromEntries(['cpu', 'memory', 'disk', 'bandwidth'].map(key => [key === 'cpu' ? 'cpuSpecs' : key + 'Specs', [{ id: key + '-1', name: key + ' spec' }]])))
+      if (route === '/user/instance-config') return send({
+        cpuSpecs: [{ id: 'cpu-1', name: '1 CPU' }],
+        memorySpecs: [{ id: 'memory-1', sizeMB: 4096, name: '4 GB' }, { id: 'memory-8gb', sizeMB: 8192, name: '8 GB' }],
+        diskSpecs: [{ id: 'disk-1', sizeMB: 20480, name: '20 GB' }, { id: 'disk-40gb', sizeMB: 40960, name: '40 GB' }],
+        bandwidthSpecs: [{ id: 'bandwidth-1', name: '1 Mbps' }],
+      })
       if (/^\/(admin|user)\/tasks$/.test(route)) return send({ list: [{ id: 1, instanceId: 99, errorMessage: 'unrelated' }, { id: 2, instanceId: 7, progress: 60, status: 'running', taskData: '{"password":"hidden"}' }], total: 2 })
       if (route.endsWith('/health-check') || route.endsWith('/monitoring/resources') || route.endsWith('/dashboard') || route === '/health' || route === '/config') return send({ healthy: true, cpuUsage: 12, nested: { token: 'hidden', value: 2 } })
       send(null, 404, 'unimplemented fixture route ' + route)
