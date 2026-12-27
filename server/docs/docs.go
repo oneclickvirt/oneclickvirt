@@ -10363,7 +10363,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取系统镜像列表，支持分页和过滤条件",
+                "description": "获取系统镜像列表，支持分页和过滤条件。bootWarning 为可选只读字段，requires_cgroup_v1 表示该归档无法在纯 cgroup v2 宿主机启动。",
                 "consumes": [
                     "application/json"
                 ],
@@ -25715,6 +25715,9 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "architecture": {
+                    "type": "string"
+                },
+                "bootWarning": {
                     "type": "string"
                 },
                 "description": {
