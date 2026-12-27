@@ -43,6 +43,8 @@ func (p *ProxmoxProvider) apiCreateContainer(ctx context.Context, vmid int, conf
 	systemConfig := &provider.InstanceConfig{
 		Image:        config.Image,
 		InstanceType: config.InstanceType,
+		ImageURL:     config.ImageURL,
+		UseCDN:       config.UseCDN,
 	}
 
 	err := p.queryAndSetSystemImage(ctx, systemConfig)
@@ -77,7 +79,7 @@ func (p *ProxmoxProvider) apiCreateContainer(ctx context.Context, vmid int, conf
 		}
 	}
 
-	if err := p.prepareUnprivilegedTemplate(ctx, localImagePath); err != nil {
+	if err := p.prepareUnprivilegedTemplate(ctx, localImagePath, systemConfig.ImageURL); err != nil {
 		return err
 	}
 

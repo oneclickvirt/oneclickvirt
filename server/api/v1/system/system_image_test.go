@@ -55,3 +55,12 @@ func TestValidateImageURLInstallerVMs(t *testing.T) {
 		t.Fatalf("lxd container should not accept ISO installers")
 	}
 }
+
+func TestPVEGzipRootfs(t *testing.T) {
+	if err := validateImageURL("proxmox", "container", "https://github.com/oneclickvirt/pve_lxc_images/releases/download/images/archlinux-base_20171214-1_amd64.tar.gz"); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateImageURL("proxmox", "vm", "https://example.org/rootfs.tar.gz"); err == nil {
+		t.Fatal("container archive accepted as VM")
+	}
+}

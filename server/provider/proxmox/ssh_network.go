@@ -156,7 +156,7 @@ func (p *ProxmoxProvider) configurePortForwarding(ctx context.Context, vmid int,
 }
 
 // configureContainerSSH 配置容器SSH
-func (p *ProxmoxProvider) configureContainerSSH(ctx context.Context, vmid int, networkType string) error {
+func (p *ProxmoxProvider) configureContainerSSH(ctx context.Context, vmid int, networkType, imageURL string) error {
 	// 等待容器完全启动
 	time.Sleep(3 * time.Second)
 
@@ -169,6 +169,10 @@ func (p *ProxmoxProvider) configureContainerSSH(ctx context.Context, vmid int, n
 	// 备份并配置DNS
 	if err := p.configureContainerDNS(vmid, networkType); err != nil {
 		return err
+	}
+
+	if family := archivedPCTFamily(imageURL); family != "" {
+		return p.configureArchivedContainerSSH(ctx, vmid, family)
 	}
 
 	// 根据包管理器类型配置SSH

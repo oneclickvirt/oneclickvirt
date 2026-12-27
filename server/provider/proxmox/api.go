@@ -112,7 +112,7 @@ func (p *ProxmoxProvider) apiCreateInstanceWithProgress(ctx context.Context, con
 	// 容器创建直接使用模板缓存；VM/API 创建路径会自行准备 qcow2 或 ISO。
 	// 避免在两个不同目录中重复下载同一个 VM 镜像。
 	if config.InstanceType == "container" {
-		if err := p.prepareImage(ctx, config.Image, config.InstanceType, config.ImageURL, config.UseCDN); err != nil {
+		if err := p.resolveContainerTemplate(ctx, &config); err != nil {
 			return fmt.Errorf("准备镜像失败: %w", err)
 		}
 	}
@@ -161,7 +161,7 @@ func (p *ProxmoxProvider) apiCreateInstanceWithProgress(ctx context.Context, con
 	// existing API capability boundary remains explicit.
 	if config.InstanceType == "container" && p.sshClient.HasExecutor() {
 		updateProgress(90, "配置容器SSH...")
-		if err := p.configureContainerSSH(ctx, vmid, networkConfig.NetworkType); err != nil {
+		if err := p.configureContainerSSH(ctx, vmid, networkConfig.NetworkType, config.ImageURL); err != nil {
 			return proxmoxAPICreateMutationError(vmid, err)
 		}
 	}

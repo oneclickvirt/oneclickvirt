@@ -60,7 +60,7 @@ func (p *ProxmoxProvider) sshCreateInstanceWithProgress(ctx context.Context, con
 	// VM 创建路径会按镜像类型自行准备 /root/qcow 或 ISO；提前调用 prepareImage
 	// 会把同一 qcow2 额外下载到 /var/lib/vz/template/iso，造成数百 MB 的重复下载。
 	if config.InstanceType == "container" {
-		if err := p.prepareImage(ctx, config.Image, config.InstanceType, config.ImageURL, config.UseCDN); err != nil {
+		if err := p.resolveContainerTemplate(ctx, &config); err != nil {
 			return fmt.Errorf("准备镜像失败: %w", err)
 		}
 	}
@@ -152,15 +152,9 @@ func (p *ProxmoxProvider) sshCreateInstanceWithProgress(ctx context.Context, con
 func (p *ProxmoxProvider) createContainer(ctx context.Context, vmid int, config provider.InstanceConfig, updateProgress func(int, string)) error {
 	updateProgress(10, "准备容器系统镜像...")
 
-	// 获取系统镜像 - 从数据库驱动
-	systemConfig := &provider.InstanceConfig{
-		Image:        config.Image,
-		InstanceType: config.InstanceType,
-	}
-
-	err := p.queryAndSetSystemImage(ctx, systemConfig)
-	if err != nil {
-		return fmt.Errorf("获取系统镜像失败: %v", err)
+	systemConfig := &config
+	if err := p.resolveContainerTemplate(ctx, systemConfig); err != nil {
+		return fmt.Errorf("获取系统镜像失败: %w", err)
 	}
 
 	// 生成本地镜像文件路径
@@ -212,7 +206,7 @@ func (p *ProxmoxProvider) createContainer(ctx context.Context, vmid int, config 
 		}
 	}
 
-	if err := p.prepareUnprivilegedTemplate(ctx, localImagePath); err != nil {
+	if err := p.prepareUnprivilegedTemplate(ctx, localImagePath, systemConfig.ImageURL); err != nil {
 		return err
 	}
 	updateProgress(50, "创建LXC容器...")
@@ -313,7 +307,7 @@ func (p *ProxmoxProvider) createContainer(ctx context.Context, vmid int, config 
 	updateProgress(85, "配置容器SSH...")
 
 	// 配置SSH
-	if err := p.configureContainerSSH(ctx, vmid, "nat_ipv4"); err != nil {
+	if err := p.configureContainerSSH(ctx, vmid, "nat_ipv4", systemConfig.ImageURL); err != nil {
 		return err
 	}
 

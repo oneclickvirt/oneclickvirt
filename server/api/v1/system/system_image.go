@@ -599,8 +599,8 @@ func validateImageURL(providerType, instanceType, url string) error {
 		if instanceType == "vm" && !hasAnyImageSuffix(cleanURL, ".qcow2", ".iso", ".iso.7z") {
 			return fmt.Errorf("ProxmoxVE虚拟机镜像地址必须是.qcow2、.iso或.iso.7z文件")
 		}
-		if instanceType == "container" && !hasAnyImageSuffix(cleanURL, ".tar.xz", ".tar.zst") {
-			return fmt.Errorf("ProxmoxVE LXC容器镜像地址必须是.tar.xz或.tar.zst文件")
+		if instanceType == "container" && !hasAnyImageSuffix(cleanURL, ".tar.xz", ".tar.zst", ".tar.gz") {
+			return fmt.Errorf("ProxmoxVE LXC 容器模板需使用 .tar.xz、.tar.zst 或 .tar.gz 格式")
 		}
 	case "lxd", "incus":
 		if instanceType == "vm" && hasAnyImageSuffix(cleanURL, ".iso") {

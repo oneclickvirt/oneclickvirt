@@ -404,7 +404,10 @@ func (p *ProxmoxProvider) generateRemoteFileName(imageName, imageURL, architectu
 	safeName = strings.ReplaceAll(safeName, ":", "_")
 
 	// 根据URL中的文件扩展名决定下载后的文件扩展名
-	if strings.Contains(imageURL, ".qcow2") {
+	clean := strings.ToLower(strings.SplitN(strings.SplitN(imageURL, "?", 2)[0], "#", 2)[0])
+	if strings.HasSuffix(clean, ".tar.gz") {
+		return fmt.Sprintf("%s_%s.tar.gz", safeName, md5Hash[:8])
+	} else if strings.Contains(imageURL, ".qcow2") {
 		return fmt.Sprintf("%s_%s.qcow2", safeName, md5Hash[:8])
 	} else if strings.Contains(imageURL, ".iso") {
 		return fmt.Sprintf("%s_%s.iso", safeName, md5Hash[:8])

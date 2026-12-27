@@ -193,7 +193,7 @@ func TestPublishedImageCatalogContract(t *testing.T) {
 				continue
 			}
 			imageAsset := false
-			for _, ext := range []string{".qcow2", ".zip", ".tar.xz", ".tar.zst"} {
+			for _, ext := range []string{".qcow2", ".zip", ".tar.xz", ".tar.zst", ".tar.gz"} {
 				if strings.HasSuffix(imageURL, ext) {
 					imageAsset = true
 				}

@@ -5,6 +5,7 @@ PVE's user-namespace unpack cannot create those nodes. GNU tar --delete retains
 the other tar records, numeric owners, ACLs, xattrs, hardlinks and sparse data.
 """
 import fcntl
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,7 @@ def fingerprint(path):
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns]
 
 
-def prepare(path):
+def prepare(path, legacy=False):
     path = Path(path)
     if not path.is_file() or path.is_symlink():
         raise ValueError('PVE template must be a regular cached file')
@@ -33,7 +34,7 @@ def prepare(path):
     selected = next((row for row in codecs if suffix.endswith(row[0])), None)
     if selected is None:
         raise ValueError('Unsupported PVE template compression')
-    marker = path.with_name(path.name + '.ocv-unprivileged-v1')
+    marker = path.with_name(path.name + ('.ocv-unprivileged-v2-legacy' if legacy else '.ocv-unprivileged-v1'))
     lock = path.with_name(path.name + '.ocv-template.lock')
     with lock.open('a') as guard:
         fcntl.flock(guard, fcntl.LOCK_EX)
@@ -72,7 +73,16 @@ def prepare(path):
                 for count, member in enumerate(archive):
                     if count > 500000:
                         raise ValueError('PVE template has too many records')
-                    if member.ischr() or member.isblk():
+                    name = os.path.normpath(member.name)
+                    # Only old published pct templates lack first-boot
+                    # regeneration. Never strip an operator's custom image.
+                    stale = legacy and (
+                        (name == 'etc/resolv.conf' and member.issym()) or
+                        (os.path.dirname(name) == 'etc/ssh' and
+                         fnmatch.fnmatchcase(os.path.basename(name), 'ssh_host_*_key*')) or
+                        (os.path.dirname(name) == 'etc/dropbear' and
+                         fnmatch.fnmatchcase(os.path.basename(name), 'dropbear_*_host_key')))
+                    if member.ischr() or member.isblk() or stale:
                         nodes.append(member.name)
             if nodes:
                 names = folder/'devices'
@@ -93,4 +103,4 @@ def prepare(path):
 
 
 if __name__ == '__main__':
-    print('PVE unprivileged template ready; removed device nodes:', prepare(sys.argv[1]))
+    print('PVE unprivileged template ready; removed entries:', prepare(sys.argv[1], sys.argv[2:] == ['legacy']))
