@@ -87,7 +87,8 @@ test('native page keeps mounted state across navigation; both roles can create a
     assert(window.document.body.textContent.includes('Submitted.'), window.document.querySelector('.ocv-error')?.textContent || JSON.stringify(backend.state.requests.at(-1)))
     assert.equal(window.document.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Tasks')
     await settle(() => click('Create instance'))
-    await settle(() => change(named('Instance type'), 'vm'))
+    await settle(() => change(named('Node'), '4'))
+    assert.equal(named('Instance type').value, 'container')
     for (let attempt = 0; attempt < 30 && named('Image').disabled; attempt++) await settle()
     assert([...named('Image').options].some(option => option.value === '11'), named('Image').outerHTML)
     await settle(() => change(named('Image'), '11'))
@@ -101,7 +102,8 @@ test('native page keeps mounted state across navigation; both roles can create a
     await waitFor(() => window.document.body.textContent.includes('Submitted.') || window.document.querySelector('.ocv-error'))
     assert(window.document.body.textContent.includes('Submitted.'), window.document.querySelector('.ocv-error')?.textContent)
     const mobileCreate = backend.state.requests.filter(request => request.method === 'POST' && request.route === '/' + role + '/instances').at(-1)
-    if (role === 'admin') { assert.equal(mobileCreate.body.image, 'idroid-arm64'); assert.equal(mobileCreate.body.memory, 8192); assert.equal(mobileCreate.body.disk, 40) }
+    assert.equal(role === 'admin' ? mobileCreate.body.provider_id : mobileCreate.body.providerId, 4)
+    if (role === 'admin') { assert.equal(mobileCreate.body.instance_type, 'container'); assert.equal(mobileCreate.body.image, 'idroid-arm64'); assert.equal(mobileCreate.body.memory, 8192); assert.equal(mobileCreate.body.disk, 40) }
     else { assert.equal(mobileCreate.body.imageId, 11); assert.equal(mobileCreate.body.memoryId, 'memory-8gb'); assert.equal(mobileCreate.body.diskId, 'disk-40gb') }
     const stored = window.localStorage.getItem('oneclickvirt.dsh.ui.v1')
     assert(!/fixture-password|device-token|test-admin-token|test-user-token/.test(stored))

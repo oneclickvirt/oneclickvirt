@@ -26,17 +26,19 @@ export async function fixture() {
       if (/^\/(admin|user)\/instances\/7\/alias$/.test(route)) { state.instances[0].alias = body.alias; return send({ alias: body.alias }) }
       if (/^\/admin\/instances\/7$/.test(route) && req.method === 'DELETE') return send({ taskId: 'delete-task' })
       if (/^\/admin\/instances\/7\/action$/.test(route) || route === '/user/instances/action') return send({ taskId: 'power-task' })
-      if (route === '/admin/providers' || route === '/user/providers/available') return send({ list: [{ id: 3, name: 'Lab', type: 'incus', status: 'active', sshPassword: 'provider-password' }], total: 1 })
+      if (route === '/admin/providers' || route === '/user/providers/available') return send({ list: [{ id: 3, name: 'Lab', type: 'incus', status: 'active', sshPassword: 'provider-password' }, { id: 4, name: 'Mobile', type: 'docker', architecture: 'arm64', status: 'active' }], total: 2 })
       if (route === '/admin/system-images' && req.method === 'GET') {
         if (url.searchParams.get('search') !== 'test&more' || url.searchParams.get('providerType') !== 'proxmox' || url.searchParams.get('osType') !== 'centos' || url.searchParams.get('architecture') !== 'amd64') return send(null, 400)
         return send({ total: 1, list: [{ id: 10, name: 'centos-20170504', status: 'inactive', bootWarning: 'requires_cgroup_v1', url: 'signed-secret', description: 'admin-only' }] })
       }
       if (route === '/user/images/filtered') {
-        if (url.searchParams.get('provider_id') !== '3' || !['container', 'vm'].includes(url.searchParams.get('instance_type'))) return send(null, 400)
         const type = url.searchParams.get('instance_type')
+        if (url.searchParams.get('provider_id') === '4') {
+          return send(type === 'container' ? [{ id: 11, name: 'idroid-arm64', displayName: 'iDroid ARM64', architecture: 'arm64', osType: 'ios', instanceType: type, minMemoryMB: 8192, minDiskMB: 40960 }] : [])
+        }
+        if (url.searchParams.get('provider_id') !== '3' || !['container', 'vm'].includes(type)) return send(null, 400)
         const images = [{ id: 9, name: 'debian-12', architecture: 'amd64', instanceType: type, imageUrl: 'signed-secret', minMemoryMB: 512 }]
         if (type === 'container') images.push({ id: 10, name: 'centos-20170504', architecture: 'amd64', instanceType: type, bootWarning: 'requires_cgroup_v1' })
-        if (type === 'vm') images.push({ id: 11, name: 'idroid-arm64', displayName: 'iDroid ARM64', architecture: 'arm64', instanceType: type, minMemoryMB: 8192, minDiskMB: 40960 })
         return send(images)
       }
       if (route === '/user/instance-config') return send({

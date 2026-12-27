@@ -176,12 +176,7 @@ func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemI
 		if candidate.MinCPU > minCPUCores {
 			minCPUCores = candidate.MinCPU
 		}
-		if candidate.MinMemoryMB > int64(minMemoryMB) {
-			minMemoryMB = int(candidate.MinMemoryMB)
-		}
-		if candidate.MinDiskMB > int64(minDiskMB) {
-			minDiskMB = int(candidate.MinDiskMB)
-		}
+		minMemoryMB, minDiskMB = candidate.ResourceMinimums(minMemoryMB, minDiskMB)
 	}
 
 	// 验证镜像是否设置了最低要求

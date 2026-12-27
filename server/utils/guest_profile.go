@@ -89,6 +89,12 @@ func GuestProfileForImage(osType, instanceType, imageName, imageURL string) (Gue
 	return GuestProfile{}, false
 }
 
+// ResourceMinimums returns the stricter of the image and profile limits in MB.
+// Keep catalog consumers and creation validation on the same limits.
+func (p GuestProfile) ResourceMinimums(memoryMB, diskMB int) (int, int) {
+	return max(memoryMB, int(p.MinMemoryMB)), max(diskMB, int(p.MinDiskMB))
+}
+
 // GuestUnavailableReason is shared by provider discovery and creation.
 // A qcow2 VM is distinct from a blank machine with an installer ISO.
 func GuestUnavailableReason(profile GuestProfile, providerType string, caps HostCapabilities, hostMemoryMB int64, hostCPUCores int) string {

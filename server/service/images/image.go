@@ -369,8 +369,11 @@ func (s *ImageService) GetFilteredImages(providerID uint, instanceType string) (
 	}
 	available := images[:0]
 	for _, img := range images {
-		if p, ok := utils.GuestProfileForImage(img.OSType, img.InstanceType, img.Name, img.URL); ok && utils.GuestUnavailableReason(p, provider.Type, caps, provider.NodeMemoryTotal, provider.NodeCPUCores) != "" {
-			continue
+		if p, ok := utils.GuestProfileForImage(img.OSType, img.InstanceType, img.Name, img.URL); ok {
+			if utils.GuestUnavailableReason(p, provider.Type, caps, provider.NodeMemoryTotal, provider.NodeCPUCores) != "" {
+				continue
+			}
+			img.MinMemoryMB, img.MinDiskMB = p.ResourceMinimums(img.MinMemoryMB, img.MinDiskMB)
 		}
 		available = append(available, img)
 	}
