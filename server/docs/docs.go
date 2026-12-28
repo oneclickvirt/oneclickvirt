@@ -22381,6 +22381,9 @@ const docTemplate = `{
                 "minMemoryMB": {
                     "type": "integer"
                 },
+                "needAshmemCompat": {
+                    "type": "boolean"
+                },
                 "needBinder": {
                     "type": "boolean"
                 },
@@ -22417,6 +22420,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "arm32EL0": {
+                    "type": "boolean"
+                },
+                "ashmemCompat": {
                     "type": "boolean"
                 },
                 "ashmemLinux": {

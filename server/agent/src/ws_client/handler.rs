@@ -70,6 +70,62 @@ fn arm32_el0(architecture: &str) -> Option<bool> {
     )
 }
 
+// Android 16 libcutils accepts memfd only if sealing and the legacy
+// ASHMEM_GET_SIZE ioctl both work. A generic Linux memfd is insufficient.
+#[cfg(target_os = "linux")]
+fn ashmem_compat() -> Option<bool> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::fs::FileTypeExt;
+    if std::fs::metadata("/dev/ashmem").is_ok_and(|m| m.file_type().is_char_device()) {
+        return Some(true);
+    }
+    let probe = || -> std::io::Result<bool> {
+        // SAFETY: the name is NUL terminated. OwnedFd takes sole ownership
+        // after checking for -1 and closes the descriptor on all return paths.
+        let raw = unsafe {
+            libc::memfd_create(
+                c"ocv-ashmem".as_ptr(),
+                libc::MFD_ALLOW_SEALING | libc::MFD_CLOEXEC,
+            )
+        };
+        if raw < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let fd = unsafe { OwnedFd::from_raw_fd(raw) };
+        const F_SEAL_FUTURE_WRITE: libc::c_int = 0x10;
+        // SAFETY: the fd is live and these operations take scalar arguments.
+        let size = unsafe {
+            if libc::ftruncate(fd.as_raw_fd(), 4096) != 0
+                || libc::fcntl(fd.as_raw_fd(), libc::F_ADD_SEALS, F_SEAL_FUTURE_WRITE) != 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::ioctl(fd.as_raw_fd(), 0x7704, 0)
+        };
+        if size < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(size == 4096)
+    };
+    match probe() {
+        Ok(value) => Some(value),
+        Err(e)
+            if matches!(
+                e.raw_os_error(),
+                Some(libc::EINVAL | libc::ENOTTY | libc::ENOSYS)
+            ) =>
+        {
+            Some(false)
+        }
+        Err(_) => None,
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ashmem_compat() -> Option<bool> {
+    None
+}
+
 fn detect_host_capabilities() -> serde_json::Value {
     let architecture = match std::env::consts::ARCH {
         "x86_64" => "amd64",
@@ -170,6 +226,7 @@ fn detect_host_capabilities() -> serde_json::Value {
         "binderFS": binder_linux,
         "arm32EL0": arm32_el0(architecture),
         "ashmemLinux": ashmem_linux,
+        "ashmemCompat": ashmem_compat(),
         "privilegedContainers": privileged_containers,
         "seccompUnconfined": seccomp_unconfined,
         "totalMemoryMB": total_memory_mb,
@@ -992,6 +1049,19 @@ async fn dispatch_api_request(
 mod lifecycle_tests {
     use super::*;
     use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
+
+    #[test]
+    fn compatibility_probe_distinguishes_unknown_and_unavailable() {
+        let frame = detect_host_capabilities();
+        let reported = frame.get("ashmemCompat").expect("capability field");
+        assert!(reported.is_boolean() || reported.is_null());
+        #[cfg(not(target_os = "linux"))]
+        assert!(reported.is_null());
+        #[cfg(target_os = "linux")]
+        if std::path::Path::new("/dev/ashmem").exists() {
+            assert_eq!(reported.as_bool(), Some(true));
+        }
+    }
 
     #[test]
     fn arm32_requires_an_unambiguous_kernel_response() {

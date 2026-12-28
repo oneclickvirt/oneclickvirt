@@ -87,6 +87,9 @@ export function guestProfileForImage(image, capabilities = {}) {
     variant = identity.includes('budtmo/docker-android') || identity.includes('android-emulator-')
       ? 'kvm-emulator'
       : (identity.includes('_64only') ? 'redroid-64only' : 'redroid')
+    const tag = url ? url.replace(/^docker:\/\/redroid\/redroid:/, '') : identity.trim().replace(/^android-/, '')
+    if (tag === '16.0.0-latest') variant = 'redroid-16'
+    if (tag === '16.0.0_64only-latest') variant = 'redroid-16-64only'
   }
   return candidates.find(candidate => candidate?.variant === variant) ||
     candidates.find(candidate => !candidate?.variant) || candidates[0]
@@ -110,7 +113,8 @@ export function isGuestImageSelectable(image, capabilities = {}, provider = {}) 
   if (profile.unavailableReason) return false
 
   const host = capabilities?.hostCapabilities
-  if (profile.variant === 'redroid' && normalizeArchitecture(host?.architecture) === 'arm64' && host.arm32EL0 === false) return false
+  if (['redroid', 'redroid-16'].includes(profile.variant) && normalizeArchitecture(host?.architecture) === 'arm64' && host.arm32EL0 === false) return false
+  if (profile.needAshmemCompat && host?.ashmemCompat !== true) return false
   if (profile.requiresKnownHost && (!hasHostProbe(host) || !host?.architecture)) return false
   if (!matchesArchitecture(profile, image, provider, host)) return false
   if (profile.minKernelVersion) {

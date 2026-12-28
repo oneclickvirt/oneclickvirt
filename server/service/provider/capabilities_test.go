@@ -32,6 +32,15 @@ func TestParseHostCapabilitiesProbe(t *testing.T) {
 	}
 }
 
+func TestParseAshmemCompatIsNotJustModulePresence(t *testing.T) {
+	for _, value := range []string{"0", "1", "", "unknown"} {
+		got, ok := parseHostCapabilitiesProbe("ARCH=x86_64\nKERNEL=6.8.0\nASHMEM=1\nASHMEM_COMPAT=" + value)
+		if !ok || (got.AshmemCompat != nil) != (value == "0" || value == "1") || (got.AshmemCompat != nil && *got.AshmemCompat != (value == "1")) {
+			t.Fatalf("unexpected compatibility result for %q: %+v", value, got)
+		}
+	}
+}
+
 func TestParseHostCapabilitiesProbeReportsArm32EL0(t *testing.T) {
 	yes, no := true, false
 	for _, tc := range []struct {
@@ -86,8 +95,12 @@ func TestAgentCapabilityFallbackAndConcurrentUpdate(t *testing.T) {
 	if json.Unmarshal([]byte(withFS("false")), &got) != nil || got.BinderLinux {
 		t.Fatal("a module without binderfs cannot host isolated Android devices")
 	}
+	if withFS("true") != "" {
+		t.Fatal("binder-capable agents without ashmem compatibility need a remote probe")
+	}
+	frame = strings.Replace(frame, `"binderLinux":true`, `"binderLinux":true,"ashmemCompat":false`, 1)
 	caps := withFS("true")
-	if json.Unmarshal([]byte(caps), &got) != nil || !got.BinderLinux {
+	if json.Unmarshal([]byte(caps), &got) != nil || !got.BinderLinux || got.AshmemCompat == nil || *got.AshmemCompat {
 		t.Fatal("binderfs-capable agent rejected")
 	}
 	if json.Unmarshal([]byte(caps), &got) != nil || got.Architecture != "arm64" || got.Source != "agent" || got.ObservedAt != now.UTC().Format(time.RFC3339Nano) {

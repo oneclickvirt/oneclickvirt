@@ -299,6 +299,8 @@ func systemImageURLFamily(imageURL string) string {
 const (
 	oracle7Arm64LXDURL           = "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/oracle_7_7_arm64_default.zip"
 	oracle7Arm64InitSeconds      = 360
+	android9EmulatorURL          = "docker://budtmo/docker-android:emulator_9.0"
+	android9BootSeconds          = 3600
 	windowsVirtIODirectory       = "https://download.testip.xyz/windows-virtio/"
 	legacyWindowsVirtIODirectory = "https://download.testip.xyz/Windows-VirtIO/"
 )
@@ -401,6 +403,11 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 		// compatibility test. Never overwrite an existing administrator setting.
 		if imageURL == oracle7Arm64LXDURL {
 			baseImage.InstanceInitTimeoutSeconds = oracle7Arm64InitSeconds
+		}
+		// Pie encrypts the data partition and compiles system packages during
+		// first boot. Only extend this tag's guest readiness stage.
+		if imageURL == android9EmulatorURL {
+			baseImage.GuestBootTimeoutSeconds = android9BootSeconds
 		}
 		if appendSystemImageIfNew(&desiredImages, desiredKeys, baseImage) {
 			importedImages[baseImageKey] = true

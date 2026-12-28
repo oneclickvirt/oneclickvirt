@@ -43,6 +43,21 @@ else
   echo 0
 fi
 printf '\nASHMEM='; if [ -e /sys/module/ashmem_linux ] || [ -e /sys/module/ashmem ]; then echo 1; else echo 0; fi
+if [ -c /dev/ashmem ]; then
+  printf '\nASHMEM_COMPAT=1\n'
+elif command -v python3 >/dev/null 2>&1; then
+  python3 -I -S -c '
+import errno, fcntl, os
+try:
+    fd = os.memfd_create("ocv-ashmem", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    os.ftruncate(fd, 4096)
+    fcntl.fcntl(fd, fcntl.F_ADD_SEALS, 0x10)
+    print("ASHMEM_COMPAT=" + str(int(fcntl.ioctl(fd, 0x7704, 0) == 4096)))
+except OSError as e:
+    if e.errno in (errno.ENOTTY, errno.EINVAL, errno.ENOSYS):
+        print("ASHMEM_COMPAT=0")
+' 2>/dev/null || true
+fi
 printf '\nPRIV='; if [ "$(id -u 2>/dev/null)" = 0 ]; then echo 1; else echo 0; fi
 printf '\nSECCOMP='; if grep -q '^Seccomp:[[:space:]]*0' /proc/self/status 2>/dev/null; then echo 1; elif [ "$(id -u 2>/dev/null)" = 0 ] && { [ -S /var/run/docker.sock ] || [ -S /run/docker.sock ] || [ -S /run/podman/podman.sock ]; }; then echo 1; else echo 0; fi
 printf '\nMEMORY='; awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null
@@ -76,6 +91,9 @@ func AgentCapabilities(raw json.RawMessage, now time.Time) string {
 	// Agents before 0.4.7 cannot distinguish a mixed-ABI ReDroid host
 	// from a 64-bit-only one. A present null means the probe was inconclusive.
 	if c.Architecture == "arm64" && c.BinderLinux && c.ARM32EL0 == nil {
+		return ""
+	}
+	if c.BinderLinux && c.AshmemCompat == nil {
 		return ""
 	}
 	c.KernelVersion = strings.TrimSpace(c.KernelVersion)
@@ -153,6 +171,11 @@ func parseHostCapabilitiesProbe(output string) (utils.HostCapabilities, bool) {
 	}
 	toBool := func(key string) bool { return values[key] == "1" || strings.EqualFold(values[key], "true") }
 	var arm32EL0 *bool
+	var ashmemCompat *bool
+	if values["ASHMEM_COMPAT"] == "0" || values["ASHMEM_COMPAT"] == "1" {
+		available := toBool("ASHMEM_COMPAT")
+		ashmemCompat = &available
+	}
 	if arch == "arm64" && (values["ARM32_EL0"] == "0" || values["ARM32_EL0"] == "1") {
 		available := toBool("ARM32_EL0")
 		arm32EL0 = &available
@@ -170,6 +193,7 @@ func parseHostCapabilitiesProbe(output string) (utils.HostCapabilities, bool) {
 		BinderLinux:          toBool("BINDER"),
 		ARM32EL0:             arm32EL0,
 		AshmemLinux:          toBool("ASHMEM"),
+		AshmemCompat:         ashmemCompat,
 		PrivilegedContainers: toBool("PRIV"),
 		SeccompUnconfined:    toBool("SECCOMP"),
 		TotalMemoryMB:        max(memoryKB, 0) / 1024,

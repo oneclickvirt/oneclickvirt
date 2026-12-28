@@ -193,8 +193,40 @@ func TestGuestProfileMacOSContainerRequiresDockerHostCapabilities(t *testing.T) 
 	}
 }
 
+func TestRedroid16SharedMemory(t *testing.T) {
+	yes, no := true, false
+	host := HostCapabilities{Architecture: "arm64", BinderLinux: true, PrivilegedContainers: true, ARM32EL0: &no, AshmemLinux: true}
+	for _, tag := range []string{"16.0.0-latest", "16.0.0_64only-latest"} {
+		image, ok := GuestProfileForImage("android", "container", "custom", "docker://redroid/redroid:"+tag+"?local=1")
+		byName, _ := GuestProfileForImage("android", "container", "android-"+tag, "")
+		if !ok || !image.NeedAshmemCompat || image.Variant != byName.Variant {
+			t.Fatalf("wrong profile for %s", tag)
+		}
+		host.ARM32EL0 = &yes
+		for _, value := range []*bool{nil, &no, &yes} {
+			host.AshmemCompat = value
+			reason := ValidateGuestProfile(image, host, 4096, 16384)
+			if (reason == "") != (value == &yes) || (reason != "" && !strings.Contains(reason, "ashmem")) {
+				t.Errorf("ashmem %v: %s", value, reason)
+			}
+		}
+		host.ARM32EL0 = &no
+		if (ValidateGuestProfile(image, host, 4096, 16384) == "") != strings.Contains(tag, "_64only") {
+			t.Fatal("AArch32 requirement lost")
+		}
+	}
+	for _, url := range []string{"docker://redroid/redroid:15.0.0_64only-latest", "docker://another/redroid:16.0.0-latest"} {
+		p, _ := GuestProfileForImage("android", "container", "android-16.0.0-latest", url)
+		if p.NeedAshmemCompat {
+			t.Fatal("incorrect gate for " + url)
+		}
+	}
+}
+
 func TestGuestProviderMatrixAndTimeouts(t *testing.T) {
 	x86 := HostCapabilities{Architecture: "amd64", KernelVersion: "6.1", BinderLinux: true, PrivilegedContainers: true, KVMReadableWritable: true, SeccompUnconfined: true, TotalMemoryMB: 16384, AvailableDiskMB: 65536}
+	yes := true
+	x86.AshmemCompat = &yes
 	arm := x86
 	arm.Architecture = "aarch64"
 	for _, node := range []string{"pve", "proxmox", "qemu", "kubevirt", "docker", "orbstack", "podman", "containerd", "lxd", "incus"} {

@@ -672,6 +672,16 @@ func TestUpgradeEmulatorSeedsPreservesOverrides(t *testing.T) {
 		}
 		rows[i].Description = "preserved"
 		rows[i].GuestBootTimeoutSeconds = 1982
+		if rows[i].URL == android9EmulatorURL {
+			if seeds[i].GuestBootTimeoutSeconds != 3600 || seeds[i].InstanceInitTimeoutSeconds != 0 || seeds[i].ImageImportTimeoutSeconds != 0 {
+				t.Fatalf("wrong Pie lifecycle defaults: %+v", seeds[i])
+			}
+			if rows[i].ProviderType == "docker" {
+				rows[i].GuestBootTimeoutSeconds = 0
+			}
+		} else if seeds[i].GuestBootTimeoutSeconds != 0 {
+			t.Fatalf("unexpected emulator boot override on %s", seeds[i].URL)
+		}
 	}
 	uid := uint(17)
 	for _, change := range []func(*system.SystemImage){
@@ -705,6 +715,9 @@ func TestUpgradeEmulatorSeedsPreservesOverrides(t *testing.T) {
 			got := after[i]
 			if i < len(seeds) {
 				old.MinMemoryMB, old.MinDiskMB = seeds[i].MinMemoryMB, seeds[i].MinDiskMB
+				if old.URL == android9EmulatorURL && old.GuestBootTimeoutSeconds == 0 {
+					old.GuestBootTimeoutSeconds = 3600
+				}
 			}
 			if got.MinMemoryMB != old.MinMemoryMB || got.MinDiskMB != old.MinDiskMB || got.Status != old.Status || !got.UpdatedAt.Equal(old.UpdatedAt) || got.Description != old.Description || got.GuestBootTimeoutSeconds != old.GuestBootTimeoutSeconds {
 				t.Errorf("pass %d unexpected change for %+v: %+v", pass, old, got)

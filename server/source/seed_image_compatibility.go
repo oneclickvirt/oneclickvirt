@@ -204,12 +204,18 @@ func repairMobileRuntimeDefaults(tx *gorm.DB, desired []system.SystemImage) erro
 		case row.URL == emulator+"emulator_14.0" && row.Status == "inactive" && row.MinMemoryMB == 2048 && row.MinDiskMB == 15360,
 			strings.HasPrefix(row.URL, emulator) && row.MinMemoryMB == 4096 && row.MinDiskMB == 16384:
 			change["min_memory_mb"], change["min_disk_mb"] = seed.MinMemoryMB, seed.MinDiskMB
-		default:
+		}
+		if row.URL == android9EmulatorURL && row.GuestBootTimeoutSeconds == 0 &&
+			(len(change) != 0 || (row.MinMemoryMB == seed.MinMemoryMB && row.MinDiskMB == seed.MinDiskMB)) {
+			change["guest_boot_timeout_seconds"] = seed.GuestBootTimeoutSeconds
+		}
+		if len(change) == 0 {
 			continue
 		}
 		// Keep the seed eligible for later upgrades, but skip concurrent edits.
 		if err := tx.Model(&system.SystemImage{}).
 			Where("id = ? AND created_by IS NULL AND created_at = updated_at AND status = ?", row.ID, row.Status).
+			Where("guest_boot_timeout_seconds = ?", row.GuestBootTimeoutSeconds).
 			Where("name = ? AND url = ? AND min_memory_mb = ? AND min_disk_mb = ?", row.Name, row.URL, row.MinMemoryMB, row.MinDiskMB).
 			UpdateColumns(change).Error; err != nil {
 			return err

@@ -11,6 +11,7 @@ type GuestProfile struct {
 	GuestArchitectures    []string `json:"guestArchitectures"`
 	NeedKVM               bool     `json:"needKvm"`
 	NeedBinder            bool     `json:"needBinder"`
+	NeedAshmemCompat      bool     `json:"needAshmemCompat,omitempty"`
 	NeedPrivileged        bool     `json:"needPrivileged"`
 	NeedSeccompUnconfined bool     `json:"needSeccompUnconfined"`
 	MinCPU                int      `json:"minCpu"`
@@ -35,6 +36,7 @@ type HostCapabilities struct {
 	BinderLinux          bool   `json:"binderLinux,omitempty"`
 	ARM32EL0             *bool  `json:"arm32EL0,omitempty"`
 	AshmemLinux          bool   `json:"ashmemLinux,omitempty"`
+	AshmemCompat         *bool  `json:"ashmemCompat,omitempty"`
 	PrivilegedContainers bool   `json:"privilegedContainers,omitempty"`
 	SeccompUnconfined    bool   `json:"seccompUnconfined,omitempty"`
 	TotalMemoryMB        int64  `json:"totalMemoryMB,omitempty"`

@@ -1399,6 +1399,8 @@ definitions:
         type: string
       minMemoryMB:
         type: integer
+      needAshmemCompat:
+        type: boolean
       needBinder:
         type: boolean
       needKvm:
@@ -1423,6 +1425,8 @@ definitions:
       architecture:
         type: string
       arm32EL0:
+        type: boolean
+      ashmemCompat:
         type: boolean
       ashmemLinux:
         type: boolean

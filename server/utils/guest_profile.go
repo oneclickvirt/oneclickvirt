@@ -16,6 +16,7 @@ type GuestProfile struct {
 	GuestArchitectures    []string `json:"guestArchitectures"`
 	NeedKVM               bool     `json:"needKvm"`
 	NeedBinder            bool     `json:"needBinder"`
+	NeedAshmemCompat      bool     `json:"needAshmemCompat,omitempty"`
 	NeedPrivileged        bool     `json:"needPrivileged"`
 	NeedSeccompUnconfined bool     `json:"needSeccompUnconfined"`
 	MinCPU                int      `json:"minCpu"`
@@ -39,6 +40,7 @@ type HostCapabilities struct {
 	BinderLinux          bool   `json:"binderLinux,omitempty"`
 	ARM32EL0             *bool  `json:"arm32EL0,omitempty"`
 	AshmemLinux          bool   `json:"ashmemLinux,omitempty"`
+	AshmemCompat         *bool  `json:"ashmemCompat,omitempty"`
 	PrivilegedContainers bool   `json:"privilegedContainers,omitempty"`
 	SeccompUnconfined    bool   `json:"seccompUnconfined,omitempty"`
 	TotalMemoryMB        int64  `json:"totalMemoryMB,omitempty"`
@@ -53,12 +55,15 @@ func GuestProfiles() []GuestProfile {
 	redroid := GuestProfile{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "redroid", MinMemoryMB: 2048, MinDiskMB: 15360, GuestArchitectures: []string{"amd64", "arm64"}, NeedBinder: true, NeedPrivileged: true, WebConsole: true}
 	redroid64 := redroid
 	redroid64.Variant = "redroid-64only"
+	redroid16, redroid16Only := redroid, redroid64
+	redroid16.Variant, redroid16Only.Variant = "redroid-16", "redroid-16-64only"
+	redroid16.NeedAshmemCompat, redroid16Only.NeedAshmemCompat = true, true
 	return []GuestProfile{
 		{OSType: "linux", InstanceType: "container", GuestArchitectures: []string{"amd64", "arm64", "s390x"}},
 		{OSType: "linux", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64", "s390x"}, NeedKVM: true},
 		{OSType: "windows", InstanceType: "container", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, NeedPrivileged: true},
 		{OSType: "windows", InstanceType: "vm", CreateTimeoutSeconds: 8 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 32768},
-		redroid, redroid64,
+		redroid, redroid64, redroid16, redroid16Only,
 		{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "kvm-emulator", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 8, MinMemoryMB: 12288, MinDiskMB: 16384, MinHostCPU: 8, MinHostMemoryMB: 12288, WebConsole: true},
 		{OSType: "android", InstanceType: "vm", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 16384, WebConsole: true},
 		{OSType: "macos", InstanceType: "container", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64"}, NeedKVM: true, WebConsole: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200, MinHostCPU: 6, MinHostMemoryMB: 6144, MinHostDiskMB: 51200},
@@ -88,6 +93,18 @@ func GuestProfileForImage(osType, instanceType, imageName, imageURL string) (Gue
 			variant = "redroid-64only"
 		} else {
 			variant = "redroid"
+		}
+		// Only the upstream 16.0.0 builds require Android's ashmem ioctl
+		// on memfd. An explicit image URL takes precedence over a label.
+		tag := strings.TrimPrefix(strings.TrimSpace(identity), "docker://redroid/redroid:")
+		if imageURL == "" {
+			tag = strings.TrimPrefix(tag, "android-")
+		}
+		switch tag {
+		case "16.0.0-latest":
+			variant = "redroid-16"
+		case "16.0.0_64only-latest":
+			variant = "redroid-16-64only"
 		}
 	}
 	for _, profile := range GuestProfiles() {
@@ -187,8 +204,16 @@ func ValidateGuestProfile(profile GuestProfile, caps HostCapabilities, memoryMB,
 	if profile.NeedBinder && caps.Architecture != "" && !caps.BinderLinux {
 		return "宿主缺少可用的 binder_linux 或 binderfs，无法隔离 Android 实例设备"
 	}
-	if profile.Variant == "redroid" && arch == "arm64" && caps.ARM32EL0 != nil && !*caps.ARM32EL0 {
+	if (profile.Variant == "redroid" || profile.Variant == "redroid-16") && arch == "arm64" && caps.ARM32EL0 != nil && !*caps.ARM32EL0 {
 		return "此 arm64 节点无法执行 32 位 ARM 服务，请选择带 _64only 的 ReDroid 镜像"
+	}
+	if profile.NeedAshmemCompat {
+		if caps.AshmemCompat == nil {
+			return "尚未确认 ReDroid 16 所需的 ashmem 兼容能力，请等待节点重新探测或选择 ReDroid 15"
+		}
+		if !*caps.AshmemCompat {
+			return "ReDroid 16 需要 /dev/ashmem 或支持 ASHMEM_GET_SIZE 的 memfd，请选择兼容节点或 ReDroid 15"
+		}
 	}
 	if profile.NeedPrivileged && caps.Architecture != "" && !caps.PrivilegedContainers {
 		return "宿主不允许特权容器"

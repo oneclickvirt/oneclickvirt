@@ -120,6 +120,26 @@ test('ARM ReDroid uses host AArch32 support, while 64-bit-only images remain eli
   assert.equal(isGuestImageSelectable(only64, providerCapabilities), true)
 })
 
+test('ReDroid 16 needs compatible shared memory independently of ARM32 support', () => {
+  const profile = { osType: 'android', instanceType: 'container', needBinder: true, needPrivileged: true }
+  const only64 = { osType: 'android', instanceType: 'container', url: 'docker://redroid/redroid:16.0.0_64only-latest', architecture: 'arm64' }
+  const caps = {
+    hostCapabilities: { architecture: 'arm64', binderLinux: true, privilegedContainers: true, arm32EL0: false },
+    guestProfiles: [
+      { ...profile, variant: 'redroid-64only' },
+      { ...profile, variant: 'redroid-16-64only', needAshmemCompat: true },
+      { ...profile, variant: 'redroid-16', needAshmemCompat: true }
+    ]
+  }
+  assert.equal(isGuestImageSelectable(only64, caps), false)
+  caps.hostCapabilities.ashmemCompat = false
+  assert.equal(isGuestImageSelectable(only64, caps), false)
+  assert.equal(isGuestImageSelectable({ ...only64, url: only64.url.replace('16.', '15.') }, caps), true)
+  caps.hostCapabilities.ashmemCompat = true
+  assert.equal(isGuestImageSelectable(only64, caps), true)
+  assert.equal(isGuestImageSelectable({ ...only64, url: only64.url.replace('_64only', '') }, caps), false)
+})
+
 test('VM image visibility does not depend on free space on the host root filesystem', () => {
   const vmImage = { osType: 'macos', instanceType: 'vm', architecture: 'amd64' }
   const vmCapabilities = {
