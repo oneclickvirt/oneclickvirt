@@ -4,7 +4,7 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
 concurrency:
-  group: agent-regressions-${{ github.ref }}-${{ github.workflow }}
+  group: agent-regressions-${{ github.ref }}-${{ github.workflow }}-${{ github.event_name }}
   cancel-in-progress: true
 jobs:
   controller:
@@ -31,13 +31,13 @@ jobs:
   test:
     name: Real PTY and Agent tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os:
-        - ubuntu-latest
-        - macos-latest
+        # Keep native ARM64 and macOS coverage on independent runner pools.
+        # A manual run can also exercise Apple Silicon when capacity permits.
+        os: ${{ fromJSON(inputs.include_macos_arm64 && '["ubuntu-24.04","ubuntu-24.04-arm","macos-26-intel","macos-latest"]' || '["ubuntu-24.04","ubuntu-24.04-arm","macos-26-intel"]') }}
     defaults:
       run:
         working-directory: server/agent
@@ -57,10 +57,17 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y musl-tools
-        rustup target add x86_64-unknown-linux-musl
+        case "$(uname -m)" in
+          x86_64) target=x86_64-unknown-linux-musl ;;
+          aarch64) target=aarch64-unknown-linux-musl ;;
+          *) echo 'Unsupported Linux runner architecture' >&2; exit 1 ;;
+        esac
+        rustup target add "$target"
+        echo "MUSL_TARGET=$target" >> "$GITHUB_ENV"
+        echo "CC_${target//-/_}=musl-gcc" >> "$GITHUB_ENV"
     - name: Run all tests against the Linux musl release target
       if: runner.os == 'Linux'
-      run: cargo test --locked --all-targets --target x86_64-unknown-linux-musl
+      run: cargo test --locked --all-targets --target "$MUSL_TARGET"
 'on':
   push:
     paths:
@@ -80,4 +87,9 @@ jobs:
     - server/go.mod
     - server/go.sum
     - .github/workflows/agent-regressions.yml
-  workflow_dispatch: null
+  workflow_dispatch:
+    inputs:
+      include_macos_arm64:
+        description: Also test native macOS ARM64
+        type: boolean
+        default: false

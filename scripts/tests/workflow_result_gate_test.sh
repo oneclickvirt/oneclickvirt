@@ -123,6 +123,12 @@ grep -Fq 'go test -count=1 -race ./service/agent ./service/console ./api/v1/admi
     fail "Agent workflow lacks Go controller lifecycle race tests"
 grep -Fq 'go vet ./service/agent ./service/console ./api/v1/admin' "$AGENT_WORKFLOW" ||
     fail "Agent workflow lacks controller package vetting"
+grep -Fq '"ubuntu-24.04","ubuntu-24.04-arm","macos-26-intel"]' "$AGENT_WORKFLOW" ||
+    fail "Agent regressions must cover native macOS and both Linux architectures"
+grep -Fq 'aarch64) target=aarch64-unknown-linux-musl' "$AGENT_WORKFLOW" ||
+    fail "Agent ARM64 tests must use the native release target"
+grep -Fq 'cargo test --locked --all-targets --target "$MUSL_TARGET"' "$AGENT_WORKFLOW" ||
+    fail "Agent release target tests must follow the Linux runner architecture"
 
 grep -Fq 'uses: ./.github/workflows/local-regressions.yml' "$WORKFLOW" || fail "local regressions are not required"
 grep -Fq 'go test -count=1 -race -shuffle=on -timeout=5m ./...' "$LOCAL_WORKFLOW" || fail "full Go regressions are not covered"
