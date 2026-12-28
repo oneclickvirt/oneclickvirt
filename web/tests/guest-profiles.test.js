@@ -82,7 +82,8 @@ test('Android container profiles select binder Redroid or KVM emulator requireme
         variant: 'kvm-emulator',
         guestArchitectures: ['amd64'],
         needKvm: true,
-        minMemoryMB: 4096,
+        minCpu: 8,
+        minMemoryMB: 12288,
         minDiskMB: 16384
       }
     ],
@@ -103,6 +104,20 @@ test('Android container profiles select binder Redroid or KVM emulator requireme
     ...androidCapabilities,
     hostCapabilities: { ...androidCapabilities.hostCapabilities, kvmReadableWritable: false }
   }), false)
+})
+
+test('ARM ReDroid uses host AArch32 support, while 64-bit-only images remain eligible', () => {
+  const providerCapabilities = {
+    hostCapabilities: { architecture: 'arm64', binderLinux: true, privilegedContainers: true, arm32EL0: false, availableDiskMB: 65536 },
+    guestProfiles: [
+      { osType: 'android', instanceType: 'container', variant: 'redroid', guestArchitectures: ['amd64', 'arm64'], needBinder: true, needPrivileged: true },
+      { osType: 'android', instanceType: 'container', variant: 'redroid-64only', guestArchitectures: ['amd64', 'arm64'], needBinder: true, needPrivileged: true }
+    ]
+  }
+  const mixed = { osType: 'android', instanceType: 'container', name: 'android-12.0.0-latest', url: 'docker://redroid/redroid:12.0.0-latest', architecture: 'arm64' }
+  const only64 = { ...mixed, name: 'android-12.0.0_64only-latest', url: 'docker://redroid/redroid:12.0.0_64only-latest' }
+  assert.equal(isGuestImageSelectable(mixed, providerCapabilities), false)
+  assert.equal(isGuestImageSelectable(only64, providerCapabilities), true)
 })
 
 test('VM image visibility does not depend on free space on the host root filesystem', () => {
@@ -172,7 +187,7 @@ test('a controller rejection hides an otherwise valid guest', () => {
 test('server unavailable reason blocks a low-resource KVM emulator host', () => {
   const image = { osType: 'android', instanceType: 'container', architecture: 'amd64', name: 'android-emulator-emulator_14.0' }
   const caps = {
-    guestProfiles: [{ osType: 'android', instanceType: 'container', variant: 'kvm-emulator', guestArchitectures: ['amd64'], minCpu: 4, minMemoryMB: 4096, minHostCpu: 4, minHostMemoryMB: 6144, needKvm: true, unavailableReason: 'host resources are below the emulator requirement' }],
+    guestProfiles: [{ osType: 'android', instanceType: 'container', variant: 'kvm-emulator', guestArchitectures: ['amd64'], minCpu: 8, minMemoryMB: 12288, minHostCpu: 8, minHostMemoryMB: 12288, needKvm: true, unavailableReason: 'host resources are below the emulator requirement' }],
     hostCapabilities: { architecture: 'amd64', totalCpuCores: 2, totalMemoryMB: 4096, kvmReadableWritable: true }
   }
   assert.equal(isGuestImageSelectable(image, caps), false)

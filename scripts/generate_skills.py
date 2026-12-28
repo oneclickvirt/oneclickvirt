@@ -362,7 +362,7 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
         "Filter with `os_type` and `architecture`. "
         "If an image starts slowly, check `imageImportTimeoutSeconds` (download and import), `instanceInitTimeoutSeconds` (creation), and `guestBootTimeoutSeconds` (boot and SSH readiness). "
         "These are wait limits in seconds. Zero or absence uses the provider default. Administrators can edit the affected step in System Images. Do not send these fields to instance creation. "
-        "ReDroid needs binderfs for device isolation. Its ADB wait defaults to 180 seconds. For supported Dockurr Windows images, the firmware watchdog defaults to 300 seconds on nested hosts. Both use the per-image boot limit when set. Confirm interactive Proxmox installation in the console. "
+        "ReDroid needs binderfs for device isolation. Mixed-ABI ReDroid is hidden on ARM64 hosts without AArch32 EL0; select _64only tags there. Its Web Console waits for the guest and viewer to respond, and ADB wait defaults to 180 seconds. Android Emulator requires KVM and a stable launcher plus reachable noVNC before creation succeeds, with a 30-minute fallback. iDroid requires native ARM64, kernel 5.13 or newer, seccomp=unconfined, at least 8 GB and 40 GB, then waits up to two hours for its Web Console. iDroid uses 64-bit ARM only. For supported Dockurr Windows images, the firmware watchdog defaults to 300 seconds on nested hosts. Per-image boot limits override these waits. Confirm interactive Proxmox installation in the console. "
         "In MCP and DSH, use `catalog` with `provider_id` and `instance_type` to check node-specific choices. "
         "For Android, iOS (iDroid) and macOS, use the exact returned name and check `minMemoryMB` and `minDiskMB`. "
         "The admin create API takes memory in MB and disk in GB. Open supported web consoles from the panel and keep session tickets private.",
@@ -371,7 +371,7 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
         "逐个核对归档、节点类型和架构，勿按系统版本推断其他镜像也有同样限制。没有备注也不能保证兼容。可用 `os_type` 和 `architecture` 筛选。"
         "若镜像启动慢，可检查 `imageImportTimeoutSeconds`（下载与导入）、`instanceInitTimeoutSeconds`（实例初始化）和 `guestBootTimeoutSeconds`（启动及 SSH 就绪）。"
         "这些字段是以秒为单位的等待上限，零或缺省使用节点类型对应的默认值。管理员可在系统镜像中单独修改相关步骤，创建实例时无需传入。"
-        "ReDroid 需要 binderfs 隔离设备，等待 ADB 默认 180 秒。兼容的 Dockurr Windows 镜像在嵌套虚拟化环境默认等待固件启动 300 秒。两者均可由镜像启动时限覆盖。Proxmox 交互式安装镜像显示虚拟机运行后，请在控制台确认引导和系统安装进度。"
+        "ReDroid 需要 binderfs 隔离设备。ARM64 宿主缺少 AArch32 EL0 时隐藏混合 ABI 版本，请选择 _64only 标签。启动会等待客体和查看器可响应，ADB 默认等待 180 秒。Android Emulator 需要 KVM，并会等待桌面稳定且 noVNC 可访问，默认上限 30 分钟。iDroid 需要原生 ARM64、Linux 5.13 或更新内核、seccomp=unconfined、至少 8 GB 内存和 40 GB 磁盘，然后等待 Web Console 就绪，默认上限两小时。iDroid 客体仅使用 64 位 ARM。兼容的 Dockurr Windows 镜像在嵌套虚拟化环境默认等待固件启动 300 秒。单镜像启动时限可覆盖这些等待。Proxmox 交互式安装镜像显示虚拟机运行后，请在控制台确认引导和系统安装进度。"
         "在 MCP 或 DSH 中，用 `provider_id` 和 `instance_type` 调用 `catalog`，只从该节点返回的可用镜像中选择。"
         "查询 Android、iOS（iDroid）或 macOS 时，核对完整镜像名称、`minMemoryMB` 和 `minDiskMB`。"
         "管理员创建接口的内存单位为 MB，磁盘单位为 GB。支持网页控制台的实例请从面板打开，勿分享会话票据。"

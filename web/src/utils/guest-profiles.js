@@ -80,14 +80,13 @@ export function guestProfileForImage(image, capabilities = {}) {
   ))
   if (candidates.length <= 1) return candidates[0] || null
 
-  const identity = [image?.name, image?.url, image?.image, image?.imageUrl]
-    .map(value => String(value || '').toLowerCase())
-    .join(' ')
+  const url = String(image?.url || image?.imageUrl || '').trim().toLowerCase().split('?')[0]
+  const identity = url.startsWith('docker://') ? url : [image?.name, image?.image, url].join(' ').toLowerCase()
   let variant = ''
   if (osType === 'android' && instanceType === 'container') {
     variant = identity.includes('budtmo/docker-android') || identity.includes('android-emulator-')
       ? 'kvm-emulator'
-      : 'redroid'
+      : (identity.includes('_64only') ? 'redroid-64only' : 'redroid')
   }
   return candidates.find(candidate => candidate?.variant === variant) ||
     candidates.find(candidate => !candidate?.variant) || candidates[0]
@@ -111,6 +110,7 @@ export function isGuestImageSelectable(image, capabilities = {}, provider = {}) 
   if (profile.unavailableReason) return false
 
   const host = capabilities?.hostCapabilities
+  if (profile.variant === 'redroid' && normalizeArchitecture(host?.architecture) === 'arm64' && host.arm32EL0 === false) return false
   if (profile.requiresKnownHost && (!hasHostProbe(host) || !host?.architecture)) return false
   if (!matchesArchitecture(profile, image, provider, host)) return false
   if (profile.minKernelVersion) {

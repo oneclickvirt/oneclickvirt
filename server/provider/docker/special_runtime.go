@@ -98,11 +98,11 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 	case "windows":
 		err = d.createDockerWindowsRuntime(ctx, config, specialImage, networkFlags, updateProgress)
 	case "android":
-		err = d.createDockerAndroidRuntime(config, specialImage, networkFlags, updateProgress)
+		err = d.createDockerAndroidRuntime(ctx, config, specialImage, networkFlags, updateProgress)
 	case "android-emulator":
-		err = d.createDockerAndroidEmulatorRuntime(config, specialImage, networkFlags, updateProgress)
+		err = d.createDockerAndroidEmulatorRuntime(ctx, config, specialImage, networkFlags, updateProgress)
 	case "ios":
-		err = d.createDockerIOSRuntime(config, specialImage, networkFlags, updateProgress)
+		err = d.createDockerIOSRuntime(ctx, config, specialImage, networkFlags, updateProgress)
 	case "macos":
 		err = d.createDockerMacOSRuntime(config, specialImage, networkFlags, updateProgress)
 	default:
@@ -398,7 +398,7 @@ func dockerSpecialWindowsEnvFlags(image *dockerSpecialRuntimeImage) string {
 	return fmt.Sprintf(" -e %s", shellSingleQuote("VERSION="+version))
 }
 
-func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+func (d *DockerProvider) createDockerAndroidRuntime(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取Android运行时镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取Android镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
@@ -423,7 +423,7 @@ func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConf
 	if err != nil {
 		return fmt.Errorf("创建Android容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
 	}
-	if err := d.startAndroidWebConsole(config, image, adbPort, webPort); err != nil {
+	if err := d.startAndroidWebConsole(ctx, config, image, adbPort, webPort); err != nil {
 		return fmt.Errorf("安卓浏览器控制台启动失败: %w", err)
 	}
 	return nil
@@ -524,7 +524,7 @@ func dockerBinderMountCleanupCommand(instanceName, owner string) string {
 	return fmt.Sprintf("set -eu; [ -f %s ] || exit 0; %sif mountpoint -q %s; then umount %s; fi; rm -f %s; rmdir %s 2>/dev/null || true", marker, guard, mountPath, mountPath, marker, mountPath)
 }
 
-func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取 Android KVM 模拟器镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取 Android 模拟器镜像失败: %w; output: %s", err, utils.TruncateString(output, 1200))
@@ -536,26 +536,31 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.Inst
 	if output, err := d.sshClient.ExecuteWithTimeout(createVolume, 30*time.Second); err != nil {
 		return fmt.Errorf("创建 Android 模拟器持久数据卷失败: %w; output: %s", err, utils.TruncateString(output, 800))
 	}
-
 	webPort, release, err := d.reserveDockerLoopbackPort(config, 30000, 0)
 	if err != nil {
 		return err
 	}
 	defer release()
 	device := strings.TrimSpace(config.Metadata["android_emulator_device"])
-	extraFlags := ""
 	if device == "" {
 		device = "Samsung Galaxy S10"
-		// Reserve space for the Android emulator process and software
-		// renderer on the smallest guest. Honour explicit device choices.
-		switch strings.ToLower(strings.TrimSpace(config.Memory)) {
-		case "4096m", "4096mb", "4g", "4gb":
+		if memoryMB := androidEmulatorGuestMemoryMB(config.Memory); memoryMB > 0 && memoryMB <= 4096 {
 			device = "Nexus 4"
-			extraFlags = " -e " + shellSingleQuote("EMULATOR_ADDITIONAL_ARGS=-memory 2048")
 		}
 	}
+	emulatorArgs := make([]string, 0, 2)
+	if cores := androidEmulatorGuestCoreCount(config.CPU); cores > 0 {
+		emulatorArgs = append(emulatorArgs, fmt.Sprintf("-cores %d", cores))
+	}
+	if memoryMB := androidEmulatorGuestMemoryMB(config.Memory); memoryMB > 0 {
+		emulatorArgs = append(emulatorArgs, fmt.Sprintf("-memory %d", androidEmulatorGuestMemoryLimitMB(memoryMB)))
+	}
+	extraFlags := ""
+	if len(emulatorArgs) > 0 {
+		extraFlags = " -e " + shellSingleQuote("EMULATOR_ADDITIONAL_ARGS="+strings.Join(emulatorArgs, " "))
+	}
 	command := fmt.Sprintf(
-		"%s run -d --name %s%s --restart unless-stopped --device=/dev/kvm --label %s%s -e %s -e WEB_VNC=true -p %s -v %s:/home/androidusr %s",
+		"%s run -d --name %s%s --restart unless-stopped --device=/dev/kvm --user 0:0 --entrypoint /usr/bin/python3 --label %s%s -e %s -e HOME=/home/androidusr -e USER=androidusr -e LOGNAME=androidusr -e WEB_VNC=true -p %s -v %s:/home/androidusr %s -c %s",
 		d.runtime.CLI,
 		shellSingleQuote(config.Name),
 		networkFlags,
@@ -565,11 +570,16 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.Inst
 		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:6080/tcp", webPort)),
 		shellSingleQuote(volumeName),
 		shellSingleQuote(image.Image),
+		shellSingleQuote(androidEmulatorRootlessBootstrap()),
 	)
 	updateProgress(75, "启动 Android KVM 模拟器与浏览器控制台...")
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 Android KVM 模拟器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
+	}
+	updateProgress(88, "等待 Android 模拟器系统与桌面完成启动...")
+	if err := waitMobileConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, emulatorConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+		return err
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
 		return fmt.Errorf("保存 Android 模拟器 Web Console 元数据失败: %w", err)
@@ -580,6 +590,78 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.Inst
 		zap.Int("webPort", webPort),
 		zap.String("dataVolume", utils.TruncateString(volumeName, 96)))
 	return nil
+}
+
+// The upstream image removes the root passwd entry after its first /dev/kvm
+// ownership change, then unconditionally invokes sudo chown again on restart.
+// Restore that entry in a tiny root bootstrap, drop all privileges, and run
+// the unchanged upstream startup script as androidusr.
+func androidEmulatorRootlessBootstrap() string {
+	return `import os, pathlib, shutil
+p = pathlib.Path("/etc/passwd")
+data = p.read_text()
+if not any(line.startswith("root:") for line in data.splitlines()):
+    p.write_text("root:x:0:0:root:/root:/bin/bash" + chr(10) + data)
+os.setgroups([1301])
+os.setgid(1301)
+os.setuid(1300)
+os.environ["HOME"] = "/home/androidusr"
+os.environ["USER"] = "androidusr"
+os.environ["LOGNAME"] = "androidusr"
+shutil.rmtree("/home/androidusr/.android/avd/running", ignore_errors=True)
+script = os.path.join(os.environ.get("APP_PATH", "/home/androidusr/docker-android"), "mixins/scripts/run.sh")
+os.execv("/bin/sh", ["sh", "-c", script])`
+}
+
+// Docker resource values from OneClickVirt can be decimal bytes
+// ("4000000000"), while manual settings can use Docker suffixes ("4g").
+// Convert both before reserving memory for the emulator within its cgroup.
+func androidEmulatorGuestMemoryMB(value string) int64 {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return 0
+	}
+	multiplier := float64(1)
+	number := value
+	if strings.HasSuffix(value, "gb") || strings.HasSuffix(value, "g") {
+		multiplier = 1024
+		number = strings.TrimSuffix(strings.TrimSuffix(value, "gb"), "g")
+	} else if strings.HasSuffix(value, "mb") || strings.HasSuffix(value, "m") {
+		number = strings.TrimSuffix(strings.TrimSuffix(value, "mb"), "m")
+	} else if strings.HasSuffix(value, "b") {
+		multiplier = 1.0 / (1024 * 1024)
+		number = strings.TrimSuffix(value, "b")
+	}
+	amount, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
+	if err != nil || amount <= 0 {
+		return 0
+	}
+	if multiplier == 1 && amount > 1024*1024 {
+		multiplier = 1.0 / (1024 * 1024)
+	}
+	return int64(amount * multiplier)
+}
+
+// Leave four gigabytes of the container limit for QEMU, the Android host
+// process, the web viewer and first-boot work. The 4 GB minimum stays at a
+// 2 GB Android guest because nested emulation also needs that headroom.
+func androidEmulatorGuestMemoryLimitMB(containerMemoryMB int64) int64 {
+	if containerMemoryMB <= 0 {
+		return 0
+	}
+	if containerMemoryMB <= 6144 {
+		return 2048
+	}
+	guestMB := (containerMemoryMB - 4096) / 2048 * 2048
+	return max(int64(2048), min(int64(12288), guestMB))
+}
+
+func androidEmulatorGuestCoreCount(value string) int {
+	cores, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil || cores < 1 || cores > 32 {
+		return 0
+	}
+	return int(cores)
 }
 
 func androidEmulatorDataVolumeName(instanceName string) string {
@@ -617,7 +699,7 @@ done`
 exec npm start`, int(budget.Seconds()), shellSingleQuote(waitForADB), int(budget.Seconds()))
 }
 
-func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, adbPort, webPort int) error {
+func (d *DockerProvider) startAndroidWebConsole(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, adbPort, webPort int) error {
 	if strings.EqualFold(strings.TrimSpace(config.Metadata["disable_web_console"]), "true") {
 		return fmt.Errorf("已显式禁用 Android Web Console")
 	}
@@ -649,8 +731,8 @@ func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, 
 	if err != nil {
 		return fmt.Errorf("创建 Android Web Console 容器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
-	if _, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s inspect -f '{{.State.Running}}' %s | grep -qx true", d.runtime.CLI, shellSingleQuote(containerName)), 30*time.Second); err != nil {
-		return fmt.Errorf("安卓浏览器控制台容器未运行: %w", err)
+	if err := waitMobileConsole(ctx, d.sshClient, d.runtime.CLI, containerName, redroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+		return err
 	}
 	if err := persistAndroidWebConsoleMetadata(config, webPort); err != nil {
 		return fmt.Errorf("保存 Android Web Console 元数据失败: %w", err)
@@ -719,7 +801,7 @@ func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL stri
 	return nil
 }
 
-func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+func (d *DockerProvider) createDockerIOSRuntime(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取 iDroid 容器镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取 iDroid 镜像失败: %w; output: %s", err, utils.TruncateString(output, 1200))
@@ -762,6 +844,10 @@ func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, 
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 iDroid 实例失败: %w; output: %s", err, utils.TruncateString(output, 1600))
+	}
+	updateProgress(88, "等待 iDroid 固件初始化和浏览器画面就绪...")
+	if err := waitMobileConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, idroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+		return err
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
 		return fmt.Errorf("保存 iDroid Web Console 元数据失败: %w", err)
@@ -1087,6 +1173,13 @@ func dockerSpecialInstanceInitTimeout(config provider.InstanceConfig) time.Durat
 }
 
 func dockerSpecialGuestBootTimeout(config provider.InstanceConfig) time.Duration {
-	defaults := utils.DefaultImageLifecycleTimeouts("docker", config.InstanceType)
+	// Legacy requests sometimes contain only a catalog name.
+	identity := strings.TrimSpace(config.ImageURL)
+	if identity == "" {
+		if runtime, ok := detectDockerSpecialRuntimeImage(config); ok {
+			identity = "docker://" + runtime.Image
+		}
+	}
+	defaults := utils.DefaultImageLifecycleTimeouts("docker", "container", identity)
 	return utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, defaults.GuestBoot)
 }

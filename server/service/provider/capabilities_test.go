@@ -32,6 +32,19 @@ func TestParseHostCapabilitiesProbe(t *testing.T) {
 	}
 }
 
+func TestParseHostCapabilitiesProbeReportsArm32EL0(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		value string
+		want  *bool
+	}{{"1", &yes}, {"0", &no}, {"", nil}} {
+		got, ok := parseHostCapabilitiesProbe("ARCH=aarch64\nKERNEL=6.8.0\nCPU=8\nMEMORY=8388608\nDISK=104857600\nARM32_EL0=" + tc.value + "\n")
+		if !ok || (got.ARM32EL0 == nil) != (tc.want == nil) || (tc.want != nil && *got.ARM32EL0 != *tc.want) {
+			t.Fatalf("ARM32_EL0=%q parsed as %+v, found=%v", tc.value, got.ARM32EL0, ok)
+		}
+	}
+}
+
 func TestParseHostCapabilitiesProbeRejectsIncompleteOutput(t *testing.T) {
 	if _, ok := parseHostCapabilitiesProbe("ARCH=amd64\nKVM=1\n"); ok {
 		t.Fatal("incomplete probe output should be rejected")
@@ -59,9 +72,12 @@ func TestAgentCapabilityFallbackAndConcurrentUpdate(t *testing.T) {
 		}
 	}
 	now := time.Now()
-	frame := `{"architecture":"aarch64","kernelVersion":"6.1","observedAt":"1","kvmReadableWritable":false,"privilegedContainers":false,"binderLinux":true,"seccompUnconfined":true,"availableDiskMB":51200,"totalMemoryMB":8192,"totalCpuCores":4}`
+	frame := `{"architecture":"aarch64","kernelVersion":"6.1","observedAt":"1","kvmReadableWritable":false,"privilegedContainers":false,"binderLinux":true,"arm32EL0":false,"seccompUnconfined":true,"availableDiskMB":51200,"totalMemoryMB":8192,"totalCpuCores":4}`
 	if AgentCapabilities([]byte(frame), now) != "" {
 		t.Fatal("legacy module-only binder capability must trigger the remote probe")
+	}
+	if AgentCapabilities([]byte(strings.Replace(frame, `"arm32EL0":false`, `"arm32EL0":null`, 1)), now) != "" {
+		t.Fatal("an inconclusive arm32EL0 capability must trigger the remote probe")
 	}
 	var got utils.HostCapabilities
 	withFS := func(value string) string {

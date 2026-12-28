@@ -41,6 +41,35 @@ fn binderfs_available(registered: bool, loaded: bool, loadable: bool, config: &s
             }))
 }
 
+// Linux arm64 rejects PER_LINUX32 with EINVAL when it cannot execute
+// AArch32 binaries. Missing util-linux or seccomp denial is inconclusive.
+fn arm32_probe_result(success: bool, stdout: &str, stderr: &str) -> Option<bool> {
+    let mode = stdout.trim();
+    if success && mode.starts_with("armv") && mode.ends_with('l') {
+        Some(true)
+    } else if !success && stderr.contains("personality") && stderr.contains("Invalid argument") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn arm32_el0(architecture: &str) -> Option<bool> {
+    if architecture != "arm64" || !cfg!(target_os = "linux") {
+        return None;
+    }
+    let output = std::process::Command::new("setarch")
+        .env("LC_ALL", "C")
+        .args(["linux32", "uname", "-m"])
+        .output()
+        .ok()?;
+    arm32_probe_result(
+        output.status.success(),
+        &String::from_utf8_lossy(&output.stdout),
+        &String::from_utf8_lossy(&output.stderr),
+    )
+}
+
 fn detect_host_capabilities() -> serde_json::Value {
     let architecture = match std::env::consts::ARCH {
         "x86_64" => "amd64",
@@ -139,6 +168,7 @@ fn detect_host_capabilities() -> serde_json::Value {
         "kvmReadableWritable": kvm_readable_writable,
         "binderLinux": binder_linux,
         "binderFS": binder_linux,
+        "arm32EL0": arm32_el0(architecture),
         "ashmemLinux": ashmem_linux,
         "privilegedContainers": privileged_containers,
         "seccompUnconfined": seccomp_unconfined,
@@ -962,6 +992,25 @@ async fn dispatch_api_request(
 mod lifecycle_tests {
     use super::*;
     use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
+
+    #[test]
+    fn arm32_requires_an_unambiguous_kernel_response() {
+        assert_eq!(arm32_probe_result(true, "armv8l\n", ""), Some(true));
+        assert_eq!(arm32_probe_result(true, "aarch64", ""), None);
+        assert_eq!(
+            arm32_probe_result(
+                false,
+                "",
+                "setarch: failed to set personality to linux32: Invalid argument"
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            arm32_probe_result(false, "", "personality: Operation not permitted"),
+            None
+        );
+        assert_eq!(arm32_el0("amd64"), None);
+    }
 
     #[test]
     fn binder_requires_per_guest_filesystem() {

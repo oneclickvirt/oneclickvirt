@@ -33,6 +33,7 @@ type HostCapabilities struct {
 	KernelVersion        string `json:"kernelVersion,omitempty"`
 	KVMReadableWritable  bool   `json:"kvmReadableWritable,omitempty"`
 	BinderLinux          bool   `json:"binderLinux,omitempty"`
+	ARM32EL0             *bool  `json:"arm32EL0,omitempty"`
 	AshmemLinux          bool   `json:"ashmemLinux,omitempty"`
 	PrivilegedContainers bool   `json:"privilegedContainers,omitempty"`
 	SeccompUnconfined    bool   `json:"seccompUnconfined,omitempty"`

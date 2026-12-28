@@ -22,6 +22,27 @@ func TestExecuteShellCommandWithLifecycleDeadlineUsesRemainingBudget(t *testing.
 	}
 }
 
+func TestMobileGuestBootFallbacksAreProviderAndImageSpecific(t *testing.T) {
+	for _, tc := range []struct {
+		backend, image string
+		wait           time.Duration
+	}{
+		{"docker", "docker://budtmo/docker-android:emulator_14.0", 30 * time.Minute},
+		{"orbstack", "android-emulator-emulator_14.0", 30 * time.Minute},
+		{"docker", "docker://ghcr.io/tiann/idroid:v0.12.0", 2 * time.Hour},
+		{"docker", "docker://ghcr.io/tiann/idroid", 2 * time.Hour},
+		{"orbstack", "idroid-latest", 2 * time.Hour},
+		{"docker", "docker://redroid/redroid:12.0.0-latest", 3 * time.Minute},
+		{"docker", "docker://other/guest?name=ghcr.io/tiann/idroid", time.Minute},
+		{"docker", "docker://ghcr.io/tiann/idroid-helper:latest", time.Minute},
+		{"incus", "idroid-latest", 30 * time.Second},
+	} {
+		if got := DefaultImageLifecycleTimeouts(tc.backend, "container", tc.image).GuestBoot; got != tc.wait {
+			t.Errorf("%s %s boot fallback = %s, want %s", tc.backend, tc.image, got, tc.wait)
+		}
+	}
+}
+
 func TestResolveImageLifecycleTimeout(t *testing.T) {
 	tests := []struct {
 		name     string

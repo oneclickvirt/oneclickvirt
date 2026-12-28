@@ -90,8 +90,19 @@
   "restore": "打开 OneClickVirt",
   "taskHint": "页面显示时每 10 秒刷新状态；任务受理后仍可能失败，请确认最终状态。",
   "standaloneTitle": "OneClickVirt 主控安装",
-  "standaloneHint": "此插件连接到独立安装的 OneClickVirt 主控。如果尚未部署，请按安装说明完成部署，再在上方填写主控地址。",
-  "projectRepository": "GitHub 仓库",
-  "installationGuide": "安装说明",
-  "installationGuideURL": "https://github.com/oneclickvirt/oneclickvirt/blob/main/README_ZH.md"
+  "standaloneHint": "此插件只连接到独立安装的 OneClickVirt 主控。请先安装并运行主控，之后才能登录、关联插件和管理资源。",
+  "about": "关于本项目",
+  "aboutProject": "OneClickVirt",
+  "aboutDescription": "此 DSH 插件连接到独立安装的 OneClickVirt 主控。主控完成安装并运行后，才能登录、关联和执行管理操作。",
+  "installation": "安装说明",
+  "basicInstallation": "基础安装",
+  "advancedInstallation": "高级安装",
+  "repositories": "项目仓库",
+  "githubRepository": "GitHub 仓库",
+  "cnbRepository": "CNB 镜像仓库",
+  "pluginUpdateAvailable": "OneClickVirt 插件有新版本",
+  "pluginUpdateVersions": "当前版本 {current}，最新版本 {latest}。",
+  "openPluginManager": "在 DSH 插件管理器查看更新",
+  "pluginUpdateCheckFailed": "暂时无法检查 OneClickVirt 插件更新。",
+  "checkPluginUpdateAgain": "重新检查"
 }

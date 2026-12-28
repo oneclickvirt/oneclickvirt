@@ -33,8 +33,8 @@ func TestGetFilteredImagesUsesHostCapabilities(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	initial := `{"architecture":"amd64","kernelVersion":"6.8.0","kvmReadableWritable":true,"binderLinux":false,"privilegedContainers":true,"seccompUnconfined":true,"availableDiskMB":65536,"totalMemoryMB":8192,"source":"remote-probe"}`
-	if err := db.Exec("INSERT INTO providers VALUES (1,'docker','amd64',?,8192,true,false)", initial).Error; err != nil {
+	initial := `{"architecture":"amd64","kernelVersion":"6.8.0","kvmReadableWritable":true,"binderLinux":false,"privilegedContainers":true,"seccompUnconfined":true,"availableDiskMB":65536,"totalMemoryMB":16384,"source":"remote-probe"}`
+	if err := db.Exec("INSERT INTO providers VALUES (1,'docker','amd64',?,16384,true,false)", initial).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, row := range []struct {
@@ -53,10 +53,10 @@ func TestGetFilteredImagesUsesHostCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(filtered) != 1 || filtered[0].Name != "android-emulator-emulator_14.0" || filtered[0].MinMemoryMB != 4096 || filtered[0].MinDiskMB != 16384 {
+	if len(filtered) != 1 || filtered[0].Name != "android-emulator-emulator_14.0" || filtered[0].MinMemoryMB != 12288 || filtered[0].MinDiskMB != 16384 {
 		t.Fatalf("binder-incapable host should expose only the KVM emulator, got %#v", filtered)
 	}
-	caps := `{"architecture":"amd64","kernelVersion":"6.8.0","kvmReadableWritable":true,"binderLinux":true,"privilegedContainers":true,"seccompUnconfined":true,"availableDiskMB":65536,"totalMemoryMB":8192,"source":"agent"}`
+	caps := `{"architecture":"amd64","kernelVersion":"6.8.0","kvmReadableWritable":true,"binderLinux":true,"privilegedContainers":true,"seccompUnconfined":true,"availableDiskMB":65536,"totalMemoryMB":16384,"source":"agent"}`
 	if err := db.Exec("UPDATE providers SET capabilities=?", caps).Error; err != nil {
 		t.Fatal(err)
 	}

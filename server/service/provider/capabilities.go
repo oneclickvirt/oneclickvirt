@@ -22,6 +22,15 @@ import (
 const hostCapabilitiesProbeCommand = `printf 'ARCH='; uname -m 2>/dev/null || true
 printf '\nCPU='; nproc 2>/dev/null || true
 printf '\nKERNEL='; uname -r 2>/dev/null || true
+case "$(uname -m)" in
+  aarch64|arm64)
+    if mode=$(LC_ALL=C setarch linux32 uname -m 2>&1); then
+      case "$mode" in armv*l) printf '\nARM32_EL0=1\n';; esac
+    else
+      case "$mode" in *personality*"Invalid argument"*) printf '\nARM32_EL0=0\n';; esac
+    fi
+    ;;
+esac
 printf '\nKVM='; if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo 1; else echo 0; fi
 printf '\nBINDER='
 if grep -qw binder /proc/filesystems 2>/dev/null; then
@@ -54,7 +63,8 @@ func AgentCapabilities(raw json.RawMessage, now time.Time) string {
 		}
 	}
 	// Pre-0.4.6 agents only checked the module. Re-probe a positive
-	// claim unless this frame also confirms per-instance binderfs.
+	// claim unless this frame also confirms per-instance binderfs. Older
+	// ARM64 frames likewise need a remote check for AArch32 EL0.
 	if c.BinderLinux {
 		var fs *bool
 		if json.Unmarshal(fields["binderFS"], &fs) != nil || fs == nil {
@@ -63,6 +73,11 @@ func AgentCapabilities(raw json.RawMessage, now time.Time) string {
 		c.BinderLinux = *fs
 	}
 	c.Architecture = utils.NormalizeArchitecture(c.Architecture)
+	// Agents before 0.4.7 cannot distinguish a mixed-ABI ReDroid host
+	// from a 64-bit-only one. A present null means the probe was inconclusive.
+	if c.Architecture == "arm64" && c.BinderLinux && c.ARM32EL0 == nil {
+		return ""
+	}
 	c.KernelVersion = strings.TrimSpace(c.KernelVersion)
 	if c.Architecture == "" || c.KernelVersion == "" || c.AvailableDiskMB < 0 || c.TotalMemoryMB <= 0 || c.TotalCPUCores <= 0 {
 		return ""
@@ -137,6 +152,11 @@ func parseHostCapabilitiesProbe(output string) (utils.HostCapabilities, bool) {
 		return utils.HostCapabilities{}, false
 	}
 	toBool := func(key string) bool { return values[key] == "1" || strings.EqualFold(values[key], "true") }
+	var arm32EL0 *bool
+	if arch == "arm64" && (values["ARM32_EL0"] == "0" || values["ARM32_EL0"] == "1") {
+		available := toBool("ARM32_EL0")
+		arm32EL0 = &available
+	}
 	memoryKB, _ := strconv.ParseInt(values["MEMORY"], 10, 64)
 	cpuCores, _ := strconv.Atoi(values["CPU"])
 	diskKB, _ := strconv.ParseInt(values["DISK"], 10, 64)
@@ -148,6 +168,7 @@ func parseHostCapabilitiesProbe(output string) (utils.HostCapabilities, bool) {
 		KernelVersion:        kernel,
 		KVMReadableWritable:  toBool("KVM"),
 		BinderLinux:          toBool("BINDER"),
+		ARM32EL0:             arm32EL0,
 		AshmemLinux:          toBool("ASHMEM"),
 		PrivilegedContainers: toBool("PRIV"),
 		SeccompUnconfined:    toBool("SECCOMP"),

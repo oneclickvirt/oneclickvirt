@@ -9,7 +9,7 @@ import { fixture } from './dsh-fixture.mjs'
 import { apply } from './dsh-plugin.mjs'
 test('native page keeps mounted state across navigation; both roles can create and edit aliases without leaking browser credentials', async t => {
   const backend = await fixture(), directory = await mkdtemp(path.join(os.tmpdir(), 'ocv-client-'))
-  const effects = [], slots = new Map(); let endpoint
+  const effects = [], slots = new Map(), openBundles = []; let endpoint
   apply({ effect: fn => effects.push(fn()), inject: (names, fn) => { if (names[0] === 'connection') fn({ connection: { fetch: { register: route => { endpoint = route.fetch } } } }) } }, { stateDir: directory, environment: {} })
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://dsh.local', runScripts: 'outside-only', pretendToBeVisual: true }), window = dom.window
   const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT }
@@ -19,14 +19,15 @@ test('native page keeps mounted state across navigation; both roles can create a
   // The bridge constructs Node Requests; use its AbortSignal realm as well.
   window.AbortController = globalThis.AbortController; window.AbortSignal = globalThis.AbortSignal
   const pending = new Set()
-  window.fetch = async (_url, options) => {
+  window.fetch = async (url, options) => {
+    if (String(url).startsWith('https://registry.npmjs.org/')) return Response.json({ name: 'dsh-plugin-oneclickvirt', version: '20261228.73047.0' })
     const request = endpoint(new Request('http://dsh.local/api/oneclickvirt.plugin', options)); pending.add(request)
     try { return await request } finally { pending.delete(request) }
   }
   let plugin, dict
   window.__ModuleLoader__ = { load: module => { plugin = module.factory(() => React) } }
   window.eval(await readFile(new URL('./dsh-client.js', import.meta.url), 'utf8'))
-  const uiContext = { locale: { register: (_id, values) => { dict = values.en }, bind: () => key => dict[key] || key }, effect: fn => effects.push(fn()), layout: { selectPanel() {} }, slots: { inject: (_name, fn) => { fn(); return () => {} }, register: (config, component) => { slots.set(config.name, component); return () => {} } } }
+  const uiContext = { get: name => name === 'pluginNavigation' ? { openBundle: name => openBundles.push(name) } : undefined, locale: { register: (_id, values) => { dict = values.en }, bind: () => key => dict[key] || key }, effect: fn => effects.push(fn()), layout: { selectPanel() {} }, slots: { inject: (_name, fn) => { fn(); return () => {} }, register: (config, component) => { slots.set(config.name, component); return () => {} } } }
   plugin.apply(uiContext)
   const { createRoot } = await import('react-dom/client')
   const root = createRoot(window.document.getElementById('root'))
@@ -46,8 +47,19 @@ test('native page keeps mounted state across navigation; both roles can create a
   t.after(async () => { await act(() => root.unmount()); for (const effect of effects.reverse()) await effect?.(); await Promise.allSettled([...pending]); window.close(); Object.assign(globalThis, { window: previous.window, document: previous.document, IS_REACT_ACT_ENVIRONMENT: previous.act }); await backend.close(); await rm(directory, { recursive: true, force: true }) })
   await settle(() => render(true))
   await waitFor(() => window.document.querySelector('[data-oneclickvirt-install-guide]'))
-  assert.equal(window.document.querySelector('[data-oneclickvirt-install-guide] a[href="https://github.com/oneclickvirt/oneclickvirt"]')?.textContent, 'GitHub repository')
-  assert.equal(window.document.querySelector('[data-oneclickvirt-install-guide] a[href="https://github.com/oneclickvirt/oneclickvirt/blob/main/README.md"]')?.textContent, 'Installation guide')
+  await waitFor(() => window.document.querySelector('[data-plugin-update]'))
+  assert.match(window.document.querySelector('[data-oneclickvirt-install-guide]').textContent, /must be installed and running/i)
+  assert.equal(window.document.querySelectorAll('[data-oneclickvirt-install-guide] a').length, 0, 'the controller notice keeps links in the project tab')
+  await settle(() => click('About this project'))
+  assert.equal(window.document.querySelector('[role="tab"][aria-selected="true"]').textContent, 'About this project')
+  const about = window.document.querySelector('[data-oneclickvirt-about]')
+  assert.equal(about.querySelector('a[href="https://www.spiritlhl.net/guide/oneclickvirt/oneclickvirt_install.html"]')?.textContent, 'Basic installation')
+  assert.equal(about.querySelector('a[href="https://www.spiritlhl.net/guide/oneclickvirt/oneclickvirt_advanced_install.html"]')?.textContent, 'Advanced installation')
+  assert.equal(about.querySelector('a[href="https://github.com/oneclickvirt/oneclickvirt"]')?.textContent, 'GitHub repository')
+  assert.equal(about.querySelector('a[href="https://cnb.cool/oneclickvirt/oneclickvirt"]')?.textContent, 'CNB mirror')
+  assert.match(window.document.querySelector('[data-plugin-update]').textContent, /20261228\.73046\.0.*20261228\.73047\.0/)
+  click('View update in DSH Plugin Manager')
+  assert.deepEqual(openBundles, ['dsh-plugin-oneclickvirt'])
   for (const role of ['admin', 'user']) {
     await settle(() => { change(named('Deployment URL'), backend.baseUrl); change(named('Username'), role); change(named('Password'), 'fixture-password') })
     await settle(() => window.document.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })))

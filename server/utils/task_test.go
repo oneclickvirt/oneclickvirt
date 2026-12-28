@@ -60,7 +60,7 @@ func TestGetCreateTaskTimeoutForImageWithLifecycleOverrides(t *testing.T) {
 }
 
 func TestGetCreateTaskTimeoutForSlowProviderDefaults(t *testing.T) {
-	if got, want := GetCreateTaskTimeoutForImageWithOverrides("docker", "container", "linux", "docker://redroid/redroid:latest", 0, 0, 0), 2*60*60+2*30*60+2*60+45*60; got != want {
+	if got, want := GetCreateTaskTimeoutForImageWithOverrides("docker", "container", "linux", "docker://redroid/redroid:latest", 0, 0, 0), 2*60*60+2*30*60+2*3*60+45*60; got != want {
 		t.Fatalf("slow Docker default task budget = %d, want %d", got, want)
 	}
 	if got, want := GetCreateTaskTimeoutForImageWithOverrides("proxmox", "vm", "android", "https://images.example/bliss.iso/download", 0, 0, 0), 8*60*60+10*60+2*2*60+45*60; got != want {

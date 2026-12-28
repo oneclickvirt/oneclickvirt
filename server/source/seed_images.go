@@ -962,6 +962,11 @@ func parseDockerRuntimeImageURL(imageURL string) *ImageInfo {
 			Description:  fmt.Sprintf("Docker Android %s KVM emulator with browser console", tagLower),
 		}
 	case "ghcr.io/tiann/idroid":
+		description := "Browser-accessible iOS runtime powered by iDroid. Apple firmware is downloaded by the upstream image during initialization."
+		switch tagLower {
+		case "v0.5", "v0.6", "v0.7", "v0.7.1":
+			description += " 本轮在具备条件的 ARM64 宿主上等待较长时间后仍未取得可用画面，暂不建议使用此版本。"
+		}
 		return &ImageInfo{
 			Name:         "idroid-" + tagLower,
 			ProviderType: "docker",
@@ -970,7 +975,7 @@ func parseDockerRuntimeImageURL(imageURL string) *ImageInfo {
 			URL:          cleanURL,
 			OSType:       "ios",
 			OSVersion:    tagLower,
-			Description:  "Browser-accessible iOS runtime powered by iDroid. Apple firmware is downloaded by the upstream image during initialization.",
+			Description:  description,
 		}
 	case "dockurr/macos":
 		if !isSupportedDockurrMacOSCatalogVersion(tagLower) {

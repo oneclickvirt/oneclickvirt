@@ -22416,6 +22416,9 @@ const docTemplate = `{
                 "architecture": {
                     "type": "string"
                 },
+                "arm32EL0": {
+                    "type": "boolean"
+                },
                 "ashmemLinux": {
                     "type": "boolean"
                 },

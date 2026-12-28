@@ -117,6 +117,31 @@ func TestIDroidDefaultsActiveButRequiresKnownArm64Capabilities(t *testing.T) {
 	}
 }
 
+func TestIDroidLegacyBootFailuresAreNotedOnlyOnAffectedTags(t *testing.T) {
+	for _, tag := range []string{"v0.5", "v0.6", "v0.7", "v0.7.1"} {
+		images := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:" + tag})
+		if len(images) != 2 {
+			t.Fatalf("iDroid tag %s should have Docker and OrbStack rows, got %#v", tag, images)
+		}
+		for _, image := range images {
+			if !strings.Contains(image.Description, "未取得可用画面") {
+				t.Fatalf("known unready iDroid tag %s must carry its tested limitation, got %#v", tag, images)
+			}
+		}
+	}
+	for _, tag := range []string{"latest", "v0.8", "v0.9", "v0.10", "v0.11.0", "v0.12.0"} {
+		images := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:" + tag})
+		if len(images) != 2 {
+			t.Fatalf("iDroid tag %s should have Docker and OrbStack rows, got %#v", tag, images)
+		}
+		for _, image := range images {
+			if strings.Contains(image.Description, "未取得可用画面") {
+				t.Fatalf("iDroid tag %s must not carry an unsupported limitation, got %#v", tag, images)
+			}
+		}
+	}
+}
+
 func TestRedroidMultiArchitectureRows(t *testing.T) {
 	images := buildDesiredSystemImages([]string{"docker://redroid/redroid:12.0.0-latest"})
 	if len(images) != 4 {

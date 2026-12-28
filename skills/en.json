@@ -90,8 +90,19 @@
   "restore": "Open OneClickVirt",
   "taskHint": "Status refreshes every 10 seconds while this page is visible. An accepted task can still fail.",
   "standaloneTitle": "OneClickVirt controller",
-  "standaloneHint": "This plugin connects to a separately installed OneClickVirt controller. If you do not have one yet, follow the installation guide, then enter its deployment URL above.",
-  "projectRepository": "GitHub repository",
-  "installationGuide": "Installation guide",
-  "installationGuideURL": "https://github.com/oneclickvirt/oneclickvirt/blob/main/README.md"
+  "standaloneHint": "This plugin only connects to a separately installed OneClickVirt controller. The controller must be installed and running before you can sign in, link the plugin or manage resources.",
+  "about": "About this project",
+  "aboutProject": "OneClickVirt",
+  "aboutDescription": "This DSH plugin connects to a separately installed OneClickVirt controller. The controller must be installed and running before sign-in, linking and management operations are available.",
+  "installation": "Installation guides",
+  "basicInstallation": "Basic installation",
+  "advancedInstallation": "Advanced installation",
+  "repositories": "Project repositories",
+  "githubRepository": "GitHub repository",
+  "cnbRepository": "CNB mirror",
+  "pluginUpdateAvailable": "A OneClickVirt plugin update is available",
+  "pluginUpdateVersions": "Current version {current}, latest version {latest}.",
+  "openPluginManager": "View update in DSH Plugin Manager",
+  "pluginUpdateCheckFailed": "The OneClickVirt plugin update check could not finish.",
+  "checkPluginUpdateAgain": "Check again"
 }

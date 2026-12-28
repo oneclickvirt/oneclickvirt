@@ -13,6 +13,68 @@ import (
 	"oneclickvirt/provider"
 )
 
+func TestAndroidEmulatorGuestMemoryMB(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int64
+	}{
+		{"4g", 4096}, {"4gb", 4096}, {"4096m", 4096}, {"4096mb", 4096},
+		{"4000000000", 3814}, {"8589934592", 8192}, {"", 0}, {"bad", 0},
+	} {
+		if got := androidEmulatorGuestMemoryMB(tc.value); got != tc.want {
+			t.Errorf("androidEmulatorGuestMemoryMB(%q) = %d, want %d", tc.value, got, tc.want)
+		}
+	}
+}
+
+func TestAndroidEmulatorGuestMemoryLeavesRuntimeHeadroom(t *testing.T) {
+	for _, tc := range []struct {
+		container, guest int64
+	}{
+		{0, 0}, {4096, 2048}, {6144, 2048}, {8192, 4096},
+		{12288, 8192}, {16384, 12288}, {32768, 12288},
+	} {
+		if got := androidEmulatorGuestMemoryLimitMB(tc.container); got != tc.guest {
+			t.Errorf("guest RAM for %d MB container = %d MB, want %d MB", tc.container, got, tc.guest)
+		}
+	}
+}
+
+func TestAndroidEmulatorGuestCoreCountFollowsContainerCPU(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		want  int
+	}{
+		{"4", 4}, {"8", 8}, {"8.0", 8}, {"", 0}, {"0", 0}, {"33", 0}, {"bad", 0},
+	} {
+		if got := androidEmulatorGuestCoreCount(tc.value); got != tc.want {
+			t.Errorf("androidEmulatorGuestCoreCount(%q) = %d, want %d", tc.value, got, tc.want)
+		}
+	}
+}
+
+func TestDockerAndroidEmulatorBootstrapPreservesDataAndDropsPrivileges(t *testing.T) {
+	bootstrap := androidEmulatorRootlessBootstrap()
+	for _, required := range []string{
+		"pathlib.Path(\"/etc/passwd\")",
+		"p.write_text(\"root:x:0:0:root:/root:/bin/bash\" + chr(10) + data)",
+		"os.setgroups([1301])",
+		"os.setgid(1301)",
+		"os.setuid(1300)",
+		`os.environ["HOME"] = "/home/androidusr"`,
+		`os.environ["USER"] = "androidusr"`,
+		`shutil.rmtree("/home/androidusr/.android/avd/running", ignore_errors=True)`,
+		"mixins/scripts/run.sh",
+	} {
+		if !strings.Contains(bootstrap, required) {
+			t.Fatalf("emulator bootstrap must contain %q", required)
+		}
+	}
+	if strings.Contains(bootstrap, "docker-android start") {
+		t.Fatal("emulator bootstrap must preserve the upstream start script")
+	}
+}
+
 func TestDetectDockerAndroidEmulatorRuntime(t *testing.T) {
 	for _, config := range []provider.InstanceConfig{
 		{ImageURL: "docker://budtmo/docker-android:emulator_14.0"},

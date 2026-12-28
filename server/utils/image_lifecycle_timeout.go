@@ -39,6 +39,10 @@ func DefaultImageLifecycleTimeouts(providerType, instanceType string, imageURL .
 		defaults.GuestBoot = 5 * time.Minute
 	}
 
+	// The special runtime parser accepts references without a tag.
+	if strings.HasPrefix(url, "docker://") && !strings.Contains(strings.TrimPrefix(url, "docker://"), ":") {
+		url += ":latest"
+	}
 	switch providerType {
 	case "lxd", "incus":
 		// Remote downloads, remote imports, and the local image-cache fallback
@@ -51,7 +55,17 @@ func DefaultImageLifecycleTimeouts(providerType, instanceType string, imageURL .
 		defaults.ImageImport = time.Hour
 		defaults.InstanceInit = 30 * time.Minute
 		if instanceType == "container" {
-			defaults.GuestBoot = time.Minute
+			switch {
+			case strings.HasPrefix(url, "docker://budtmo/docker-android:"), strings.HasPrefix(url, "android-emulator-"):
+				defaults.GuestBoot = 30 * time.Minute
+			case strings.HasPrefix(url, "docker://ghcr.io/tiann/idroid:"), strings.HasPrefix(url, "idroid-"):
+				// First boot downloads and prepares the guest firmware.
+				defaults.GuestBoot = 2 * time.Hour
+			case strings.HasPrefix(url, "docker://redroid/redroid:"):
+				defaults.GuestBoot = 3 * time.Minute
+			default:
+				defaults.GuestBoot = time.Minute
+			}
 		}
 	case "proxmox", "proxmoxve":
 		defaults.ImageImport = 30 * time.Minute

@@ -31,6 +31,7 @@ class ReleaseConsistencyTests(unittest.TestCase):
         self.assertIn('${{ runner.temp }}/release-tag', build)
         dsh = (root / 'dsh-plugin.yml').read_text()
         self.assertIn('workflow_call:', dsh)
+        self.assertIn('os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26-intel, windows-latest]', dsh)
         self.assertEqual(dsh.count('ref: ${{ inputs.commit || github.sha }}'), 2)
         for filename in ['publish-dsh-plugin.yml', 'publish-openclaw-skill.yml']:
             workflow = (root / filename).read_text()

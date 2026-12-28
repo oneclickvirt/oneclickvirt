@@ -293,7 +293,7 @@ def render_markdown(summary: dict, sample_uncovered: list[Endpoint], findings: d
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default=".", help="Repository root")
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]), help="Repository root")
     parser.add_argument("--output-dir", default="action_tests/reports", help="Report output directory")
     parser.add_argument("--strict", action="store_true", help="Exit non-zero on high-risk findings")
     parser.add_argument(
@@ -318,7 +318,7 @@ def main() -> int:
     route_methods = Counter(item.method for item in routes)
     test_methods = Counter(item.method for item in test_endpoints)
     comparable_routes = sum(1 for route in routes if normalize_path(route.path) not in {"/", ""})
-    coverage_pct = round((covered / comparable_routes) * 100, 2) if comparable_routes else 100.0
+    coverage_pct = round((covered / comparable_routes) * 100, 2) if comparable_routes else 0.0
 
     summary = {
         "Registered route calls": len(routes),
@@ -358,6 +358,10 @@ def main() -> int:
     print(f"Static audit written to {out_dir / 'static-audit.md'}")
     print(json.dumps(serializable_summary, ensure_ascii=False))
 
+    if not comparable_routes:
+        print(f"ERROR: no comparable routes found under {root}. Check --root.", flush=True)
+        if args.strict:
+            return 1
     coverage_failed = args.min_route_coverage > 0 and coverage_pct < args.min_route_coverage
     if coverage_failed:
         print(
@@ -365,7 +369,7 @@ def main() -> int:
             flush=True,
         )
 
-    if args.strict and (jq_findings or pipe_findings or workflow_findings or retry_findings or coverage_failed):
+    if args.strict and (jq_findings or pipe_findings or workflow_findings or retry_findings or coverage_failed or not comparable_routes):
         return 1
     return 0
 

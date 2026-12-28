@@ -429,7 +429,7 @@ func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
 				if img.OSType == "ios" && (img.Architecture != "arm64" || (img.Status == "active") != wantActive) {
 					t.Errorf("unexpected iDroid settings: %#v", img)
 				}
-				if img.URL == "docker://budtmo/docker-android:emulator_14.0" && ((img.ProviderType == "docker" && (img.MinMemoryMB != 4096 || img.MinDiskMB != 16384)) || (img.ProviderType == "orbstack" && img.MinMemoryMB != 2048)) {
+				if img.URL == "docker://budtmo/docker-android:emulator_14.0" && ((img.ProviderType == "docker" && (img.MinMemoryMB != 12288 || img.MinDiskMB != 16384)) || (img.ProviderType == "orbstack" && img.MinMemoryMB != 2048)) {
 					t.Errorf("unexpected emulator settings: %#v", img)
 				}
 			}

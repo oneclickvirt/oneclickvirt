@@ -1,6 +1,9 @@
 package utils
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestGuestProfileIOSRequiresConfirmedArm64Host(t *testing.T) {
 	profile, ok := GuestProfileFor("idroid", "container")
@@ -44,9 +47,21 @@ func TestGuestProfileAndroidContainerVariants(t *testing.T) {
 	if !ok || redroid.Variant != "redroid" || !redroid.NeedBinder || !redroid.NeedPrivileged || redroid.NeedKVM {
 		t.Fatalf("unexpected Redroid requirements: %+v, found=%v", redroid, ok)
 	}
+	redroid64, ok := GuestProfileForImage("android", "container", "android-12.0.0_64only-latest", "docker://redroid/redroid:12.0.0_64only-latest")
+	if !ok || redroid64.Variant != "redroid-64only" || redroid64.NeedBinder != redroid.NeedBinder {
+		t.Fatalf("unexpected 64-bit-only Redroid requirements: %+v, found=%v", redroid64, ok)
+	}
+	noARM32 := false
+	armHost := HostCapabilities{Architecture: "arm64", BinderLinux: true, PrivilegedContainers: true, ARM32EL0: &noARM32, AvailableDiskMB: 65536}
+	if reason := GuestUnavailableReason(redroid, "docker", armHost, 4096, 4); !strings.Contains(reason, "32 位 ARM") {
+		t.Fatalf("mixed-ABI ReDroid should explain the missing AArch32 support, got %q", reason)
+	}
+	if reason := GuestUnavailableReason(redroid64, "docker", armHost, 4096, 4); reason != "" {
+		t.Fatalf("64-bit-only ReDroid should work without AArch32, got %q", reason)
+	}
 
 	emulator, ok := GuestProfileForImage("android", "container", "android-emulator-emulator_14.0", "docker://budtmo/docker-android:emulator_14.0")
-	if !ok || emulator.Variant != "kvm-emulator" || !emulator.NeedKVM || emulator.NeedBinder || emulator.MinMemoryMB != 4096 || emulator.MinDiskMB != 16384 {
+	if !ok || emulator.Variant != "kvm-emulator" || !emulator.NeedKVM || emulator.NeedBinder || emulator.MinCPU != 8 || emulator.MinMemoryMB != 12288 || emulator.MinHostCPU != 8 || emulator.MinHostMemoryMB != 12288 || emulator.MinDiskMB != 16384 {
 		t.Fatalf("unexpected Android emulator requirements: %+v, found=%v", emulator, ok)
 	}
 
@@ -54,7 +69,7 @@ func TestGuestProfileAndroidContainerVariants(t *testing.T) {
 		Architecture:        "amd64",
 		KVMReadableWritable: true,
 		AvailableDiskMB:     32768,
-	}, 4096, 16384); reason != "" {
+	}, 12288, 16384); reason != "" {
 		t.Fatalf("host satisfying Android emulator requirements was rejected: %s", reason)
 	}
 }
@@ -179,7 +194,7 @@ func TestGuestProfileMacOSContainerRequiresDockerHostCapabilities(t *testing.T) 
 }
 
 func TestGuestProviderMatrixAndTimeouts(t *testing.T) {
-	x86 := HostCapabilities{Architecture: "amd64", KernelVersion: "6.1", BinderLinux: true, PrivilegedContainers: true, KVMReadableWritable: true, SeccompUnconfined: true, AvailableDiskMB: 65536}
+	x86 := HostCapabilities{Architecture: "amd64", KernelVersion: "6.1", BinderLinux: true, PrivilegedContainers: true, KVMReadableWritable: true, SeccompUnconfined: true, TotalMemoryMB: 16384, AvailableDiskMB: 65536}
 	arm := x86
 	arm.Architecture = "aarch64"
 	for _, node := range []string{"pve", "proxmox", "qemu", "kubevirt", "docker", "orbstack", "podman", "containerd", "lxd", "incus"} {
@@ -205,12 +220,14 @@ func TestGuestProviderMatrixAndTimeouts(t *testing.T) {
 		}
 	}
 	ios, _ := GuestProfileFor("ios", "container")
+	unknownMemory := arm
+	unknownMemory.TotalMemoryMB = 0
 	for _, mem := range []int64{0, 8191} {
-		if GuestUnavailableReason(ios, "docker", arm, mem, 8) == "" {
+		if GuestUnavailableReason(ios, "docker", unknownMemory, mem, 8) == "" {
 			t.Fatal("iDroid requires confirmed memory")
 		}
 	}
-	arm.TotalMemoryMB = 8192
+	arm.TotalMemoryMB = 16384
 	if reason := GuestUnavailableReason(ios, "docker", arm, 0, 8); reason != "" {
 		t.Fatal(reason)
 	}
@@ -221,16 +238,16 @@ func TestGuestProfileRejectsUnderProvisionedAndroidEmulatorHost(t *testing.T) {
 	if !ok {
 		t.Fatal("emulator profile missing")
 	}
-	if profile.MinCPU != 4 || profile.MinHostCPU != 4 || profile.MinHostMemoryMB != 6144 {
+	if profile.MinCPU != 8 || profile.MinHostCPU != 8 || profile.MinHostMemoryMB != 12288 {
 		t.Fatalf("unsafe emulator minima: %+v", profile)
 	}
 	caps := HostCapabilities{Architecture: "amd64", KVMReadableWritable: true, TotalCPUCores: 2, TotalMemoryMB: 4096, AvailableDiskMB: 65536}
 	if reason := GuestUnavailableReason(profile, "docker", caps, 4096, 2); reason == "" {
 		t.Fatal("2 CPU/4 GiB host must hide the Android 14 emulator")
 	}
-	caps.TotalCPUCores = 4
-	caps.TotalMemoryMB = 6144
-	if reason := GuestUnavailableReason(profile, "docker", caps, 6144, 4); reason != "" {
+	caps.TotalCPUCores = 8
+	caps.TotalMemoryMB = 12288
+	if reason := GuestUnavailableReason(profile, "docker", caps, 12288, 8); reason != "" {
 		t.Fatalf("a qualified host was rejected: %s", reason)
 	}
 }

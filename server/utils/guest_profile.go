@@ -37,6 +37,7 @@ type HostCapabilities struct {
 	KernelVersion        string `json:"kernelVersion,omitempty"`
 	KVMReadableWritable  bool   `json:"kvmReadableWritable,omitempty"`
 	BinderLinux          bool   `json:"binderLinux,omitempty"`
+	ARM32EL0             *bool  `json:"arm32EL0,omitempty"`
 	AshmemLinux          bool   `json:"ashmemLinux,omitempty"`
 	PrivilegedContainers bool   `json:"privilegedContainers,omitempty"`
 	SeccompUnconfined    bool   `json:"seccompUnconfined,omitempty"`
@@ -49,13 +50,16 @@ type HostCapabilities struct {
 // GuestProfiles is the single source of truth exposed to the UI and used by
 // creation validation. Existing Linux and Windows profiles stay permissive.
 func GuestProfiles() []GuestProfile {
+	redroid := GuestProfile{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "redroid", MinMemoryMB: 2048, MinDiskMB: 15360, GuestArchitectures: []string{"amd64", "arm64"}, NeedBinder: true, NeedPrivileged: true, WebConsole: true}
+	redroid64 := redroid
+	redroid64.Variant = "redroid-64only"
 	return []GuestProfile{
 		{OSType: "linux", InstanceType: "container", GuestArchitectures: []string{"amd64", "arm64", "s390x"}},
 		{OSType: "linux", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64", "s390x"}, NeedKVM: true},
 		{OSType: "windows", InstanceType: "container", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, NeedPrivileged: true},
 		{OSType: "windows", InstanceType: "vm", CreateTimeoutSeconds: 8 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 32768},
-		{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "redroid", MinMemoryMB: 2048, MinDiskMB: 15360, GuestArchitectures: []string{"amd64", "arm64"}, NeedBinder: true, NeedPrivileged: true, WebConsole: true},
-		{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "kvm-emulator", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 4, MinMemoryMB: 4096, MinDiskMB: 16384, MinHostCPU: 4, MinHostMemoryMB: 6144, WebConsole: true},
+		redroid, redroid64,
+		{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "kvm-emulator", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 8, MinMemoryMB: 12288, MinDiskMB: 16384, MinHostCPU: 8, MinHostMemoryMB: 12288, WebConsole: true},
 		{OSType: "android", InstanceType: "vm", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 16384, WebConsole: true},
 		{OSType: "macos", InstanceType: "container", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64"}, NeedKVM: true, WebConsole: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200, MinHostCPU: 6, MinHostMemoryMB: 6144, MinHostDiskMB: 51200},
 		{OSType: "macos", InstanceType: "vm", CreateTimeoutSeconds: 8 * 3600, GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 6, MinMemoryMB: 6144, MinDiskMB: 51200, MinHostCPU: 6, MinHostMemoryMB: 6144, MinHostDiskMB: 51200},
@@ -72,11 +76,16 @@ func GuestProfileFor(osType, instanceType string) (GuestProfile, bool) {
 func GuestProfileForImage(osType, instanceType, imageName, imageURL string) (GuestProfile, bool) {
 	osType = NormalizeOSType(osType)
 	instanceType = strings.ToLower(strings.TrimSpace(instanceType))
-	identity := strings.ToLower(strings.TrimSpace(imageName + " " + imageURL))
+	identity := strings.ToLower(strings.TrimSpace(strings.SplitN(imageURL, "?", 2)[0]))
+	if !strings.HasPrefix(identity, "docker://") {
+		identity = strings.ToLower(strings.TrimSpace(imageName)) + " " + identity
+	}
 	variant := ""
 	if osType == "android" && instanceType == "container" {
 		if strings.Contains(identity, "budtmo/docker-android") || strings.Contains(identity, "android-emulator-") {
 			variant = "kvm-emulator"
+		} else if strings.Contains(identity, "_64only") {
+			variant = "redroid-64only"
 		} else {
 			variant = "redroid"
 		}
@@ -177,6 +186,9 @@ func ValidateGuestProfile(profile GuestProfile, caps HostCapabilities, memoryMB,
 	}
 	if profile.NeedBinder && caps.Architecture != "" && !caps.BinderLinux {
 		return "宿主缺少可用的 binder_linux 或 binderfs，无法隔离 Android 实例设备"
+	}
+	if profile.Variant == "redroid" && arch == "arm64" && caps.ARM32EL0 != nil && !*caps.ARM32EL0 {
+		return "此 arm64 节点无法执行 32 位 ARM 服务，请选择带 _64only 的 ReDroid 镜像"
 	}
 	if profile.NeedPrivileged && caps.Architecture != "" && !caps.PrivilegedContainers {
 		return "宿主不允许特权容器"

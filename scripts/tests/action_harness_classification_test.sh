@@ -402,6 +402,7 @@ grep -Fq 'pve-config-' "${ROOT_DIR}/action_tests/common/test_framework.sh" || fa
 python3 - "${ROOT_DIR}/action_tests/static_audit.py" <<'PY' || fail "static audit retry hygiene regression"
 import importlib.util
 import pathlib
+import subprocess
 import sys
 import tempfile
 
@@ -414,6 +415,10 @@ spec.loader.exec_module(module)
 
 with tempfile.TemporaryDirectory() as tmp:
     root = pathlib.Path(tmp)
+    audit = subprocess.run([sys.executable, str(audit_path), "--strict", "--root", str(root)],
+                           capture_output=True, text=True, check=False)
+    if not audit.returncode or "no comparable routes" not in audit.stdout or '"Approx. route literal coverage": "0.0%"' not in audit.stdout:
+        raise AssertionError(f"empty route audit should fail in strict mode: {audit!r}")
     modules = root / "action_tests" / "modules"
     modules.mkdir(parents=True)
     (modules / "safe.sh").write_text(
