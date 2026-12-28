@@ -10,6 +10,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from verify_trigger_release import resolve
 from verify_release_consistency import (
     EXPECTED_SPONSORS,
     sha256,
@@ -21,6 +22,42 @@ from verify_release_consistency import (
 
 
 class ReleaseConsistencyTests(unittest.TestCase):
+    def test_automatic_publication_is_bound_to_the_successful_release(self):
+        root = Path(__file__).resolve().parents[2] / '.github/workflows'
+        build = (root / 'build.yml').read_text()
+        self.assertIn('uses: ./.github/workflows/dsh-plugin.yml', build)
+        self.assertIn('commit: ${{ needs.prepare-release.outputs.commit }}', build)
+        self.assertIn('- check-dsh', build.split('  build-and-release:')[1].split('    steps:')[0])
+        self.assertIn('${{ runner.temp }}/release-tag', build)
+        dsh = (root / 'dsh-plugin.yml').read_text()
+        self.assertIn('workflow_call:', dsh)
+        self.assertEqual(dsh.count('ref: ${{ inputs.commit || github.sha }}'), 2)
+        for filename in ['publish-dsh-plugin.yml', 'publish-openclaw-skill.yml']:
+            workflow = (root / filename).read_text()
+            self.assertIn('run-id: ${{ github.event.workflow_run.id }}', workflow)
+            self.assertIn('python3 scripts/verify_trigger_release.py', workflow)
+            self.assertIn('steps.trigger.outputs.tag', workflow)
+
+    def test_trigger_metadata_requires_exact_tag_and_ancestry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            tag, sha, parent = 'v20261228-123456', 'a'*40, 'b'*40
+            (folder / 'release-commit').write_text(sha + '\n')
+            (folder / 'release-tag').write_text(tag + '\n')
+            ref = {'type': 'commit', 'sha': sha}
+            responses = {'git/ref/tags/' + tag: {'object': ref},
+                         'commits/' + sha: {'parents': [{'sha': parent}]}}
+            for trigger in (sha, parent):
+                self.assertEqual(resolve(folder, trigger, responses.__getitem__), (tag, sha))
+            with self.assertRaisesRegex(ValueError, 'triggering'):
+                resolve(folder, 'c'*40, responses.__getitem__)
+            ref['sha'] = parent
+            with self.assertRaisesRegex(ValueError, 'tag'):
+                resolve(folder, parent, responses.__getitem__)
+            (folder / 'release-tag').write_text('latest')
+            with self.assertRaisesRegex(ValueError, 'Invalid'):
+                resolve(folder, parent, responses.__getitem__)
+
     def test_docker_images_use_patched_go_and_embed_the_source_commit(self):
         root = Path(__file__).resolve().parents[2]
         go_mod = (root / "server/go.mod").read_text(encoding="utf-8")

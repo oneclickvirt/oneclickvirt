@@ -23,7 +23,16 @@ const hostCapabilitiesProbeCommand = `printf 'ARCH='; uname -m 2>/dev/null || tr
 printf '\nCPU='; nproc 2>/dev/null || true
 printf '\nKERNEL='; uname -r 2>/dev/null || true
 printf '\nKVM='; if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then echo 1; else echo 0; fi
-printf '\nBINDER='; if [ -e /sys/module/binder_linux ] || [ -e /sys/module/binder ] || grep -qw binder /proc/filesystems 2>/dev/null || { [ "$(id -u)" = 0 ] && modprobe -n binder_linux >/dev/null 2>&1; }; then echo 1; else echo 0; fi
+printf '\nBINDER='
+if grep -qw binder /proc/filesystems 2>/dev/null; then
+  echo 1
+elif [ -e /sys/module/binder_linux ] || [ -e /sys/module/binder ] || grep -Eq '^(# CONFIG_ANDROID_BINDERFS is not set|CONFIG_ANDROID_BINDERFS=n)$' "/boot/config-$(uname -r)" 2>/dev/null; then
+  echo 0
+elif [ "$(id -u)" = 0 ] && modprobe -n binder_linux >/dev/null 2>&1; then
+  echo 1
+else
+  echo 0
+fi
 printf '\nASHMEM='; if [ -e /sys/module/ashmem_linux ] || [ -e /sys/module/ashmem ]; then echo 1; else echo 0; fi
 printf '\nPRIV='; if [ "$(id -u 2>/dev/null)" = 0 ]; then echo 1; else echo 0; fi
 printf '\nSECCOMP='; if grep -q '^Seccomp:[[:space:]]*0' /proc/self/status 2>/dev/null; then echo 1; elif [ "$(id -u 2>/dev/null)" = 0 ] && { [ -S /var/run/docker.sock ] || [ -S /run/docker.sock ] || [ -S /run/podman/podman.sock ]; }; then echo 1; else echo 0; fi
@@ -43,6 +52,15 @@ func AgentCapabilities(raw json.RawMessage, now time.Time) string {
 		if v := fields[key]; len(v) == 0 || string(v) == "null" {
 			return ""
 		}
+	}
+	// Pre-0.4.6 agents only checked the module. Re-probe a positive
+	// claim unless this frame also confirms per-instance binderfs.
+	if c.BinderLinux {
+		var fs *bool
+		if json.Unmarshal(fields["binderFS"], &fs) != nil || fs == nil {
+			return ""
+		}
+		c.BinderLinux = *fs
 	}
 	c.Architecture = utils.NormalizeArchitecture(c.Architecture)
 	c.KernelVersion = strings.TrimSpace(c.KernelVersion)

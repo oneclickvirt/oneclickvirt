@@ -50,6 +50,7 @@ var blissSeedDate = regexp.MustCompile(`-20[0-9]{6}$`)
 
 func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 	replacements := seededImageURLReplacements()
+	virtio := legacyVirtIOURLs()
 	currentTemplates := map[string]system.SystemImage{}
 	for _, image := range desired {
 		if publishedImageBuildDate(image.URL) != "" {
@@ -62,10 +63,34 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 		if err := repairMobileRuntimeDefaults(tx, desired); err != nil {
 			return err
 		}
-		if err := tx.Where("created_by IS NULL AND (url LIKE ? OR url LIKE ? OR url = ? OR url LIKE ? OR url LIKE ?)", "https://github.com/oneclickvirt/%/releases/download/%", "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/%", oldOpenCoreImageURL, blissOfficialURL+"%", "docker://dockurr/macos:%").Find(&images).Error; err != nil {
+		if err := tx.Where("created_by IS NULL AND (url LIKE ? OR url LIKE ? OR url = ? OR url LIKE ? OR url LIKE ? OR url LIKE ?)", "https://github.com/oneclickvirt/%/releases/download/%", "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/%", oldOpenCoreImageURL, blissOfficialURL+"%", "docker://dockurr/macos:%", legacyWindowsVirtIODirectory+"%").Find(&images).Error; err != nil {
 			return err
 		}
 		for _, image := range images {
+			// MySQL usually compares URLs case-insensitively. Match the exact
+			// bytes and original seed identity in Go before writing by primary key.
+			targetURL, isVirtIO := virtio[image.URL]
+			if image.URL == oracle7Arm64LXDURL || isVirtIO {
+				parsed := parseImageURL(image.URL)
+				if parsed == nil || image.Name != parsed.Name || image.ProviderType != parsed.ProviderType ||
+					image.InstanceType != parsed.InstanceType || image.Architecture != parsed.Architecture ||
+					image.OSType != parsed.OSType || image.OSVersion != parsed.OSVersion ||
+					!image.CreatedAt.Equal(image.UpdatedAt) {
+					continue
+				}
+				row := tx.Model(&system.SystemImage{}).
+					Where("id = ? AND created_by IS NULL AND created_at = updated_at AND url = ?", image.ID, image.URL)
+				if isVirtIO {
+					// Only the directory changed. The same asset retains its size and digest.
+					if err := row.UpdateColumn("url", targetURL).Error; err != nil {
+						return err
+					}
+				} else if err := row.Where("instance_init_timeout_seconds = 0").
+					UpdateColumn("instance_init_timeout_seconds", oracle7Arm64InitSeconds).Error; err != nil {
+					return err
+				}
+				continue
+			}
 			updates := map[string]interface{}{}
 			if strings.HasPrefix(image.URL, blissOfficialURL) {
 				target, ok := currentTemplates[SystemImageDedupKey(image)]

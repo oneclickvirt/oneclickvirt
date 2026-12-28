@@ -13,6 +13,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -30,11 +31,29 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'workflow_run'
+        with:
+          persist-credentials: false
+      - name: Download the triggering controller build
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-source
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release-source
+      - name: Verify triggering commit and immutable release tag
+        id: trigger
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/verify_trigger_release.py
       - name: Resolve the complete controller release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          REQUESTED_VERSION: ${{ inputs.release_tag || 'latest' }}
+          REQUESTED_VERSION: ${{ github.event_name == 'workflow_run' && steps.trigger.outputs.tag || inputs.release_tag }}
         run: |
           set -euo pipefail
           endpoint=latest
@@ -47,6 +66,7 @@ jobs:
           import json, os, pathlib, re
           release = json.loads((pathlib.Path(os.environ['RUNNER_TEMP']) / 'controller-release.json').read_text())
           tag = release['tag_name']
+          assert os.environ['REQUESTED_VERSION'] in ('latest', tag)
           assert re.fullmatch(r'v[0-9]{8}-[0-9]{6}', tag)
           assert not release['draft'] and not release['prerelease']
           assets = {asset['name'] for asset in release['assets']}
@@ -108,4 +128,13 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
       - run: npm run check
-      - run: npm publish --provenance --access public
+      - name: Publish only the verified release tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern dsh-plugin-oneclickvirt.tgz --dir "$RUNNER_TEMP"
+          archive=$(npm pack --ignore-scripts --silent)
+          cmp "$archive" "$RUNNER_TEMP/dsh-plugin-oneclickvirt.tgz"
+          npm publish "$archive" --provenance --access public

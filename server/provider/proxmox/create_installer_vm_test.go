@@ -1,8 +1,10 @@
 package proxmox
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAndroidInstallerOSType(t *testing.T) {
@@ -49,5 +51,59 @@ func TestMacOSInstallerBootOrderAndMachine(t *testing.T) {
 	}
 	if len(openCoreDigest) != 64 || !strings.HasSuffix(openCoreURL, "/EFI/opencore.iso") {
 		t.Fatal("invalid EFI source pin")
+	}
+}
+
+func TestInstallerRunningDistinguishesPausedAndTransientStatuses(t *testing.T) {
+	for out, want := range map[string]bool{
+		"status: running": true, "status: running\nqmpstatus: running": true,
+		"status: running\nqmpstatus: paused": false, "qmpstatus: running\nstatus: stopped": false,
+		"qmpstatus: running": false, "status: running-old": false, "status: running\nqmpstatus: io-error": false,
+	} {
+		if installerVMRunning(out) != want {
+			t.Errorf("bad installer status %q", out)
+		}
+	}
+	p := &ProxmoxProvider{}
+	if got := p.installerGuestBootTimeout(0); got != 2*time.Minute {
+		t.Fatal(got)
+	}
+	p.kvmUnavailable = true
+	if got := p.installerGuestBootTimeout(0); got != 4*time.Minute {
+		t.Fatal(got)
+	}
+	if got := p.installerGuestBootTimeout(179); got != 179*time.Second {
+		t.Fatal(got)
+	}
+}
+
+func TestAndroidVideoCompatibilityIsMediaSpecific(t *testing.T) {
+	const base = "https://sourceforge.net/projects/android-x86/files/Release%20"
+	for _, tc := range []struct{ url, mode string }{
+		{base + "8.1/android-x86_64-8.1-r6.iso/download", "788"},
+		{base + "9.0/android-x86_64-9.0-r2.iso/download?mirror=1", "0x343"},
+		{base + "9.0/android-x86_64-9.0-r2-k49.iso/download", ""},
+		{"https://example.invalid/android-x86_64-8.1-r6.iso", ""},
+		{"https://sourceforge.net/projects/blissos-x86/files/Bliss.iso/download", ""},
+	} {
+		video, ok := androidInstallerVideo(tc.url)
+		if ok != (tc.mode != "") || video.mode != tc.mode {
+			t.Fatal(tc.url, video)
+		}
+		if !ok {
+			continue
+		}
+		if len(video.digest) != 64 {
+			t.Fatal(video.digest)
+		}
+		script := video.prepareMenu("/tmp/user's installer.iso", "/tmp/live.iso")
+		if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+		for _, part := range []string{"sha256sum < \"$src\"", "command -v xorriso", "maxcpus=1", "HWACCEL=0", "-boot_image any replay", "label livem"} {
+			if !strings.Contains(script, part) {
+				t.Fatalf("missing %q", part)
+			}
+		}
 	}
 }

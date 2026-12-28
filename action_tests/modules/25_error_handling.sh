@@ -2,6 +2,35 @@
 # Module 25: Error Handling & Boundary Testing
 # Dependencies: 01_init (ADMIN_TOKEN), 02_auth (USER_TOKEN)
 
+# Use a one-day, read-only token and revoke the exact returned ID, even when
+# a scope assertion fails. Do not include the bearer value in the report.
+check_user_token_scopes() {
+    local group="$1" reply token_id token failed=0
+    test_api "Reject invalid API token scope" "POST" "/api/v1/user/api-tokens" "400" \
+        '{"name":"ci-invalid-scope","expireDays":1,"scopes":["GET /invalid"]}' "$group" "$USER_TOKEN" || failed=1
+    reply=$(test_api "Create scoped user token" "POST" "/api/v1/user/api-tokens" "200" \
+        '{"name":"ci-boundary-token","expireDays":1,"scopes":["GET /api/v1/user/profile"]}' "$group" "$USER_TOKEN") || return 1
+    token_id=$(jq -er '.data.id | numbers | select(. > 0 and . == floor)' <<<"$reply" 2>/dev/null) || token_id=''
+    if [[ ! "$token_id" =~ ^[1-9][0-9]*$ ]]; then
+        record_fail_result "Scoped token ID" ASSERT "/api/v1/user/api-tokens" "positive ID" "missing ID" "" "$group"
+        return 1
+    fi
+    token=$(jq -er '.data.token | strings | select(test("^[a-f0-9]{64}$"))' <<<"$reply" 2>/dev/null) || token=''
+    if [[ -n "$token" ]]; then
+        test_api "Token can read its allowed profile" "GET" "/api/v1/user/profile" "200" "" "$group" "$token" || failed=1
+        test_api "Token cannot read outside its scope" "GET" "/api/v1/user/info" "403" "" "$group" "$token" || failed=1
+        test_api "Change user token scope" "PUT" "/api/v1/user/api-tokens/${token_id}/scopes" "200" \
+            '{"scopes":["GET /api/v1/user/info"]}' "$group" "$USER_TOKEN" || failed=1
+        test_api "Old token scope stops immediately" "GET" "/api/v1/user/profile" "403" "" "$group" "$token" || failed=1
+        test_api "New token scope applies immediately" "GET" "/api/v1/user/info" "200" "" "$group" "$token" || failed=1
+    else
+        record_fail_result "Scoped token response" ASSERT "/api/v1/user/api-tokens" "one-time token" "missing token" "" "$group"
+        failed=1
+    fi
+    test_api "Revoke scoped test token" "DELETE" "/api/v1/user/api-tokens/${token_id}" "200" "" "$group" "$USER_TOKEN" || failed=1
+    return "$failed"
+}
+
 run_module_25() {
     report_add_section "25 - Error Handling"
     local group="error_handling"
@@ -128,7 +157,7 @@ run_module_25() {
         test_api "User provider GPUs missing" "GET" "/api/v1/user/providers/99999/gpus" "400|403|404|500" "" "$group" "$USER_TOKEN"
         test_api "User cancel task missing" "POST" "/api/v1/user/tasks/99999/cancel" "400|403|404|500" "" "$group" "$USER_TOKEN"
         test_api "User API token list" "GET" "/api/v1/user/api-tokens" "200" "" "$group" "$USER_TOKEN"
-        test_api "User API token create boundary" "POST" "/api/v1/user/api-tokens" "200|400" '{"name":"ci-boundary-token","expiresInDays":1}' "$group" "$USER_TOKEN"
+        check_user_token_scopes "$group"
         test_api "User API token delete missing" "DELETE" "/api/v1/user/api-tokens/99999" "200|404" "" "$group" "$USER_TOKEN"
     fi
 

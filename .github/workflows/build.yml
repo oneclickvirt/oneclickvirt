@@ -123,6 +123,13 @@ jobs:
       with:
         name: agent-arm64
         path: server/agent/oneclickvirt-agent-linux-arm64
+  check-dsh:
+    needs: prepare-release
+    permissions:
+      contents: read
+    uses: ./.github/workflows/dsh-plugin.yml
+    with:
+      commit: ${{ needs.prepare-release.outputs.commit }}
   build-and-release:
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -132,12 +139,8 @@ jobs:
     - prepare-release
     - build-agent-amd64
     - build-agent-arm64
+    - check-dsh
     steps:
-    - name: Load trusted network recovery helpers
-      shell: bash
-      run: |
-        set -euo pipefail
-        curl --fail --silent --show-error --location --connect-timeout 15 --max-time 90 --retry 3 --retry-max-time 180 --retry-connrefused "https://raw.githubusercontent.com/oneclickvirt/oneclickvirt/main/.github/scripts/ci_network.sh" -o "$RUNNER_TEMP/ci-network.sh"
     - name: Checkout code
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -346,12 +349,16 @@ jobs:
         echo "previous_tag=$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
         echo "Previous release tag: $PREVIOUS_TAG"
     - name: Record immutable source for downstream Docker builds
-      run: git rev-parse HEAD > "$RUNNER_TEMP/release-commit"
+      run: |
+        git rev-parse HEAD > "$RUNNER_TEMP/release-commit"
+        echo "v${{ needs.prepare-release.outputs.date }}" > "$RUNNER_TEMP/release-tag"
     - name: Upload release source
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: release-source
-        path: ${{ runner.temp }}/release-commit
+        path: |
+          ${{ runner.temp }}/release-commit
+          ${{ runner.temp }}/release-tag
         if-no-files-found: error
         overwrite: true
     - name: Create Release with Auto-generated Notes
@@ -362,7 +369,7 @@ jobs:
       shell: bash
       run: |
         set -euo pipefail
-        source "$RUNNER_TEMP/ci-network.sh"
+        source .github/scripts/ci_network.sh
         cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
         ### 独立部署版本（需要分别部署前后端）
         - `server-linux-{amd64,arm64}.tar.gz` / `server-windows-{amd64,arm64}.zip`：后端

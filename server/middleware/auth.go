@@ -52,16 +52,6 @@ func RequireAuth(minLevel auth.AuthLevel) gin.HandlerFunc {
 			return
 		}
 
-		if !auth2.IsTokenScopeAllowed(authCtx.TokenScopes, c.Request.Method, c.Request.URL.Path) {
-			global.APP_LOG.Warn("API Token scope 拒绝路由访问",
-				zap.Uint("userID", authCtx.UserID),
-				zap.String("path", c.Request.URL.Path),
-				zap.String("method", c.Request.Method))
-			common.ResponseWithError(c, common.NewError(common.CodeForbidden, "API Token 未授权访问该路由"))
-			c.Abort()
-			return
-		}
-
 		// 检查权限级别
 		if !hasRequiredLevel(authCtx, minLevel) {
 			global.APP_LOG.Warn("用户权限级别不足",
@@ -166,7 +156,16 @@ func validateJWTTokenWithClaims(c *gin.Context) (*auth.AuthContext, *jwt.MapClai
 	// API Token优先级高于JWT，因为API Token格式更严格，不会误匹配JWT
 	if len(token) == 64 && isHexString(token) {
 		if authCtx, _, err := validateApiToken(token); err == nil {
-			return authCtx, nil, nil // API Token验证成功，无需JWT claims
+			// Both regular and super-admin middleware authenticate here.
+			// Never fall through to JWT after a scope denial.
+			if !auth2.IsTokenScopeAllowed(authCtx.TokenScopes, c.Request.Method, c.Request.URL.Path) {
+				global.APP_LOG.Warn("API Token scope 拒绝路由访问",
+					zap.Uint("userID", authCtx.UserID),
+					zap.String("method", c.Request.Method),
+					zap.String("route", c.FullPath()))
+				return nil, nil, common.NewError(common.CodeForbidden, "API Token 未授权访问该路由")
+			}
+			return authCtx, nil, nil
 		}
 		// API Token验证失败，继续尝试JWT
 	}
@@ -524,9 +523,6 @@ func validateApiToken(rawToken string) (*auth.AuthContext, *jwt.MapClaims, error
 	if err != nil {
 		return nil, nil, err
 	}
-
-	// ValidateToken 已将 scopes 写入 AuthContext。RequireAuth 在每个
-	// 受保护路由入口统一执行 allow-list 校验。
 
 	// API Token 认证成功，记录使用日志
 	global.APP_LOG.Debug("API Token认证成功",

@@ -114,6 +114,28 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		return err
 	}
 
+	// Old Android-x86 guests can repeatedly restart SurfaceFlinger with a
+	// VirtIO GPU under nested KVM. Preserve the installer and all boot choices.
+	legacyVGA := false
+	if compat, ok := androidInstallerVideo(imageURL); ok {
+		if result, probeErr := p.sshClient.ExecuteWithTimeout("if grep -qw hypervisor /proc/cpuinfo || systemd-detect-virt --quiet --vm 2>/dev/null; then echo nested; fi", 10*time.Second); probeErr == nil && strings.TrimSpace(result) == "nested" {
+			legacyVGA = true
+			remaining, err := proxmoxInstallerStepTimeout(imageImportDeadline, 5*time.Minute, false)
+			if err != nil {
+				return err
+			}
+			updateProgress(35, "准备 Android-x86 标准显卡兼容启动菜单...")
+			name := "ocv-live-" + compat.digest[:16] + "-v1.iso"
+			script := compat.prepareMenu(isoPath, "/var/lib/vz/template/iso/"+name)
+			output, menuErr := p.sshClient.ExecuteViaTempScript(script, nil, remaining)
+			if menuErr == nil && strings.TrimSpace(output) == "ready" {
+				isoFileName = name
+			} else {
+				global.APP_LOG.Info("保留原始 Android-x86 ISO，可在高级菜单选择 VESA 模式", zap.Int("vmid", vmid), zap.Error(menuErr))
+			}
+		}
+	}
+
 	kvmAvailable := !p.kvmUnavailable
 	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", p.config.ID).Update("pve_kvm_available", &kvmAvailable).Error; err != nil {
 		global.APP_LOG.Warn("更新KVM可用性状态失败", zap.Error(err))
@@ -158,8 +180,10 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	createCmd := fmt.Sprintf("qm create %d --onboot 1 --agent 0 --cores %s --sockets 1 %s --memory %s --net0 %s --ostype %s --name %s %s", vmid, cpuFormatted, cpuOption, memoryFormatted, shellSingleQuote(net0Config), shellSingleQuote(ostype), shellSingleQuote(config.Name), kvmFlag)
 	if macOSInstaller {
 		createCmd += macOSMachineFlags(storage, macOSCPUArgs)
+	} else if legacyVGA {
+		createCmd += " --vga std"
 	} else if ostype == "l26" {
-		// Android-x86 and Bliss OS use the VirtIO GPU on KVM guests.
+		// Keep the existing GPU for Bliss OS and other Android images.
 		createCmd += " --vga virtio"
 	}
 	instanceInitTimeout := proxmoxInstanceInitTimeout(config)
@@ -195,14 +219,17 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	}
 
 	updateProgress(80, "启动安装型虚拟机...")
-	maxWaitTime := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, p.waitScale(90*time.Second))
+	maxWaitTime := p.installerGuestBootTimeout(config.GuestBootTimeoutSeconds)
 	guestBootDeadline := time.Now().Add(maxWaitTime)
 	if _, err := utils.ExecuteShellCommandWithLifecycleDeadline(ctx, p.sshClient, fmt.Sprintf("qm start %d", vmid), guestBootDeadline, "启动安装型虚拟机"); err != nil {
 		return fmt.Errorf("启动安装型虚拟机失败: %v", err)
 	}
 
-	updateProgress(90, "等待安装器启动...")
-	checkInterval := p.waitScale(3 * time.Second)
+	updateProgress(90, "检查虚拟机与 QEMU 的运行状态...")
+	// Interactive installers may have neither SSH nor a guest agent. Require
+	// two consecutive running samples and never report an installed guest.
+	running := false
+	checkInterval := min(p.waitScale(3*time.Second), maxWaitTime/4)
 	lastStatus := "unknown"
 	var lastStatusErr error
 	for {
@@ -211,17 +238,19 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 			break
 		}
 		pollTimeout := min(remaining, 10*time.Second)
-		statusOutput, err := p.sshClient.ExecuteWithTimeout(fmt.Sprintf("qm status %d", vmid), pollTimeout)
-		lastStatus = strings.TrimSpace(statusOutput)
+		statusOutput, err := utils.ExecuteShellCommandTimeoutContext(ctx, p.sshClient, fmt.Sprintf("qm status %d --verbose", vmid), pollTimeout)
+		lastStatus = utils.TruncateString(strings.TrimSpace(statusOutput), 500)
 		lastStatusErr = err
-		if err == nil && strings.Contains(statusOutput, "status: running") {
-			updateProgress(100, "安装型虚拟机创建完成")
+		healthy := err == nil && installerVMRunning(statusOutput)
+		if healthy && running {
+			updateProgress(100, "虚拟机已运行，请打开控制台确认引导并完成系统安装")
 			global.APP_LOG.Info("Proxmox安装型虚拟机创建成功",
 				zap.Int("vmid", vmid),
 				zap.String("imageURL", utils.TruncateString(imageURL, 100)),
 				zap.String("isoPath", "/var/lib/vz/template/iso/"+isoFileName))
 			return nil
 		}
+		running = healthy
 		waitFor := min(time.Until(guestBootDeadline), checkInterval)
 		if waitFor <= 0 {
 			break
@@ -239,6 +268,79 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		return fmt.Errorf("等待安装型虚拟机 %d 启动超时（最后状态查询失败: %v）", vmid, lastStatusErr)
 	}
 	return fmt.Errorf("等待安装型虚拟机 %d 启动超时（最后状态: %s）", vmid, lastStatus)
+}
+
+type androidVideoMode struct {
+	digest string
+	mode   string
+}
+
+func androidInstallerVideo(imageURL string) (androidVideoMode, bool) {
+	const upstream = "https://sourceforge.net/projects/android-x86/files/Release%20"
+	switch strings.TrimSuffix(strings.SplitN(imageURL, "?", 2)[0], "/download") {
+	case upstream + "8.1/android-x86_64-8.1-r6.iso":
+		return androidVideoMode{"f9f374d3c09fa3f28d9f7902df21a9226839fbc7acf2b099c58059cb63d129d6", "788"}, true
+	case upstream + "9.0/android-x86_64-9.0-r2.iso":
+		// 16-bit VESA on Pie produces a cropped, discolored framebuffer.
+		return androidVideoMode{"f7eb8fc56f29ad5432335dc054183acf086c539f3990f0b6e9ff58bd6df4604e", "0x343"}, true
+	}
+	return androidVideoMode{}, false
+}
+
+// Only the new live entry uses software rendering and boots a single CPU.
+// The VM's allocated resources and the upstream installation path stay intact.
+// xorriso is optional. Never install host packages or modify the original ISO.
+func (v androidVideoMode) prepareMenu(source, dest string) string {
+	return "set -eu\nsrc=" + shellSingleQuote(source) + "\ndst=" + shellSingleQuote(dest) + "\nexpected=" + shellSingleQuote(v.digest) + "\nmode=" + shellSingleQuote(v.mode) + `
+command -v xorriso >/dev/null 2>&1 || exit 0
+actual=$(sha256sum < "$src")
+[ "${actual%% *}" = "$expected" ] || exit 0
+if [ -s "$dst" ] && [ -s "$dst.sha256" ]; then
+  cached=$(sha256sum < "$dst")
+  if [ "$cached" = "$(cat "$dst.sha256")" ]; then echo ready; exit 0; fi
+fi
+work=$(mktemp -d "${dst}.build.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+xorriso -osirrox on -indev "$src" -extract /isolinux/isolinux.cfg "$work/in" >"$work/log" 2>&1
+grep -qx 'label livem' "$work/in"
+awk -v mode="$mode" '/^label livem$/ {
+  print "label ocvvesa"
+  print "    menu label Live CD - Compatibility graphics (VESA)"
+  print "    kernel /kernel"
+  print "    append initrd=/initrd.img root=/dev/ram0 quiet SRC= DATA= nomodeset vga=" mode " xforcevesa HWACCEL=0 maxcpus=1"
+  print ""
+} { print }' "$work/in" >"$work/new"
+xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/new" /isolinux/isolinux.cfg -boot_image any replay >"$work/log" 2>&1
+test -s "$work/live.iso"
+sha256sum < "$work/live.iso" > "$work/digest"
+mv -f -- "$work/live.iso" "$dst"
+mv -f -- "$work/digest" "$dst.sha256"
+echo ready
+`
+}
+
+func (p *ProxmoxProvider) installerGuestBootTimeout(override int) time.Duration {
+	defaults := utils.DefaultImageLifecycleTimeouts("proxmox", "vm")
+	return utils.ResolveImageLifecycleTimeout(override, p.waitScale(defaults.GuestBoot))
+}
+
+func installerVMRunning(output string) bool {
+	running := false
+	for _, line := range strings.Split(output, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "status":
+			running = strings.TrimSpace(value) == "running"
+		case "qmpstatus":
+			if strings.TrimSpace(value) != "running" {
+				return false
+			}
+		}
+	}
+	return running
 }
 
 const (

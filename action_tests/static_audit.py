@@ -79,6 +79,9 @@ def normalize_path(path: str) -> str:
 def scan_routes(root: Path) -> list[Endpoint]:
     routes: list[Endpoint] = []
     for path in iter_text_files(root, "server/service/router/**/*.go", "server/api/**/*.go"):
+        # A gin engine created by a unit test does not register production APIs.
+        if path.name.endswith("_test.go"):
+            continue
         for idx, line in enumerate(path.read_text(errors="ignore").splitlines(), 1):
             for match in ROUTE_RE.finditer(line):
                 routes.append(Endpoint(match.group(1), match.group(2) or "/", rel(path, root), idx))
@@ -233,7 +236,11 @@ def route_coverage(routes: list[Endpoint], tested_paths: set[str]) -> tuple[int,
     covered = 0
     uncovered: list[Endpoint] = []
     for route in routes:
-        normalized = normalize_path(route.path)
+        # SetupRouter registers /v1/... relative to ApiGroup("/api").
+        raw = route.path
+        if route.file.endswith("/router/setup.go") and raw.startswith("/v1/"):
+            raw = "/api" + raw
+        normalized = normalize_path(raw)
         if normalized in {"/", ""}:
             continue
         matched = any(path == normalized or path.endswith(normalized) for path in tested_norm)

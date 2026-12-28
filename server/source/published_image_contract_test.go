@@ -13,6 +13,8 @@ import (
 	"oneclickvirt/global"
 	"oneclickvirt/model/system"
 
+	mysqlDriver "github.com/go-sql-driver/mysql"
+	"gorm.io/driver/mysql"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -518,6 +520,7 @@ func TestContainerBootNoticesSurviveCatalogueSelection(t *testing.T) {
 		{"lxc_amd64_images", "centos", "centos_7_7_x86_64_cloud.tar.xz", 2},
 		{"lxc_arm_images", "centos", "centos_7_7_arm64_cloud.tar.xz", 2},
 		{"lxd_images", "oracle", "oracle_7_7_amd64_default.zip", 1},
+		{"lxd_images", "oracle", "oracle_7_7_arm64_default.zip", 1},
 	} {
 		base := "https://github.com/oneclickvirt/" + tc.repo + "/releases/download/" + tc.tag + "/"
 		url := base + tc.file
@@ -529,6 +532,116 @@ func TestContainerBootNoticesSurviveCatalogueSelection(t *testing.T) {
 			if image.URL != url || image.BootWarning() != "requires_cgroup_v1" {
 				t.Errorf("missing selected archive or warning: %+v", image)
 			}
+		}
+	}
+}
+
+func TestRepairUneditedVirtIOAndOracleSeeds(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "repair.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	checkUneditedVirtIOAndOracleSeeds(t, db)
+}
+
+func TestLiveUneditedVirtIOAndOracleSeeds(t *testing.T) {
+	if os.Getenv("OCV_TEST_DB_NAME") != "ocv_softdelete_integration" || os.Getenv("OCV_TEST_DB_ADDR") == "" || os.Getenv("OCV_TEST_DB_PASSWORD") == "" {
+		t.Skip("requires the disposable database compatibility runner")
+	}
+	cfg := mysqlDriver.NewConfig()
+	cfg.Net, cfg.Addr, cfg.DBName = "tcp", os.Getenv("OCV_TEST_DB_ADDR"), os.Getenv("OCV_TEST_DB_NAME")
+	cfg.User, cfg.Passwd, cfg.ParseTime = "oneclickvirt", os.Getenv("OCV_TEST_DB_PASSWORD"), true
+	db, err := gorm.Open(mysql.Open(cfg.FormatDSN()), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if db.Migrator().HasTable(&system.SystemImage{}) {
+		t.Fatal("expected a clean disposable image database")
+	}
+	checkUneditedVirtIOAndOracleSeeds(t, db)
+}
+
+func checkUneditedVirtIOAndOracleSeeds(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	old := legacyVirtIOURLs()
+	if len(old) != 14 {
+		t.Fatalf("expected 14 VirtIO directories to repair, got %d", len(old))
+	}
+	desired := buildDesiredSystemImages(mergeDefaultImageURLs([]string{
+		oracle7Arm64LXDURL, legacyWindowsVirtIODirectory + "virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
+	}))
+	var rows []system.SystemImage
+	owner := uint(123)
+	var windows int
+	for _, item := range desired {
+		initial := item
+		switch {
+		case item.URL == oracle7Arm64LXDURL:
+			initial.InstanceInitTimeoutSeconds = 0
+		case strings.HasPrefix(item.URL, windowsVirtIODirectory):
+			initial.URL = legacyWindowsVirtIODirectory + strings.TrimPrefix(item.URL, windowsVirtIODirectory)
+			windows++
+		case strings.HasPrefix(item.URL, legacyWindowsVirtIODirectory):
+			t.Fatal("a cached feed introduced a broken URL")
+		default:
+			continue
+		}
+		initial.Size, initial.Checksum = 57, "preserved"
+		custom, edited, renamed := initial, initial, initial
+		custom.CreatedBy = &owner
+		edited.CreatedAt, edited.UpdatedAt = time.Unix(100, 0), time.Unix(101, 0)
+		renamed.Name += "-local"
+		rows = append(rows, initial, custom, edited, renamed)
+	}
+	if windows != 14 || len(rows) != 60 {
+		t.Fatalf("unexpected selection %d/%d", windows, len(rows))
+	}
+	for _, item := range rows {
+		if item.URL == oracle7Arm64LXDURL {
+			item.InstanceInitTimeoutSeconds = 487
+			rows = append(rows, item)
+			break
+		}
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := repairSeededImageURLs(db, desired); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []system.SystemImage
+	if err := db.Order("id").Find(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(rows) {
+		t.Fatalf("record count changed to %d", len(got))
+	}
+	for i, want := range rows {
+		if i%4 == 0 && i < 60 {
+			if want.URL == oracle7Arm64LXDURL {
+				want.InstanceInitTimeoutSeconds = 360
+			} else {
+				want.URL = old[want.URL]
+			}
+		}
+		img := got[i]
+		if img.UUID != want.UUID || img.URL != want.URL || img.InstanceInitTimeoutSeconds != want.InstanceInitTimeoutSeconds || img.Size != want.Size || img.Checksum != want.Checksum || !img.UpdatedAt.Equal(want.UpdatedAt) {
+			t.Errorf("wrong migration at %d: %s init %d (expected %s init %d)", i, img.URL, img.InstanceInitTimeoutSeconds, want.URL, want.InstanceInitTimeoutSeconds)
 		}
 	}
 }

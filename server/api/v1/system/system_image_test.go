@@ -278,6 +278,7 @@ func TestBootWarningMatchesOnlyTestedContainerArchives(t *testing.T) {
 		{"incus", "x86_64", "centos_7_7_x86_64_cloud.zip"},
 		{"incus", "amd64", "centos_7_7_x86_64_default.zip"},
 		{"lxd", "amd64", "oracle_7_7_amd64_default.zip"},
+		{"lxd", "aarch64", "oracle_7_7_arm64_default.zip"},
 	} {
 		img := systemModel.SystemImage{ProviderType: tc.provider, InstanceType: "container", Architecture: tc.arch,
 			Description: "operator note", URL: base + tc.file + "?download=1#fragment"}
@@ -317,6 +318,7 @@ func TestBootWarningMatchesOnlyTestedContainerArchives(t *testing.T) {
 		{"incus", "arm64", "centos_7_7_arm64_default.zip"},
 		{"lxd", "amd64", "oracle_7_7_amd64_cloud.zip"},
 		{"lxd", "arm64", "oracle_8_8_arm64_default.zip"},
+		{"lxd", "arm64", "oracle_7_7_arm64_cloud.zip"},
 	} {
 		img := systemModel.SystemImage{ProviderType: tc.provider, InstanceType: "container", Architecture: tc.arch, URL: base + tc.file}
 		if img.BootWarning() != "" {

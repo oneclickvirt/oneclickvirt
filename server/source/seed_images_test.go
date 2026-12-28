@@ -166,7 +166,7 @@ func TestParseInstallerImageURLs(t *testing.T) {
 		osVersion    string
 	}{
 		{
-			url:          "https://download.testip.xyz/Windows-VirtIO/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
+			url:          "https://download.testip.xyz/windows-virtio/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
 			providerType: "proxmox",
 			instanceType: "vm",
 			osType:       "windows",
@@ -281,7 +281,7 @@ func TestDefaultImageURLsIncludeDockerRuntimeRefs(t *testing.T) {
 		seen[url] = true
 	}
 	for _, want := range []string{
-		"https://download.testip.xyz/Windows-VirtIO/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
+		"https://download.testip.xyz/windows-virtio/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
 		"https://github.com/oneclickvirt/macos/releases/download/images/sonoma.iso.7z",
 		"https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download",
 		"https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS15/Gapps/Generic/Bliss-v15.9.2-x86_64-OFFICIAL-gapps-20241012.iso/download",
@@ -326,7 +326,7 @@ func TestMergeDefaultImageURLsBackfillsNewBuiltInTypes(t *testing.T) {
 		"docker://budtmo/docker-android:emulator_14.0",
 		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://dockurr/macos:15",
-		"https://download.testip.xyz/Windows-VirtIO/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
+		"https://download.testip.xyz/windows-virtio/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
 	} {
 		if !seen[want] {
 			t.Fatalf("merged default image URL %q not found", want)

@@ -114,6 +114,8 @@ func (s SystemImage) requiresLegacyCgroup(archive string) bool {
 	switch archive {
 	case "centos_7_7_x86_64_cloud.zip", "centos_7_7_x86_64_default.zip":
 		return s.ProviderType == "incus" && amd64
+	case "oracle_7_7_arm64_default.zip":
+		return s.ProviderType == "lxd" && arm64
 	case "oracle_7_7_amd64_default.zip":
 		return s.ProviderType == "lxd" && amd64
 	}

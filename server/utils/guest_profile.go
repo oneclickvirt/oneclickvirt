@@ -176,7 +176,7 @@ func ValidateGuestProfile(profile GuestProfile, caps HostCapabilities, memoryMB,
 		return "宿主未提供可读写的 /dev/kvm"
 	}
 	if profile.NeedBinder && caps.Architecture != "" && !caps.BinderLinux {
-		return "宿主未启用 binder_linux"
+		return "宿主缺少可用的 binder_linux 或 binderfs，无法隔离 Android 实例设备"
 	}
 	if profile.NeedPrivileged && caps.Architecture != "" && !caps.PrivilegedContainers {
 		return "宿主不允许特权容器"

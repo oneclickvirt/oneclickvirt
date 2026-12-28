@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"oneclickvirt/provider"
 )
@@ -212,7 +213,7 @@ esac`,
 			t.Fatal(err)
 		}
 	}
-	cmd := exec.Command("sh", "-c", redroidViewerEntrypoint)
+	cmd := exec.Command("sh", "-c", redroidViewerEntrypoint(0))
 	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TRACE="+filepath.Join(dir, "trace"))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
@@ -290,7 +291,7 @@ func TestDockurrMacOSNestedKVMUsesSingleGuestCPUAndInvariantTSC(t *testing.T) {
 }
 
 func TestDockurrMacOSHostCPUProbeRequiresInvTSC(t *testing.T) {
-	probe := dockerMacOSHostCPUProbeScript()
+	probe := dockerVirtualizationProbeScript()
 	for _, feature := range []string{"grep -qw invtsc /proc/cpuinfo", "grep -qw xsaves /proc/cpuinfo"} {
 		if !strings.Contains(probe, feature) {
 			t.Fatalf("macOS CPU probe does not check exact feature %q: %s", feature, probe)
@@ -326,7 +327,7 @@ func TestDockurrWindowsSelectedVersionReachesTheGuest(t *testing.T) {
 		t.Fatalf("WDS launch unexpectedly received a Dockurr-only VERSION: %q", flags)
 	}
 	volume := dockurrWindowsDataVolumeName(config.Name)
-	command = dockerDockurrWindowsRunCommand("docker", config, image, " --label test=one", 33896, 40041, volume)
+	command = dockerDockurrWindowsRunCommand("docker", config, image, " --label test=one", 33896, 40041, volume, 0)
 	for _, want := range []string{"'VERSION=10l'", "'dockurr/windows:latest'", "0.0.0.0:33896:3389/tcp", "127.0.0.1:40041:8006/tcp", "'" + volume + "':/storage", "oneclickvirt.web-console=dockurr-windows", "CPU_CORES=4", "RAM_SIZE=8g", "DISK_SIZE=64g"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("missing %q in Dockurr run command %s", want, command)
@@ -335,8 +336,61 @@ func TestDockurrWindowsSelectedVersionReachesTheGuest(t *testing.T) {
 	if strings.Contains(command, "/sbin/init") || strings.Contains(command, "--privileged") {
 		t.Fatalf("Dockurr Windows was launched using the legacy WDS command: %s", command)
 	}
-	command = dockerDockurrWindowsRunCommand("docker", config, image, "", 0, 40041, volume)
+	command = dockerDockurrWindowsRunCommand("docker", config, image, "", 0, 40041, volume, 0)
 	if strings.Contains(command, ":3389/") || !strings.Contains(command, "127.0.0.1:40041:8006/tcp") {
 		t.Fatalf("unexpected port exposure without an RDP mapping: %s", command)
+	}
+}
+
+func TestViewerADBWaitUsesGuestBootOverride(t *testing.T) {
+	for _, tc := range []struct {
+		seconds int
+		want    string
+	}{
+		{0, "timeout 180 "}, {467, "timeout 467 "}, {-1, "timeout 180 "}, {172801, "timeout 180 "},
+	} {
+		if cmd := redroidViewerEntrypoint(tc.seconds); !strings.HasPrefix(cmd, tc.want) || !strings.HasSuffix(cmd, "exec npm start") {
+			t.Fatalf("unexpected ADB wait: %s", cmd)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "adb"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "-c", redroidViewerEntrypoint(1))
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "ADB unavailable after 1 seconds") {
+		t.Fatalf("offline viewer reported success: %v %s", err, out)
+	}
+}
+
+func TestDockurrFirmwareWatchdogOnlyWrapsKnownBootScript(t *testing.T) {
+	const known = `["/usr/bin/tini","-s","/run/entry.sh"]` + "\n"
+	for _, tc := range []struct {
+		probe    string
+		override int
+		want     time.Duration
+	}{
+		{known + "0 1 1", 0, 0}, {known + "1 0 0", 0, 5 * time.Minute},
+		{known + "0 0 0", 822, 822 * time.Second}, {known + "1 0 0", 172801, 5 * time.Minute},
+		{"other\n1 1 0", 120, 0}, {"", 120, 0},
+	} {
+		if got := dockurrWindowsBootWatchdog(tc.probe, tc.override); got != tc.want {
+			t.Fatalf("%q watchdog = %v", tc.probe, got)
+		}
+	}
+	for _, tc := range []struct{ source, want string }{{"30", "300"}, {"75", "75"}} {
+		path := filepath.Join(t.TempDir(), "entry.sh")
+		script := "#!/bin/bash\nwaitForBoot() { echo \"$1 $2\"; }\npid=19\nwaitForBoot \"$pid\" " + tc.source + " &\nwait\n"
+		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", "-ec", strings.ReplaceAll(dockurrWindowsEntrypoint(5*time.Minute), "/run/entry.sh", shellSingleQuote(path)))
+		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "19 "+tc.want {
+			t.Fatalf("watchdog output %q: %v", out, err)
+		}
+		if original, err := os.ReadFile(path); err != nil || string(original) != script {
+			t.Fatal("upstream entrypoint changed")
+		}
 	}
 }

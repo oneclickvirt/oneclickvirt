@@ -296,12 +296,35 @@ func systemImageURLFamily(imageURL string) string {
 	}
 }
 
+const (
+	oracle7Arm64LXDURL           = "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/oracle_7_7_arm64_default.zip"
+	oracle7Arm64InitSeconds      = 360
+	windowsVirtIODirectory       = "https://download.testip.xyz/windows-virtio/"
+	legacyWindowsVirtIODirectory = "https://download.testip.xyz/Windows-VirtIO/"
+)
+
+// Older feeds can be cached beyond a release. Match only the built-in files
+// so an operator's other hosts and case-sensitive filenames remain intact.
+func legacyVirtIOURLs() map[string]string {
+	urls := make(map[string]string)
+	for _, current := range getDefaultImageURLs() {
+		if file, ok := strings.CutPrefix(current, windowsVirtIODirectory); ok {
+			urls[legacyWindowsVirtIODirectory+file] = current
+		}
+	}
+	return urls
+}
+
 func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 	importedImages := make(map[string]bool)
 	desiredKeys := make(map[string]bool)
 	desiredImages := make([]system.SystemImage, 0, len(sortedURLs))
 
+	legacy := legacyVirtIOURLs()
 	for _, imageURL := range prioritizeCloudImages(sortedURLs) {
+		if current, ok := legacy[imageURL]; ok {
+			imageURL = current
+		}
 		imageInfo := parseImageURL(imageURL)
 		if imageInfo == nil {
 			continue
@@ -376,8 +399,8 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 		// The published LXD Oracle 7 ARM64 archive takes longer to initialize
 		// on the legacy storage pool. Match the exact asset, as in the hosted
 		// compatibility test. Never overwrite an existing administrator setting.
-		if imageURL == "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/oracle_7_7_arm64_default.zip" {
-			baseImage.InstanceInitTimeoutSeconds = 360
+		if imageURL == oracle7Arm64LXDURL {
+			baseImage.InstanceInitTimeoutSeconds = oracle7Arm64InitSeconds
 		}
 		if appendSystemImageIfNew(&desiredImages, desiredKeys, baseImage) {
 			importedImages[baseImageKey] = true

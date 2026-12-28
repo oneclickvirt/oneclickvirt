@@ -303,7 +303,15 @@ func (d *DockerProvider) createDockurrWindowsRuntime(config provider.InstanceCon
 		return err
 	}
 	defer release()
-	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort, webPort, volumeName)
+	// Older Dockurr builds terminate QEMU after 30 seconds even while
+	// nested UEFI is still starting. Only wrap the known tini entrypoint.
+	var watchdog time.Duration
+	probe := fmt.Sprintf("%s image inspect --format '{{json .Config.Entrypoint}}' %s; %s",
+		d.runtime.CLI, shellSingleQuote(image.Image), dockerVirtualizationProbeScript())
+	if result, err := d.sshClient.ExecuteWithTimeout(probe, 10*time.Second); err == nil {
+		watchdog = dockurrWindowsBootWatchdog(result, config.GuestBootTimeoutSeconds)
+	}
+	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort, webPort, volumeName, watchdog)
 	updateProgress(75, "启动 Dockurr Windows 与受控浏览器控制台...")
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
@@ -323,7 +331,34 @@ func dockurrWindowsDataVolumeName(instanceName string) string {
 	return name
 }
 
-func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort, webPort int, volumeName string) string {
+func dockurrWindowsBootWatchdog(probe string, override int) time.Duration {
+	entrypoint, features, ok := strings.Cut(strings.TrimSpace(probe), "\n")
+	fields := strings.Fields(features)
+	if !ok || strings.TrimSpace(entrypoint) != `["/usr/bin/tini","-s","/run/entry.sh"]` || len(fields) != 3 {
+		return 0
+	}
+	if fields[0] != "1" && !utils.ValidImageLifecycleTimeout(override) {
+		return 0
+	}
+	return utils.ResolveImageLifecycleTimeout(override, 5*time.Minute)
+}
+
+// QEMU_TIMEOUT controls shutdown, not the firmware watchdog. Change only
+// the exact upstream watchdog invocation in memory. If upstream changes
+// the script, execute its original entrypoint without rewriting any files.
+func dockurrWindowsEntrypoint(watchdog time.Duration) string {
+	return fmt.Sprintf(`entry=/run/entry.sh
+if ! grep -Fqx 'waitForBoot "$pid" 30 &' "$entry"; then exec "$entry"; fi
+script=$(sed 's/^waitForBoot "\$pid" 30 &$/waitForBoot "$pid" %d \&/' "$entry")
+exec /bin/bash -c "$script" "$entry"`, int(watchdog.Seconds()))
+}
+
+func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort, webPort int, volumeName string, watchdog time.Duration) string {
+	runtime := shellSingleQuote(image.Image)
+	if watchdog > 0 {
+		networkFlags += " --entrypoint /usr/bin/tini"
+		runtime += " -s -- /bin/bash -ec " + shellSingleQuote(dockurrWindowsEntrypoint(watchdog))
+	}
 	rdp := ""
 	if rdpPort > 0 {
 		rdp = " -p " + shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:3389/tcp", rdpPort))
@@ -338,7 +373,7 @@ func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, 
 		rdp,
 		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8006/tcp", webPort)),
 		shellSingleQuote(volumeName),
-		shellSingleQuote(image.Image))
+		runtime)
 }
 
 func dockerWindowsRuntimeRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort int) string {
@@ -421,7 +456,8 @@ func dockerBinderMountPath(instanceName string) string {
 const binderfsPrepareScript = `#!/bin/sh
 set -eu
 base=/var/lib/oneclickvirt/binderfs
-test -d /sys/module/binder_linux || modprobe binder_linux
+grep -qw binder /proc/filesystems || modprobe binder_linux
+grep -qw binder /proc/filesystems || { echo 'ReDroid requires CONFIG_ANDROID_BINDERFS=y' >&2; exit 1; }
 mkdir -p "$base/mounts" "$base/instances"
 for marker in "$base"/instances/*; do
     [ -f "$marker" ] || continue
@@ -563,15 +599,23 @@ func androidWebContainerName(instanceName string) string {
 // Start the device tracker only once ADB has a single connected device.
 // Racing the first adb connect with npm's discovery can start two scrcpy
 // servers for the same device, both trying to bind the same port.
-const redroidViewerEntrypoint = `for n in $(seq 1 90); do
+func redroidViewerEntrypoint(override int) string {
+	// Bound the ADB calls as well as the sleeps. Keep the long-lived viewer
+	// outside the timeout so it can stay connected after a successful boot.
+	budget := utils.ResolveImageLifecycleTimeout(override, 3*time.Minute)
+	const waitForADB = `while :; do
   adb connect 127.0.0.1:5555 >/dev/null 2>&1
   if adb -s 127.0.0.1:5555 get-state 2>/dev/null | grep -qx device; then
-    exec npm start
+    exit 0
   fi
   sleep 2
-done
-echo "ReDroid ADB unavailable after 90 attempts" >&2
-exit 1`
+done`
+	return fmt.Sprintf(`timeout %d sh -c %s || {
+  echo "ReDroid ADB unavailable after %d seconds" >&2
+  exit 1
+}
+exec npm start`, int(budget.Seconds()), shellSingleQuote(waitForADB), int(budget.Seconds()))
+}
 
 func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, adbPort, webPort int) error {
 	if strings.EqualFold(strings.TrimSpace(config.Metadata["disable_web_console"]), "true") {
@@ -599,7 +643,7 @@ func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, 
 		parentLabel,
 		shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken),
 		shellSingleQuote(webImage),
-		shellSingleQuote(redroidViewerEntrypoint),
+		shellSingleQuote(redroidViewerEntrypoint(config.GuestBootTimeoutSeconds)),
 	)
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
@@ -855,7 +899,7 @@ func (d *DockerProvider) createDockerMacOSRuntime(config provider.InstanceConfig
 // but expose one vCPU to the macOS guest on virtualized hosts. QEMU's invariant
 // TSC flag is enabled only when the host reports a stable TSC.
 func (d *DockerProvider) detectDockerMacOSHostCPU() (nestedVirtualizedHost bool, invariantTSC bool, xsaves bool) {
-	probe := dockerMacOSHostCPUProbeScript()
+	probe := dockerVirtualizationProbeScript()
 	output, err := d.sshClient.ExecuteWithTimeout(probe, 10*time.Second)
 	if err != nil {
 		global.APP_LOG.Warn("探测 macOS 宿主虚拟化能力失败，保留请求的 guest CPU 配置", zap.Error(err))
@@ -868,7 +912,7 @@ func (d *DockerProvider) detectDockerMacOSHostCPU() (nestedVirtualizedHost bool,
 	return fields[0] == "1", fields[1] == "1", fields[2] == "1"
 }
 
-func dockerMacOSHostCPUProbeScript() string {
+func dockerVirtualizationProbeScript() string {
 	// Linux's constant_tsc flag is not enough to prove that KVM will expose
 	// QEMU's invtsc CPUID bit. Nested KVM hosts can report constant_tsc while
 	// still rejecting +invtsc. Check both exact CPU features before forwarding.

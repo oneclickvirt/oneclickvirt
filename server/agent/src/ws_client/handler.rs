@@ -27,6 +27,20 @@ struct ConnectionLimits {
     shell: Arc<Semaphore>,
 }
 
+// A kernel can provide binder_linux without the binder filesystem. ReDroid
+// needs a separate set of binder devices per guest, never the host's devices.
+fn binderfs_available(registered: bool, loaded: bool, loadable: bool, config: &str) -> bool {
+    registered
+        || (!loaded
+            && loadable
+            && !config.lines().any(|line| {
+                matches!(
+                    line,
+                    "# CONFIG_ANDROID_BINDERFS is not set" | "CONFIG_ANDROID_BINDERFS=n"
+                )
+            }))
+}
+
 fn detect_host_capabilities() -> serde_json::Value {
     let architecture = match std::env::consts::ARCH {
         "x86_64" => "amd64",
@@ -44,15 +58,23 @@ fn detect_host_capabilities() -> serde_json::Value {
         .write(true)
         .open("/dev/kvm")
         .is_ok();
-    let binder_linux = std::path::Path::new("/sys/module/binder_linux").exists()
-        || std::path::Path::new("/sys/module/binder").exists()
-        || std::fs::read_to_string("/proc/filesystems")
-            .is_ok_and(|s| s.split_whitespace().any(|v| v == "binder"))
-        || (unsafe { libc::geteuid() } == 0
-            && std::process::Command::new("modprobe")
-                .args(["-n", "binder_linux"])
-                .output()
-                .is_ok_and(|out| out.status.success()));
+    let binder_loaded = std::path::Path::new("/sys/module/binder_linux").exists()
+        || std::path::Path::new("/sys/module/binder").exists();
+    let registered = std::fs::read_to_string("/proc/filesystems")
+        .is_ok_and(|s| s.split_whitespace().any(|v| v == "binder"));
+    let loadable = !registered
+        && !binder_loaded
+        && unsafe { libc::geteuid() } == 0
+        && std::process::Command::new("modprobe")
+            .args(["-n", "binder_linux"])
+            .output()
+            .is_ok_and(|out| out.status.success());
+    let config = if loadable {
+        std::fs::read_to_string(format!("/boot/config-{kernel_version}")).unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let binder_linux = binderfs_available(registered, binder_loaded, loadable, &config);
     let ashmem_linux = std::path::Path::new("/sys/module/ashmem_linux").exists()
         || std::path::Path::new("/sys/module/ashmem").exists();
     let privileged_containers = unsafe { libc::geteuid() } == 0;
@@ -116,6 +138,7 @@ fn detect_host_capabilities() -> serde_json::Value {
         "kernelVersion": kernel_version,
         "kvmReadableWritable": kvm_readable_writable,
         "binderLinux": binder_linux,
+        "binderFS": binder_linux,
         "ashmemLinux": ashmem_linux,
         "privilegedContainers": privileged_containers,
         "seccompUnconfined": seccomp_unconfined,
@@ -939,6 +962,22 @@ async fn dispatch_api_request(
 mod lifecycle_tests {
     use super::*;
     use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
+
+    #[test]
+    fn binder_requires_per_guest_filesystem() {
+        let disabled = "# CONFIG_ANDROID_BINDERFS is not set\n";
+        assert!(!binderfs_available(false, false, true, disabled));
+        assert!(!binderfs_available(false, true, true, ""));
+        assert!(!binderfs_available(false, false, false, ""));
+        assert!(binderfs_available(
+            false,
+            false,
+            true,
+            "CONFIG_ANDROID_BINDERFS=y"
+        ));
+        assert!(binderfs_available(false, false, true, ""));
+        assert!(binderfs_available(true, true, false, disabled));
+    }
 
     #[test]
     fn domain_proxy_routes_use_typed_websocket_api() {

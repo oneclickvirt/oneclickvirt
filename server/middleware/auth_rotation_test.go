@@ -12,6 +12,7 @@ import (
 	authModel "oneclickvirt/model/auth"
 	"oneclickvirt/model/permission"
 	userModel "oneclickvirt/model/user"
+	authService "oneclickvirt/service/auth"
 	"oneclickvirt/service/cache"
 	"oneclickvirt/utils"
 
@@ -79,6 +80,60 @@ func TestPasswordRotationSameSecondTokens(t *testing.T) {
 					t.Fatalf("HTTP %d, want %d: %s", response.Code, tc.want, response.Body.String())
 				}
 			})
+		}
+	}
+}
+
+func TestAdminTokenRouteScopesApplyToBothAuthGates(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "scopes.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldLog := global.GetDB(), global.APP_LOG
+	global.SetDB(db)
+	global.APP_LOG = zap.NewNop()
+	t.Cleanup(func() {
+		global.SetDB(oldDB)
+		global.APP_LOG = oldLog
+		conn, _ := db.DB()
+		conn.Close()
+	})
+	if err := db.AutoMigrate(&userModel.User{}, &authModel.ApiToken{}); err != nil {
+		t.Fatal(err)
+	}
+	u := userModel.User{Username: "scope-admin", UserType: "admin", Password: "unused", Status: 1}
+	if err := db.Create(&u).Error; err != nil {
+		t.Fatal(err)
+	}
+	var service authService.ApiTokenService
+	token, err := service.CreateToken(u.ID, u.Username, u.UserType, authModel.ApiTokenCreateRequest{
+		Name: "test", Scopes: []string{"GET /api/v1/admin/allowed"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, gate := range []gin.HandlerFunc{RequireNormalAdmin(), RequireSuperAdmin()} {
+		engine := gin.New()
+		engine.Use(gate)
+		ok := func(c *gin.Context) { c.Status(http.StatusNoContent) }
+		engine.GET("/api/v1/admin/allowed", ok)
+		engine.POST("/api/v1/admin/allowed", ok)
+		engine.GET("/api/v1/admin/other", ok)
+		for _, tc := range []struct {
+			method, path string
+			want         int
+		}{
+			{"GET", "allowed", http.StatusNoContent},
+			{"POST", "allowed", http.StatusForbidden},
+			{"GET", "other", http.StatusForbidden},
+		} {
+			req := httptest.NewRequest(tc.method, "/api/v1/admin/"+tc.path, nil)
+			req.Header.Set("Authorization", "Bearer "+token.Token)
+			res := httptest.NewRecorder()
+			engine.ServeHTTP(res, req)
+			if res.Code != tc.want {
+				t.Errorf("%s %s: got %d, want %d", tc.method, tc.path, res.Code, tc.want)
+			}
 		}
 	}
 }

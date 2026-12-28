@@ -59,8 +59,21 @@ func TestAgentCapabilityFallbackAndConcurrentUpdate(t *testing.T) {
 		}
 	}
 	now := time.Now()
-	caps := AgentCapabilities([]byte(`{"architecture":"aarch64","kernelVersion":"6.1","observedAt":"1","kvmReadableWritable":false,"privilegedContainers":false,"binderLinux":true,"seccompUnconfined":true,"availableDiskMB":51200,"totalMemoryMB":8192,"totalCpuCores":4}`), now)
+	frame := `{"architecture":"aarch64","kernelVersion":"6.1","observedAt":"1","kvmReadableWritable":false,"privilegedContainers":false,"binderLinux":true,"seccompUnconfined":true,"availableDiskMB":51200,"totalMemoryMB":8192,"totalCpuCores":4}`
+	if AgentCapabilities([]byte(frame), now) != "" {
+		t.Fatal("legacy module-only binder capability must trigger the remote probe")
+	}
 	var got utils.HostCapabilities
+	withFS := func(value string) string {
+		return AgentCapabilities([]byte(strings.Replace(frame, `"binderLinux":true`, `"binderLinux":true,"binderFS":`+value, 1)), now)
+	}
+	if json.Unmarshal([]byte(withFS("false")), &got) != nil || got.BinderLinux {
+		t.Fatal("a module without binderfs cannot host isolated Android devices")
+	}
+	caps := withFS("true")
+	if json.Unmarshal([]byte(caps), &got) != nil || !got.BinderLinux {
+		t.Fatal("binderfs-capable agent rejected")
+	}
 	if json.Unmarshal([]byte(caps), &got) != nil || got.Architecture != "arm64" || got.Source != "agent" || got.ObservedAt != now.UTC().Format(time.RFC3339Nano) {
 		t.Fatalf("bad normalization: %s", caps)
 	}
