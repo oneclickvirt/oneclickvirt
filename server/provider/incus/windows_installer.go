@@ -118,14 +118,10 @@ func (i *IncusProvider) createWindowsInstallerVM(ctx context.Context, config pro
 	}
 
 	updateProgress(68, "启动Windows安装型虚拟机...")
-	bootCtx := ctx
-	guestBootTimeout := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, 60*time.Second)
-	if utils.ValidImageLifecycleTimeout(config.GuestBootTimeoutSeconds) {
-		var cancelBoot context.CancelFunc
-		bootCtx, cancelBoot = context.WithTimeout(ctx, guestBootTimeout)
-		defer cancelBoot()
-	}
-	if err := i.sshStartInstanceWithBudget(bootCtx, config.Name, config.GuestBootTimeoutSeconds); err != nil {
+	guestBootTimeout := time.Duration(incusExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)) * time.Second
+	bootCtx, cancelBoot := context.WithTimeout(ctx, guestBootTimeout)
+	defer cancelBoot()
+	if err := i.sshStartInstanceWithBudget(bootCtx, config.Name, int(guestBootTimeout.Seconds())); err != nil {
 		return fmt.Errorf("启动Windows安装型虚拟机失败: %w", err)
 	}
 	if err := utils.WaitForGuestProbe(bootCtx, i.sshClient, incusInstanceStatusCommand(config.Name), "running", guestBootTimeout); err != nil {

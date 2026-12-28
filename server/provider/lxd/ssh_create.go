@@ -242,13 +242,10 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 
 	updateProgress(55, "启动实例...")
 	// 启动实例
-	bootCtx := ctx
-	if utils.ValidImageLifecycleTimeout(config.GuestBootTimeoutSeconds) {
-		var cancelBoot context.CancelFunc
-		bootCtx, cancelBoot = context.WithTimeout(ctx, time.Duration(config.GuestBootTimeoutSeconds)*time.Second)
-		defer cancelBoot()
-	}
-	err = l.sshStartInstanceWithBudget(bootCtx, config.Name, config.GuestBootTimeoutSeconds)
+	bootTimeoutSeconds := lxdExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)
+	bootCtx, cancelBoot := context.WithTimeout(ctx, time.Duration(bootTimeoutSeconds)*time.Second)
+	defer cancelBoot()
+	err = l.sshStartInstanceWithBudget(bootCtx, config.Name, bootTimeoutSeconds)
 	if err != nil {
 		return fmt.Errorf("failed to start instance [%s]: %w", l.formatImageContext(config, ""), err)
 	}

@@ -368,13 +368,10 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 	updateProgress(50, "启动实例...")
 	// 启动实例
 	time.Sleep(6 * time.Second)
-	bootCtx := ctx
-	if utils.ValidImageLifecycleTimeout(config.GuestBootTimeoutSeconds) {
-		var cancelBoot context.CancelFunc
-		bootCtx, cancelBoot = context.WithTimeout(ctx, time.Duration(config.GuestBootTimeoutSeconds)*time.Second)
-		defer cancelBoot()
-	}
-	err = i.sshStartInstanceWithBudget(bootCtx, config.Name, config.GuestBootTimeoutSeconds)
+	bootTimeoutSeconds := incusExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)
+	bootCtx, cancelBoot := context.WithTimeout(ctx, time.Duration(bootTimeoutSeconds)*time.Second)
+	defer cancelBoot()
+	err = i.sshStartInstanceWithBudget(bootCtx, config.Name, bootTimeoutSeconds)
 	if err != nil {
 		return fmt.Errorf("启动实例失败 [%s]: %w", i.formatImageContext(config, ""), err)
 	}
