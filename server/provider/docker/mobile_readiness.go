@@ -35,17 +35,49 @@ var emulatorConsole = mobileConsoleProbe{
 	label:    "Android Emulator",
 	execUser: "1300:1301",
 	script: `adb shell getprop sys.boot_completed || exit 1
-adb shell dumpsys window | grep -i mCurrentFocus | head -1
+windows=$(adb shell 'dumpsys window displays | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2') || exit 1
+case "$windows" in
+  *mCurrentFocus=*) printf '%s\n' "$windows" ;;
+  *) adb shell 'dumpsys window | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2' || exit 1 ;;
+esac
 wget -q -T 4 -O /dev/null http://127.0.0.1:6080/`,
-	ready: func(output string) bool {
-		boot, focus, ok := strings.Cut(strings.ToLower(output), "\n")
-		focus = strings.TrimSpace(focus)
-		return ok && strings.TrimSpace(boot) == "1" &&
-			strings.HasPrefix(focus, "mcurrentfocus=window{") &&
-			strings.Contains(focus, "launcher") && strings.Contains(focus, "/") &&
-			!strings.Contains(focus, "fallbackhome") && !strings.Contains(focus, "not responding") &&
-			!strings.Contains(focus, "application error")
-	},
+	ready: emulatorDesktopReady,
+}
+
+func emulatorDesktopReady(output string) bool {
+	boot, windows, ok := strings.Cut(strings.ToLower(output), "\n")
+	if !ok || strings.TrimSpace(boot) != "1" {
+		return false
+	}
+	var focus, app string
+	for _, line := range strings.Split(windows, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "mcurrentfocus="):
+			if focus != "" {
+				return false
+			}
+			focus = line
+		case strings.HasPrefix(line, "mfocusedapp=activityrecord{"):
+			app = line
+		}
+	}
+	if !strings.HasPrefix(focus, "mcurrentfocus=window{") {
+		return false
+	}
+	// Android 13 can leave its first-use fullscreen hint over a working
+	// launcher indefinitely. Never dismiss a dialog on behalf of the user.
+	fields := strings.Fields(focus)
+	if len(fields) == 3 && fields[1] == "u0" && fields[2] == "immersivemodeconfirmation}" {
+		record := strings.Fields(app)
+		if len(record) < 3 || record[1] != fields[1] {
+			return false
+		}
+		focus = record[2]
+	}
+	return strings.Contains(focus, "launcher") && strings.Contains(focus, "/") &&
+		!strings.Contains(focus, "fallbackhome") && !strings.Contains(focus, "not responding") &&
+		!strings.Contains(focus, "application error")
 }
 
 // iDroid only increments frames when the display changes. Its Web Panel
