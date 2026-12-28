@@ -373,6 +373,12 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 			UseCDN:       useCDN,
 			CreatedBy:    nil,
 		}
+		// The published LXD Oracle 7 ARM64 archive takes longer to initialize
+		// on the legacy storage pool. Match the exact asset, as in the hosted
+		// compatibility test. Never overwrite an existing administrator setting.
+		if imageURL == "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/oracle_7_7_arm64_default.zip" {
+			baseImage.InstanceInitTimeoutSeconds = 360
+		}
 		if appendSystemImageIfNew(&desiredImages, desiredKeys, baseImage) {
 			importedImages[baseImageKey] = true
 			if currentVariant == "cloud" {

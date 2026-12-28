@@ -42,6 +42,32 @@ func TestGetCreateTaskTimeout(t *testing.T) {
 	}
 }
 
+func TestGetCreateTaskTimeoutForImageWithLifecycleOverrides(t *testing.T) {
+	base := GetCreateTaskTimeoutForImage("lxd", "container", "linux", "")
+	if got, want := GetCreateTaskTimeoutForImageWithOverrides("lxd", "container", "linux", "", 0, 0, 0), 60*60+5*60+2*30+45*60; got != want {
+		t.Fatalf("default lifecycle budgets were not included in task timeout: got %d, want %d", got, want)
+	}
+	got := GetCreateTaskTimeoutForImageWithOverrides("lxd", "container", "linux", "", 7200, 1200, 0)
+	if want := 7200 + 1200 + 2*30 + 45*60; got != want {
+		t.Fatalf("effective stage overrides were not included in task timeout: got %d, want %d (base %d)", got, want, base)
+	}
+	if got, want := GetCreateTaskTimeoutForImageWithOverrides("lxd", "container", "linux", "", 0, 0, 1800), 60*60+5*60+2*1800+45*60; got != want {
+		t.Fatalf("guest boot override did not cover provider and SSH readiness: got %d, want %d", got, want)
+	}
+	if got, want := GetCreateTaskTimeoutForImageWithOverrides("lxd", "container", "linux", "", MaxImageLifecycleTimeoutSeconds+1, -10, 0), 60*60+5*60+2*30+45*60; got != want {
+		t.Fatalf("invalid overrides should use provider defaults: got %d, want %d", got, want)
+	}
+}
+
+func TestGetCreateTaskTimeoutForSlowProviderDefaults(t *testing.T) {
+	if got, want := GetCreateTaskTimeoutForImageWithOverrides("docker", "container", "linux", "docker://redroid/redroid:latest", 0, 0, 0), 2*60*60+2*30*60+2*60+45*60; got != want {
+		t.Fatalf("slow Docker default task budget = %d, want %d", got, want)
+	}
+	if got, want := GetCreateTaskTimeoutForImageWithOverrides("proxmox", "vm", "android", "https://images.example/bliss.iso/download", 0, 0, 0), 8*60*60+10*60+2*2*60+45*60; got != want {
+		t.Fatalf("PVE installer default task budget = %d, want %d", got, want)
+	}
+}
+
 func TestTaskLogAppendSQLiteRepairsLegacyValues(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:task_log_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
 	if err != nil {

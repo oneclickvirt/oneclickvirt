@@ -187,10 +187,10 @@ func TestListImagesReportsBootCaveatWithoutSignedURLs(t *testing.T) {
 		if r.Method != "GET" || r.URL.Path != "/api/v1/admin/system-images" || q.Get("providerType") != "proxmox" || q.Get("instanceType") != "container" || q.Get("osType") != "centos" || q.Get("architecture") != "amd64" || q.Get("search") != "test&more" || q.Get("pageSize") != "20" {
 			t.Fatalf("unexpected request %s", r.URL)
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":200,"data":{"list":[{"id":13,"name":"legacy","status":"inactive","bootWarning":"requires_cgroup_v1","url":"signed-secret","description":"admin-only"},{"id":14,"name":"debian"}]}}`))}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":200,"data":{"list":[{"id":13,"name":"legacy","status":"inactive","guestBootTimeoutSeconds":901,"bootWarning":"requires_cgroup_v1","url":"signed-secret","description":"admin-only"},{"id":14,"name":"debian"}]}}`))}, nil
 	})}
 	result, err := s.executeTool("list_images", map[string]interface{}{"search": "test&more", "os_type": "centos", "architecture": "amd64", "provider_type": "proxmox", "instance_type": "container"})
-	if err != nil || strings.Count(result, "requires_cgroup_v1") != 1 || !strings.Contains(result, "inactive") || strings.Contains(result, "signed-secret") || strings.Contains(result, "admin-only") {
+	if err != nil || !strings.Contains(result, `"guestBootTimeoutSeconds":901`) || strings.Count(result, "requires_cgroup_v1") != 1 || !strings.Contains(result, "inactive") || strings.Contains(result, "signed-secret") || strings.Contains(result, "admin-only") {
 		t.Fatalf("result %s, err %v", result, err)
 	}
 	if _, err := s.listImages(map[string]interface{}{"pageSize": 101}); err == nil {

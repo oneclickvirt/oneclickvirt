@@ -82,7 +82,7 @@ func (l *LXDProvider) ensureSpiritlhlRemote() error {
 	return nil
 }
 
-func (l *LXDProvider) copySpiritlhlImageToLocal(imageName, targetAlias, instanceType string) error {
+func (l *LXDProvider) copySpiritlhlImageToLocalWithTimeout(imageName, targetAlias, instanceType string, timeout time.Duration) error {
 	if strings.TrimSpace(targetAlias) == "" {
 		return fmt.Errorf("目标镜像alias为空")
 	}
@@ -96,24 +96,32 @@ func (l *LXDProvider) copySpiritlhlImageToLocal(imageName, targetAlias, instance
 	if err := l.ensureSpiritlhlRemote(); err != nil {
 		return err
 	}
-	if err := l.copySpiritlhlImageCandidates(targetAlias, instanceType, candidates); err == nil {
+	deadline := time.Now().Add(timeout)
+	if err := l.copySpiritlhlImageCandidates(targetAlias, instanceType, candidates, deadline); err == nil {
 		return nil
 	}
 	// remote 可能存在但指向旧地址或协议不对，重建一次再重试。
+	if time.Until(deadline) <= 0 {
+		return fmt.Errorf("镜像导入等待时长已耗尽")
+	}
 	_, _ = l.sshClient.Execute("lxc remote remove spiritlhl >/dev/null 2>&1 || true; lxc remote add spiritlhl https://lxdimages.spiritlhl.net --protocol simplestreams --public")
-	return l.copySpiritlhlImageCandidates(targetAlias, instanceType, candidates)
+	return l.copySpiritlhlImageCandidates(targetAlias, instanceType, candidates, deadline)
 }
 
-func (l *LXDProvider) copySpiritlhlImageCandidates(targetAlias, instanceType string, candidates []string) error {
+func (l *LXDProvider) copySpiritlhlImageCandidates(targetAlias, instanceType string, candidates []string, deadline time.Time) error {
 	var lastErr error
 	for _, candidate := range candidates {
+		attemptTimeout := time.Until(deadline)
+		if attemptTimeout <= 0 {
+			return fmt.Errorf("从 spiritlhl 回退导入镜像超时: %w", lastErr)
+		}
 		source := "spiritlhl:" + candidate
 		vmFlag := ""
 		if instanceType == "vm" {
 			vmFlag = " --vm"
 		}
 		cmd := fmt.Sprintf("lxc image alias delete %s >/dev/null 2>&1 || true; lxc image copy %s local: --alias %s%s --auto-update=false", shellSingleQuote(targetAlias), shellSingleQuote(source), shellSingleQuote(targetAlias), vmFlag)
-		output, err := l.sshClient.ExecuteWithTimeout(cmd, 1*time.Hour)
+		output, err := l.sshClient.ExecuteWithTimeout(cmd, attemptTimeout)
 		if err == nil && l.imageExists(targetAlias) {
 			global.APP_LOG.Info("已复制spiritlhl LXD镜像到本地", zap.String("source", source), zap.String("alias", utils.TruncateString(targetAlias, 100)), zap.String("type", instanceType))
 			return nil

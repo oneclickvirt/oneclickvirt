@@ -84,6 +84,11 @@ func (p *QEMUProvider) sshCreateLXCContainer(ctx context.Context, config provide
 
 	updateProgress(15, "获取 LXC 根文件系统镜像")
 	checkOutput, _ := p.sshClient.Execute(fmt.Sprintf("test -s %s && echo exists", shellSingleQuote(imageFile)))
+	imageImportTimeout := utils.ResolveImageLifecycleTimeout(
+		config.ImageImportTimeoutSeconds,
+		utils.DefaultImageLifecycleTimeouts("qemu", "container").ImageImport,
+	)
+	imageImportDeadline := time.Now().Add(imageImportTimeout)
 	if strings.TrimSpace(checkOutput) != "exists" {
 		tmpPath := imageFile + ".download"
 		downloadURL := config.ImageURL
@@ -92,7 +97,11 @@ func (p *QEMUProvider) sshCreateLXCContainer(ctx context.Context, config provide
 		}
 		runDownload := func(rawURL string) (string, error) {
 			downloadScript := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(rawURL), tmpPath, imageFile)
-			return p.sshClient.ExecuteViaTempScript(downloadScript, nil, 30*time.Minute)
+			downloadTimeout := time.Until(imageImportDeadline)
+			if downloadTimeout <= 0 {
+				return "", context.DeadlineExceeded
+			}
+			return p.sshClient.ExecuteViaTempScript(downloadScript, nil, downloadTimeout)
 		}
 		output, err := runDownload(downloadURL)
 		if err != nil && config.UseCDN && downloadURL != config.ImageURL {
@@ -108,7 +117,15 @@ func (p *QEMUProvider) sshCreateLXCContainer(ctx context.Context, config provide
 	updateProgress(30, "解包 LXC 根文件系统")
 	p.sshClient.Execute(fmt.Sprintf("rm -rf %s && mkdir -p %s", shellSingleQuote(rootfs), shellSingleQuote(rootfs)))
 	extractCmd := fmt.Sprintf("tar -xf %s -C %s --numeric-owner 2>&1", shellSingleQuote(imageFile), shellSingleQuote(rootfs))
-	if output, err := p.sshClient.ExecuteWithTimeout(extractCmd, 20*time.Minute); err != nil {
+	extractTimeout := 20 * time.Minute
+	remainingImportTime := time.Until(imageImportDeadline)
+	if remainingImportTime <= 0 {
+		return fmt.Errorf("QEMU LXC镜像导入阶段等待时间已耗尽")
+	}
+	if utils.ValidImageLifecycleTimeout(config.ImageImportTimeoutSeconds) || remainingImportTime < extractTimeout {
+		extractTimeout = remainingImportTime
+	}
+	if output, err := p.sshClient.ExecuteWithTimeout(extractCmd, extractTimeout); err != nil {
 		p.sshClient.Execute(fmt.Sprintf("rm -rf %s", shellSingleQuote(fmt.Sprintf("%s/%s", LXCBaseDir, name))))
 		return fmt.Errorf("failed to extract LXC rootfs: %s, %w", utils.TruncateString(output, 300), err)
 	}
@@ -229,14 +246,17 @@ func (p *QEMUProvider) sshCreateLXCContainer(ctx context.Context, config provide
 		return fmt.Errorf("failed to upload LXC XML: %w", err)
 	}
 	defineCmd := fmt.Sprintf("virsh -c lxc:/// define %s 2>&1", shellSingleQuote(xmlPath))
-	if output, err := p.sshClient.Execute(defineCmd); err != nil {
+	defaults := utils.DefaultImageLifecycleTimeouts("qemu", "container")
+	initTimeout := utils.ResolveImageLifecycleTimeout(config.InstanceInitTimeoutSeconds, defaults.InstanceInit)
+	if output, err := utils.ExecuteShellCommandTimeoutContext(ctx, p.sshClient, defineCmd, initTimeout); err != nil {
 		p.sshClient.Execute(fmt.Sprintf("rm -f %s", shellSingleQuote(xmlPath)))
 		return fmt.Errorf("failed to define LXC container: %s, %w", utils.TruncateString(output, 500), err)
 	}
 	p.sshClient.Execute(fmt.Sprintf("rm -f %s", shellSingleQuote(xmlPath)))
 
 	updateProgress(85, "启动 libvirt-lxc 容器")
-	if output, err := p.sshClient.Execute(fmt.Sprintf("virsh -c lxc:/// start %s 2>&1", shellSingleQuote(config.Name))); err != nil {
+	startTimeout := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, 5*time.Minute)
+	if output, err := utils.ExecuteShellCommandTimeoutContext(ctx, p.sshClient, fmt.Sprintf("virsh -c lxc:/// start %s 2>&1", shellSingleQuote(config.Name)), startTimeout); err != nil {
 		p.sshDeleteLXCContainer(context.Background(), config.Name)
 		return fmt.Errorf("failed to start LXC container: %s, %w", utils.TruncateString(output, 500), err)
 	}

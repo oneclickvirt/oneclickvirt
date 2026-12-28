@@ -87,6 +87,9 @@ test('all Skill operations use role-specific contracts, filtered catalog, and sa
     if (role === 'admin') {
       const entries = await listImages()
       assert.equal(entries.list[0].bootWarning, 'requires_cgroup_v1')
+      assert.equal(entries.list[0].imageImportTimeoutSeconds, 1800)
+      assert.equal(entries.list[0].instanceInitTimeoutSeconds, 360)
+      assert.equal(entries.list[0].guestBootTimeoutSeconds, 900)
       assert.equal(entries.list[0].status, 'inactive')
       assert(!/signed-secret|admin-only/.test(JSON.stringify(entries)))
     } else await assert.rejects(listImages, { code: 'FORBIDDEN' })

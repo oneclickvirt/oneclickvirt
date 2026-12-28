@@ -254,7 +254,7 @@ func (p *VMwareProvider) CreateInstanceWithProgress(ctx context.Context, config 
 	dst := path.Join(dstDir, config.Name+".vmx")
 	cloneCmd := vmwareCloneCommand(src, dstDir, dst, config.Name)
 	updateProgress(progress, 35, "cloning VMware template")
-	if out, err := utils.ExecuteShellCommandTimeoutContext(ctx, exec, cloneCmd, 20*time.Minute); err != nil {
+	if out, err := utils.ExecuteShellCommandTimeoutContext(ctx, exec, cloneCmd, vmwareCloneTimeout(config)); err != nil {
 		return fmt.Errorf("failed to clone VMware template: %w; output: %s", err, utils.TruncateString(out, 1200))
 	}
 

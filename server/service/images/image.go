@@ -43,6 +43,9 @@ func (s *ImageService) DownloadImage(req image.DownloadImageRequest) error {
 
 	// 创建下载服务
 	downloadService := NewImageDownloadService()
+	if utils.ValidImageLifecycleTimeout(systemImage.ImageImportTimeoutSeconds) {
+		downloadService.importTimeout = time.Duration(systemImage.ImageImportTimeoutSeconds) * time.Second
+	}
 
 	// 执行下载
 	_, err := downloadService.DownloadImageForProvider(

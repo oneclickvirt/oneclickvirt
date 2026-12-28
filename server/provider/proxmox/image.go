@@ -489,6 +489,9 @@ func (p *ProxmoxProvider) queryAndSetSystemImage(ctx context.Context, config *pr
 	if systemImage.URL != "" {
 		config.ImageURL = systemImage.URL
 		config.UseCDN = systemImage.UseCDN // 传递UseCDN配置给后续流程
+		config.ImageImportTimeoutSeconds = systemImage.ImageImportTimeoutSeconds
+		config.InstanceInitTimeoutSeconds = systemImage.InstanceInitTimeoutSeconds
+		config.GuestBootTimeoutSeconds = systemImage.GuestBootTimeoutSeconds
 		global.APP_LOG.Debug("从数据库获取到系统镜像配置",
 			zap.String("imageName", systemImage.Name),
 			zap.String("originalURL", utils.TruncateString(systemImage.URL, 100)),

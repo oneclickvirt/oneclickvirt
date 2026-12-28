@@ -1,0 +1,79 @@
+package utils
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestExecuteShellCommandWithLifecycleDeadlineUsesRemainingBudget(t *testing.T) {
+	deadline := time.Now().Add(40 * time.Millisecond)
+	started := time.Now()
+	_, err := ExecuteShellCommandWithLifecycleDeadline(context.Background(), NewLocalShellExecutor(time.Second), "exec sleep 2", deadline, "guest init")
+	if err == nil {
+		t.Fatal("command exceeding the remaining lifecycle budget should fail")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("command ignored lifecycle deadline and took %s", elapsed)
+	}
+	if _, err := ExecuteShellCommandWithLifecycleDeadline(context.Background(), NewLocalShellExecutor(time.Second), "true", time.Now().Add(-time.Second), "guest init"); err == nil {
+		t.Fatal("expired lifecycle deadline should reject command before execution")
+	}
+}
+
+func TestResolveImageLifecycleTimeout(t *testing.T) {
+	tests := []struct {
+		name     string
+		override int
+		fallback time.Duration
+		want     time.Duration
+	}{
+		{name: "override wins", override: 900, fallback: 5 * time.Minute, want: 15 * time.Minute},
+		{name: "zero uses provider fallback", override: 0, fallback: 15 * time.Minute, want: 15 * time.Minute},
+		{name: "negative uses provider fallback", override: -1, fallback: 2 * time.Minute, want: 2 * time.Minute},
+		{name: "too large uses provider fallback", override: MaxImageLifecycleTimeoutSeconds + 1, fallback: time.Hour, want: time.Hour},
+		{name: "missing fallback uses safe default", override: 0, want: 5 * time.Minute},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ResolveImageLifecycleTimeout(tt.override, tt.fallback); got != tt.want {
+				t.Fatalf("ResolveImageLifecycleTimeout(%d, %s) = %s, want %s", tt.override, tt.fallback, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRemainingImageLifecycleTimeoutStopsAtSharedStageDeadline(t *testing.T) {
+	deadline := time.Now().Add(20 * time.Millisecond)
+	remaining, err := RemainingImageLifecycleTimeout(deadline, "image import")
+	if err != nil || remaining <= 0 || remaining > 20*time.Millisecond {
+		t.Fatalf("remaining stage budget = %s, error=%v", remaining, err)
+	}
+	if _, err := RemainingImageLifecycleTimeout(time.Now().Add(-time.Second), "image import"); err == nil {
+		t.Fatal("expired image import deadline should return an error")
+	}
+}
+
+func TestStageTimeoutCanExtendLocalExecutorDefault(t *testing.T) {
+	executor := NewSafeShellExecutor(NewLocalShellExecutor(time.Millisecond))
+	out, err := ExecuteShellCommandWithLifecycleDeadline(context.Background(), executor, "sleep 0.05 && printf done", time.Now().Add(3*time.Second), "instance init")
+	if err != nil || out != "done" {
+		t.Fatalf("stage deadline ignored: %q %v", out, err)
+	}
+}
+
+func TestGuestExecIsReadOnlyAndBoundedByParent(t *testing.T) {
+	exec := &runtimeLifecycleExecutor{outputs: []string{"agent-ready\r\n", "echo agent-ready"}}
+	if err := WaitForGuestExec(context.Background(), exec, "probe", time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	if err := WaitForGuestExec(ctx, exec, "probe", time.Hour); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("probe deadline: %v", err)
+	}
+	if len(exec.commands) != 2 || exec.commands[1] != "probe" {
+		t.Fatalf("unexpected mutation: %v", exec.commands)
+	}
+}

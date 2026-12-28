@@ -37,11 +37,20 @@ func (p *ProxmoxProvider) resolveContainerTemplate(ctx context.Context, config *
 	if strings.TrimSpace(config.ImageURL) != "" {
 		return p.prepareImage(ctx, config.Image, config.InstanceType, config.ImageURL, config.UseCDN)
 	}
-	image := &provider.InstanceConfig{Image: config.Image, InstanceType: config.InstanceType}
+	image := &provider.InstanceConfig{
+		Image:                      config.Image,
+		InstanceType:               config.InstanceType,
+		ImageImportTimeoutSeconds:  config.ImageImportTimeoutSeconds,
+		InstanceInitTimeoutSeconds: config.InstanceInitTimeoutSeconds,
+		GuestBootTimeoutSeconds:    config.GuestBootTimeoutSeconds,
+	}
 	if err := p.queryAndSetSystemImage(ctx, image); err != nil {
 		return err
 	}
 	config.ImageURL, config.UseCDN = image.ImageURL, image.UseCDN
+	config.ImageImportTimeoutSeconds = image.ImageImportTimeoutSeconds
+	config.InstanceInitTimeoutSeconds = image.InstanceInitTimeoutSeconds
+	config.GuestBootTimeoutSeconds = image.GuestBootTimeoutSeconds
 	if config.ImageURL == "" {
 		return fmt.Errorf("系统镜像 URL 为空: %s", config.Image)
 	}

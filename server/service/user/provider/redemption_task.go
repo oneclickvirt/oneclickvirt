@@ -357,9 +357,9 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 		redeemSSHWait := 30 * time.Second
 		var redeemProvider providerModel.Provider
 		var redeemInstance providerModel.Instance
-		_ = global.GetDB().Select("instance_type").Where("id = ?", instanceID).First(&redeemInstance).Error
-		if err := global.GetDB().Select("type, pve_kvm_available").Where("id = ?", providerID).First(&redeemProvider).Error; err == nil {
-			redeemSSHWait = providerCreateSSHWaitTimeout(redeemProvider, redeemInstance)
+		_ = global.GetDB().Select("instance_type, image").Where("id = ?", instanceID).First(&redeemInstance).Error
+		if err := global.GetDB().Select("type, architecture, pve_kvm_available").Where("id = ?", providerID).First(&redeemProvider).Error; err == nil {
+			redeemSSHWait = providerCreateImageGuestReadyTimeout(global.GetDB(), redeemProvider, redeemInstance)
 		}
 		if err := s.waitForInstanceSSHReadyInRange(taskCtx, instanceID, providerID, taskID, redeemSSHWait, 70, 82); err != nil {
 			utils.AppendTaskError(taskID, 82, "step.waitingSSHReadyFailed", err)

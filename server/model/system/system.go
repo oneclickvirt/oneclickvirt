@@ -75,6 +75,13 @@ type SystemImage struct {
 	MinMemoryMB int `json:"minMemoryMB" gorm:"default:0"` // 最低内存要求（MB）
 	MinDiskMB   int `json:"minDiskMB" gorm:"default:0"`   // 最低硬盘要求（MB）
 
+	// Optional per-image lifecycle stage overrides in seconds. Zero keeps the
+	// provider-specific default, including for records created before these
+	// columns existed.
+	ImageImportTimeoutSeconds  int `json:"imageImportTimeoutSeconds" gorm:"not null;default:0"`
+	InstanceInitTimeoutSeconds int `json:"instanceInitTimeoutSeconds" gorm:"not null;default:0"`
+	GuestBootTimeoutSeconds    int `json:"guestBootTimeoutSeconds" gorm:"not null;default:0"`
+
 	// 下载配置
 	UseCDN bool `json:"useCdn" gorm:"default:true"` // 是否使用CDN加速下载
 

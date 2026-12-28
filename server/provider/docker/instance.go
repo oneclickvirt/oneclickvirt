@@ -257,6 +257,11 @@ func (d *DockerProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 			zap.Bool("exists", imageExistsResult))
 
 		if !imageExistsResult {
+			imageImportTimeout := utils.ResolveImageLifecycleTimeout(
+				config.ImageImportTimeoutSeconds,
+				utils.DefaultImageLifecycleTimeouts("docker", config.InstanceType).ImageImport,
+			)
+			imageImportDeadline := time.Now().Add(imageImportTimeout)
 			// 如果镜像不存在且有镜像URL，先在远程服务器下载镜像
 			if config.ImageURL != "" {
 				// 使用 singleflight 确保同一镜像只有一个协程执行下载+加载，
@@ -273,13 +278,21 @@ func (d *DockerProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 					}
 
 					updateProgress(30, "下载镜像到远程服务器...")
-					remotePath, err := d.downloadImageToRemote(imageURL, imageName, d.config.Country, d.config.Architecture, useCDN)
+					remaining, err := utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Docker镜像导入")
+					if err != nil {
+						return nil, err
+					}
+					remotePath, err := d.downloadImageToRemoteWithTimeout(imageURL, imageName, d.config.Country, d.config.Architecture, useCDN, remaining)
 					if err != nil {
 						return nil, fmt.Errorf("下载镜像失败: %w", err)
 					}
 
 					updateProgress(50, "加载镜像到Docker...")
-					if err := d.loadImageToDocker(remotePath, imageNameWithPrefix); err != nil {
+					remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Docker镜像导入")
+					if err != nil {
+						return nil, err
+					}
+					if err := d.loadImageToDocker(remotePath, imageNameWithPrefix, remaining); err != nil {
 						global.APP_LOG.Warn("Docker镜像加载失败，尝试重新下载",
 							zap.String("image", utils.TruncateString(imageNameWithPrefix, 64)),
 							zap.Error(err))
@@ -289,13 +302,21 @@ func (d *DockerProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 						d.cleanupDockerImage(imageNameWithPrefix)
 
 						updateProgress(40, "重新下载镜像...")
-						remotePath, err = d.downloadImageToRemote(imageURL, imageName, d.config.Country, d.config.Architecture, useCDN)
+						remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Docker镜像导入")
+						if err != nil {
+							return nil, err
+						}
+						remotePath, err = d.downloadImageToRemoteWithTimeout(imageURL, imageName, d.config.Country, d.config.Architecture, useCDN, remaining)
 						if err != nil {
 							return nil, fmt.Errorf("重新下载镜像失败: %w", err)
 						}
 
 						updateProgress(55, "重新加载镜像到Docker...")
-						if err := d.loadImageToDocker(remotePath, imageNameWithPrefix); err != nil {
+						remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Docker镜像导入")
+						if err != nil {
+							return nil, err
+						}
+						if err := d.loadImageToDocker(remotePath, imageNameWithPrefix, remaining); err != nil {
 							return nil, fmt.Errorf("重新加载镜像失败: %w", err)
 						}
 					}
@@ -315,7 +336,11 @@ func (d *DockerProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 					zap.String("rawImage", utils.TruncateString(config.Image, 64)),
 					zap.String("targetImage", utils.TruncateString(imageNameWithPrefix, 64)))
 
-				pullErr := d.sshPullImage(ctx, config.Image)
+				pullTimeout, err := utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Docker镜像导入")
+				if err != nil {
+					return err
+				}
+				pullErr := d.sshPullImageWithTimeout(ctx, config.Image, pullTimeout)
 				if pullErr != nil {
 					global.APP_LOG.Error("从 registry 拉取镜像也失败",
 						zap.String("rawImage", utils.TruncateString(config.Image, 64)),
@@ -580,8 +605,15 @@ func (d *DockerProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 		zap.String("image", utils.TruncateString(imageNameWithPrefix, 64)),
 		zap.String("command", utils.TruncateString(cmd, 200)))
 
+	instanceInitDeadline := time.Now().Add(utils.ResolveImageLifecycleTimeout(
+		config.InstanceInitTimeoutSeconds,
+		utils.DefaultImageLifecycleTimeouts("docker", config.InstanceType).InstanceInit,
+	))
+	runInstanceInit := func(command string) (string, error) {
+		return utils.ExecuteShellCommandWithLifecycleDeadline(ctx, d.sshClient, command, instanceInitDeadline, "Docker实例创建")
+	}
 	effectiveCmd := cmd
-	output, err := utils.ExecuteShellCommandContext(ctx, d.sshClient, effectiveCmd)
+	output, err := runInstanceInit(effectiveCmd)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -595,7 +627,7 @@ func (d *DockerProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 		}
 		cmdNoGPU := strings.Replace(cmd, gpuOptStr, "", 1)
 		effectiveCmd = cmdNoGPU
-		output, err = utils.ExecuteShellCommandContext(ctx, d.sshClient, effectiveCmd)
+		output, err = runInstanceInit(effectiveCmd)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -620,7 +652,7 @@ func (d *DockerProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 	// 等待容器完全启动并验证状态
 	updateProgress(96, "等待容器完全启动...")
 
-	if err := d.ensureContainerRunning(ctx, config.Name); err != nil {
+	if err := d.ensureContainerRunning(ctx, config.Name, config.GuestBootTimeoutSeconds); err != nil {
 		return fmt.Errorf("新建容器未就绪: %w", err)
 	}
 

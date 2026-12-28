@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	providerModel "oneclickvirt/model/provider"
 	"oneclickvirt/provider/incus"
 	"oneclickvirt/provider/lxd"
+	imageService "oneclickvirt/service/images"
 	providerService "oneclickvirt/service/provider"
 	"oneclickvirt/utils"
 
@@ -180,6 +182,51 @@ func providerCreateSSHWaitTimeout(provider providerModel.Provider, instance prov
 	}
 }
 
+// providerCreateImageGuestReadyTimeout keeps the established provider-specific
+// SSH readiness budget unless the selected system image explicitly overrides
+// its guest boot stage. Slow cloud-init images can therefore wait longer for
+// SSH without changing defaults for every image.
+func providerCreateImageGuestReadyTimeout(db *gorm.DB, provider providerModel.Provider, instance providerModel.Instance) time.Duration {
+	fallback := providerCreateSSHWaitTimeout(provider, instance)
+	image, err := imageService.ResolveCreateImage(db, provider.Type, provider.Architecture, instance.InstanceType, instance.Image)
+	if err != nil {
+		return fallback
+	}
+	return utils.ResolveImageLifecycleTimeout(image.GuestBootTimeoutSeconds, fallback)
+}
+
+// A forwarded port can accept TCP before a slow guest has sshd. Read only
+// the SSH identification, without attempting password authentication.
+func probeGuestSSH(ctx context.Context, address string) error {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if deadline, ok := ctx.Deadline(); ok {
+		if err := conn.SetDeadline(deadline); err != nil {
+			return err
+		}
+	}
+	reader := bufio.NewReaderSize(conn, 1024)
+	for range 16 {
+		line, err := reader.ReadSlice('\n')
+		if err != nil {
+			return err
+		}
+		header := strings.TrimSpace(string(line))
+		if strings.HasPrefix(header, "SSH-2.0-") || strings.HasPrefix(header, "SSH-1.99-") {
+			if len(header) <= 253 && !strings.HasSuffix(header, "-") {
+				return nil
+			}
+			break
+		}
+	}
+	return fmt.Errorf("端口未返回有效的 SSH 版本信息")
+}
+
 func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID, providerID, taskID uint, maxWaitTime time.Duration, progressStart, progressEnd int) error {
 	if progressEnd < progressStart {
 		progressEnd = progressStart
@@ -221,6 +268,8 @@ func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID
 
 	checkInterval := 5 * time.Second
 	startTime := time.Now()
+	deadline := startTime.Add(maxWaitTime)
+	var lastErr error
 	attemptCount := 0
 
 	for {
@@ -230,13 +279,13 @@ func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID
 		default:
 		}
 
-		attemptCount++
 		elapsed := time.Since(startTime)
 
 		// 检查是否超时
 		if elapsed >= maxWaitTime {
-			return fmt.Errorf("等待SSH服务超时 (%v), 尝试次数: %d", maxWaitTime, attemptCount)
+			return fmt.Errorf("等待SSH服务超时 (%v), 尝试次数: %d, 最后错误: %v", maxWaitTime, attemptCount, lastErr)
 		}
+		attemptCount++
 
 		// 计算当前进度（75-79%范围内）
 		progressPercent := float64(elapsed) / float64(maxWaitTime)
@@ -248,12 +297,12 @@ func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID
 		// 更新进度和消息
 		s.updateTaskProgress(taskID, currentProgress, "step.waitingSSHReady")
 
-		// 仅检测TCP端口连通性（不尝试密码认证，因为此时密码尚未写入实例）
 		address := net.JoinHostPort(sshHost, fmt.Sprintf("%d", sshPort))
-		conn, err := net.DialTimeout("tcp", address, 5*time.Second)
+		probeCtx, cancel := context.WithTimeout(ctx, min(checkInterval, time.Until(deadline)))
+		err := probeGuestSSH(probeCtx, address)
+		cancel()
 		if err == nil {
-			conn.Close()
-			global.APP_LOG.Debug("实例SSH端口已开放",
+			global.APP_LOG.Debug("实例已返回 SSH 版本信息",
 				zap.Uint("instanceId", instanceID),
 				zap.String("instanceName", instance.Name),
 				zap.Duration("waitTime", elapsed),
@@ -262,6 +311,7 @@ func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID
 			return nil
 		}
 
+		lastErr = err
 		// 连接失败，记录日志并等待重试
 		global.APP_LOG.Debug("等待实例SSH就绪",
 			zap.Uint("instanceId", instanceID),
@@ -274,7 +324,7 @@ func (s *Service) waitForInstanceSSHReadyInRange(ctx context.Context, instanceID
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("等待SSH服务已取消: %w", ctx.Err())
-		case <-time.After(checkInterval):
+		case <-time.After(min(checkInterval, time.Until(deadline))):
 		}
 	}
 }

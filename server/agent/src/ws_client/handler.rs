@@ -367,12 +367,15 @@ where
                 match frame.msg_type.as_str() {
                     "exec_req" => {
                         let req_id = frame.id.clone().unwrap_or_default();
-                        let cmd = frame
+                        let Some(request) = frame
                             .payload
-                            .as_ref()
-                            .and_then(|p| serde_json::from_value::<ExecReqPayload>(p.clone()).ok())
-                            .map(|p| p.cmd)
-                            .unwrap_or_default();
+                            .and_then(|p| serde_json::from_value::<ExecReqPayload>(p).ok())
+                        else {
+                            warn!("invalid exec_req payload");
+                            continue;
+                        };
+                        let command_timeout = request.timeout();
+                        let cmd = request.cmd;
 
                         info!(id = %req_id, "executing command from controller");
 
@@ -427,7 +430,7 @@ where
                                 let output = super::exec::execute_with_cancel(
                                     &cmd,
                                     Some(&mut cancelled),
-                                    std::time::Duration::from_secs(300),
+                                    command_timeout,
                                 )
                                 .await;
 

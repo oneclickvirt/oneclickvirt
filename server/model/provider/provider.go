@@ -698,6 +698,11 @@ type ProviderInstanceConfig struct {
 	Metadata             map[string]string `json:"metadata"`
 	InstanceType         string            `json:"instance_type"` // container 或 vm
 	ContainerCreateToken string            `json:"-"`
+	// Per-image lifecycle stage overrides in seconds. Zero selects the
+	// provider-specific default for that stage.
+	ImageImportTimeoutSeconds  int `json:"image_import_timeout_seconds,omitempty"`
+	InstanceInitTimeoutSeconds int `json:"instance_init_timeout_seconds,omitempty"`
+	GuestBootTimeoutSeconds    int `json:"guest_boot_timeout_seconds,omitempty"`
 
 	// 容器特殊配置选项（仅适用于 LXD 和 Incus 的容器实例）
 	Privileged   *bool   `json:"privileged,omitempty"`   // 容器特权模式，使用指针以区分 false 和未设置

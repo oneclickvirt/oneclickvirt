@@ -12,6 +12,7 @@ import (
 	"oneclickvirt/service/cache"
 	consoleService "oneclickvirt/service/console"
 	"oneclickvirt/service/database"
+	imageService "oneclickvirt/service/images"
 	"oneclickvirt/service/taskgate"
 	"oneclickvirt/utils"
 
@@ -161,6 +162,13 @@ func (s *Service) BatchInstanceAction(req adminModel.BatchInstanceActionRequest,
 			if err != nil {
 				return err
 			}
+			timeout := utils.GetDefaultTaskTimeout(req.Action)
+			if req.Action == "reset" || req.Action == "rebuild" {
+				timeout, err = imageService.CreateTaskTimeoutForProviderImage(tx, instance.ProviderID, instance.InstanceType, instance.Image, 1800)
+				if err != nil {
+					return fmt.Errorf("计算实例 %d 重置任务等待时长失败: %w", instance.ID, err)
+				}
+			}
 			providerID := instance.ProviderID
 			id := instance.ID
 			tasks = append(tasks, &adminModel.Task{
@@ -170,7 +178,7 @@ func (s *Service) BatchInstanceAction(req adminModel.BatchInstanceActionRequest,
 				TaskType:          req.Action,
 				Status:            "pending",
 				TaskData:          string(taskDataJSON),
-				TimeoutDuration:   utils.GetDefaultTaskTimeout(req.Action),
+				TimeoutDuration:   timeout,
 				IsForceStoppable:  req.Action != "delete",
 				EstimatedDuration: utils.GetEstimatedTaskDuration(req.Action, instance.InstanceType),
 			})

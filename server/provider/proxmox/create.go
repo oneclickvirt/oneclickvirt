@@ -96,7 +96,7 @@ func (p *ProxmoxProvider) sshCreateInstanceWithProgress(ctx context.Context, con
 
 	// 创建命令已经返回了唯一 VMID 和类型。直接按已知实例启动并确认
 	// running，避免 pct/qm list 尚未刷新时误报创建成功。
-	if err := p.sshStartKnownInstance(ctx, fmt.Sprintf("%d", vmid), config.InstanceType); err != nil {
+	if err := p.sshStartKnownInstanceWithTimeout(ctx, fmt.Sprintf("%d", vmid), config.InstanceType, config.GuestBootTimeoutSeconds); err != nil {
 		return fmt.Errorf("启动已创建实例失败: %w", err)
 	}
 	if config.InstanceType == "container" {
@@ -160,6 +160,7 @@ func (p *ProxmoxProvider) createContainer(ctx context.Context, vmid int, config 
 	// 生成本地镜像文件路径
 	fileName := p.generateRemoteFileName(config.Image, systemConfig.ImageURL, p.config.Architecture)
 	localImagePath := filepath.Join("/var/lib/vz/template/cache", fileName)
+	imageImportDeadline := time.Now().Add(proxmoxImageImportTimeout(config, systemConfig.ImageURL))
 
 	// 检查镜像是否已存在，不存在则下载（用 singleflight 防止同一镜像并发重复下载）
 	checkCmd := fmt.Sprintf("[ -f %s ] && echo 'exists' || echo 'missing'", shellSingleQuote(localImagePath))
@@ -191,7 +192,11 @@ func (p *ProxmoxProvider) createContainer(ctx context.Context, vmid int, config 
 
 			// 下载镜像文件（先下载到临时文件，再 mv，避免并发写冲突）
 			tmpPath := localImagePath + ".tmp"
-			output, err := p.downloadRemoteFileWithFallback(downloadURL, systemConfig.ImageURL, tmpPath, localImagePath, 30*time.Minute)
+			downloadTimeout, timeoutErr := remainingLifecycleTimeout(imageImportDeadline, "PVE容器镜像导入阶段")
+			if timeoutErr != nil {
+				return nil, timeoutErr
+			}
+			output, err := p.downloadRemoteFileWithFallback(downloadURL, systemConfig.ImageURL, tmpPath, localImagePath, downloadTimeout)
 			if err != nil {
 				p.sshClient.Execute(fmt.Sprintf("rm -f %s", shellSingleQuote(tmpPath)))
 				return nil, fmt.Errorf("下载镜像失败: %s: %w", utils.TruncateString(output, 300), err)
@@ -206,7 +211,13 @@ func (p *ProxmoxProvider) createContainer(ctx context.Context, vmid int, config 
 		}
 	}
 
-	if err := p.prepareUnprivilegedTemplate(ctx, localImagePath, systemConfig.ImageURL); err != nil {
+	prepareTimeout, timeoutErr := remainingLifecycleTimeout(imageImportDeadline, "PVE容器镜像导入阶段")
+	if timeoutErr != nil {
+		return timeoutErr
+	}
+	if err := withLifecycleTimeout(ctx, prepareTimeout, func(prepareCtx context.Context) error {
+		return p.prepareUnprivilegedTemplate(prepareCtx, localImagePath, systemConfig.ImageURL)
+	}); err != nil {
 		return err
 	}
 	updateProgress(50, "创建LXC容器...")
@@ -252,7 +263,12 @@ func (p *ProxmoxProvider) createContainer(ctx context.Context, vmid int, config 
 
 	global.APP_LOG.Debug("执行容器创建命令", zap.String("command", createCmd))
 
-	_, err = p.sshClient.Execute(createCmd)
+	instanceInitDeadline := time.Now().Add(proxmoxInstanceInitTimeout(config))
+	instanceInitRemaining, timeoutErr := remainingLifecycleTimeout(instanceInitDeadline, "PVE容器初始化")
+	if timeoutErr != nil {
+		return timeoutErr
+	}
+	_, err = p.sshClient.ExecuteWithTimeout(createCmd, instanceInitRemaining)
 	if err != nil {
 		return fmt.Errorf("创建容器失败: %w", err)
 	}
@@ -297,7 +313,7 @@ func (p *ProxmoxProvider) createContainer(ctx context.Context, vmid int, config 
 	}
 
 	updateProgress(80, "启动容器...")
-	if err := p.sshStartKnownInstance(ctx, fmt.Sprintf("%d", vmid), "container"); err != nil {
+	if err := p.sshStartKnownInstanceWithTimeout(ctx, fmt.Sprintf("%d", vmid), "container", config.GuestBootTimeoutSeconds); err != nil {
 		return fmt.Errorf("启动容器失败: %w", err)
 	}
 

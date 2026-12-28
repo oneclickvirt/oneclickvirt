@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"strings"
+	"time"
 
 	"oneclickvirt/global"
 	providerModel "oneclickvirt/model/provider"
@@ -116,7 +117,7 @@ func (l *LXDProvider) handleImageDownloadAndImport(ctx context.Context, config *
 	// 无 URL（数据库无匹配的系统镜像）：先尝试 spiritlhl simplestreams 镜像源，
 	// 成功后复制到本地 alias，再使用本地镜像创建实例；失败再回退到官方 images:/ubuntu: 远程。
 	if fallbackAlias := l.spiritlhlLocalAlias(originalImageName, config.InstanceType); fallbackAlias != "" {
-		if err := l.copySpiritlhlImageToLocal(originalImageName, fallbackAlias, config.InstanceType); err == nil {
+		if err := l.copySpiritlhlImageToLocalWithTimeout(originalImageName, fallbackAlias, config.InstanceType, utils.ResolveImageLifecycleTimeout(config.ImageImportTimeoutSeconds, time.Hour)); err == nil {
 			config.Image = fallbackAlias
 			global.APP_LOG.Info("已从spiritlhl LXD镜像源复制镜像到本地",
 				zap.String("original", originalImageName),
@@ -163,8 +164,18 @@ func (l *LXDProvider) downloadAndImportImage(ctx context.Context, config *provid
 	aliasKey := config.Image
 	imageURL := config.ImageURL
 	useCDN := config.UseCDN
+	imageImportTimeout := utils.ResolveImageLifecycleTimeout(
+		config.ImageImportTimeoutSeconds,
+		utils.DefaultImageLifecycleTimeouts("lxd", config.InstanceType).ImageImport,
+	)
+	imageImportDeadline := time.Now().Add(imageImportTimeout)
+	remainingImageImportTimeout := func() time.Duration { return time.Until(imageImportDeadline) }
 	trySpiritlhlFallback := func(stage string, cause error) error {
-		if err := l.copySpiritlhlImageToLocal(originalImageName, aliasKey, config.InstanceType); err == nil {
+		fallbackTimeout := remainingImageImportTimeout()
+		if fallbackTimeout <= 0 {
+			return fmt.Errorf("镜像导入阶段耗尽等待时间后回退失败: %w", cause)
+		}
+		if err := l.copySpiritlhlImageToLocalWithTimeout(originalImageName, aliasKey, config.InstanceType, fallbackTimeout); err == nil {
 			global.APP_LOG.Info("LXD镜像下载/导入异常后已回退到spiritlhl本地缓存",
 				zap.String("stage", stage),
 				zap.String("alias", utils.TruncateString(aliasKey, 100)),
@@ -194,7 +205,17 @@ func (l *LXDProvider) downloadAndImportImage(ctx context.Context, config *provid
 			zap.String("type", config.InstanceType),
 			zap.Bool("useCDN", useCDN))
 
-		imagePath, err := l.downloadImageToRemote(imageURL, originalImageName, l.config.Country, l.getCurrentArchitecture(), config.InstanceType, useCDN)
+		downloadTimeout := 30 * time.Minute
+		if utils.ValidImageLifecycleTimeout(config.ImageImportTimeoutSeconds) {
+			downloadTimeout = remainingImageImportTimeout()
+		}
+		if remaining := remainingImageImportTimeout(); remaining < downloadTimeout {
+			downloadTimeout = remaining
+		}
+		if downloadTimeout <= 0 {
+			return nil, fmt.Errorf("镜像导入阶段等待时间已耗尽")
+		}
+		imagePath, err := l.downloadImageToRemote(imageURL, originalImageName, l.config.Country, l.getCurrentArchitecture(), config.InstanceType, useCDN, downloadTimeout)
 		if err != nil {
 			return nil, trySpiritlhlFallback("download", fmt.Errorf("下载%s镜像失败: %w", imageTypeStr, err))
 		}
@@ -235,7 +256,11 @@ func (l *LXDProvider) downloadAndImportImage(ctx context.Context, config *provid
 			zap.String("fingerprint", utils.TruncateString(plan.fingerprint, 64)),
 			zap.String("type", config.InstanceType))
 
-		importOutput, importErr := l.sshClient.Execute(l.wrapImageImportWithLock(plan.importCmd, plan.fingerprint, aliasKey))
+		importTimeout := remainingImageImportTimeout()
+		if importTimeout <= 0 {
+			return nil, fmt.Errorf("LXD%s镜像导入阶段等待时间已耗尽", imageTypeStr)
+		}
+		importOutput, importErr := l.sshClient.ExecuteWithTimeout(l.wrapImageImportWithLock(plan.importCmd, plan.fingerprint, aliasKey), importTimeout)
 		if importErr != nil {
 			errText := importOutput
 			if errText == "" {

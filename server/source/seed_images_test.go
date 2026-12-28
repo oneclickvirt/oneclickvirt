@@ -16,6 +16,24 @@ func init() {
 	global.APP_LOG = zap.NewNop()
 }
 
+func TestOnlyLegacyOracleArm64LXDArchiveGetsInitOverride(t *testing.T) {
+	const prefix = "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/"
+	const legacy = prefix + "oracle_7_7_arm64_default.zip"
+	images := buildDesiredSystemImages([]string{legacy, prefix + "oracle_7_7_amd64_default.zip", prefix + "oracle_8_8_arm64_default.zip"})
+	if len(images) != 3 {
+		t.Fatalf("expected all three distinct archives, got %+v", images)
+	}
+	for _, img := range images {
+		want := 0
+		if img.URL == legacy {
+			want = 360
+		}
+		if img.InstanceInitTimeoutSeconds != want || img.ImageImportTimeoutSeconds != 0 || img.GuestBootTimeoutSeconds != 0 {
+			t.Fatalf("unexpected defaults for %s, want only init=%d: %+v", img.URL, want, img)
+		}
+	}
+}
+
 func TestParseDockerRuntimeImageURL(t *testing.T) {
 	tests := []struct {
 		url       string

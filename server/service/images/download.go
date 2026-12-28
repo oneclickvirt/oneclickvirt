@@ -29,9 +29,10 @@ import (
 var imageDownloadGroup singleflight.Group
 
 type ImageDownloadService struct {
-	cdnEndpoints []string
-	httpClient   *http.Client
-	idleTimeout  time.Duration
+	cdnEndpoints  []string
+	httpClient    *http.Client
+	idleTimeout   time.Duration
+	importTimeout time.Duration
 }
 
 var imageDownloadTransport = &http.Transport{
@@ -462,8 +463,22 @@ func (s *ImageDownloadService) getDownloadURLs(originalURL, providerCountry stri
 
 func (s *ImageDownloadService) downloadFromCandidates(candidates []string, filePath string) error {
 	var lastErr error
+	// A custom limit applies to the entire transfer, including fallbacks.
+	// Otherwise retain the original 30-minute per-candidate timeout.
+	ctx := context.Background()
+	if s.importTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.importTimeout)
+		defer cancel()
+	}
 	for _, candidate := range candidates {
-		if err := s.downloadFile(candidate, filePath); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := s.downloadFile(ctx, candidate, filePath); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			lastErr = err
 			global.APP_LOG.Warn("镜像候选地址下载失败，尝试下一个地址", zap.String("downloadURL", candidate), zap.Error(err))
 			continue
@@ -477,18 +492,21 @@ func (s *ImageDownloadService) downloadFromCandidates(candidates []string, fileP
 }
 
 // downloadFile 下载文件
-func (s *ImageDownloadService) downloadFile(url, filePath string) error {
+func (s *ImageDownloadService) downloadFile(parent context.Context, url, filePath string) error {
 	// 创建临时文件
 	tmpPath := filePath + ".tmp"
 	defer os.Remove(tmpPath)
 
-	// 创建HTTP客户端（30分钟超时，带连接池）
+	// 未配置总等待上限时保留单次下载的默认超时。
 	client := s.httpClient
 	if client == nil {
-		client = &http.Client{Timeout: 30 * time.Minute, Transport: imageDownloadTransport}
+		client = &http.Client{Transport: imageDownloadTransport}
+		if s.importTimeout <= 0 {
+			client.Timeout = 30 * time.Minute
+		}
 	}
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {

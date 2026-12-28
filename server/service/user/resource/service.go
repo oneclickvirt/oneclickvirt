@@ -8,6 +8,7 @@ import (
 	"oneclickvirt/constant"
 	"oneclickvirt/service/cache"
 	"oneclickvirt/service/database"
+	imageService "oneclickvirt/service/images"
 	"oneclickvirt/service/resources"
 	"oneclickvirt/service/taskgate"
 	"time"
@@ -325,6 +326,13 @@ func (s *Service) ClaimResource(userID uint, req userModel.ClaimResourceRequest)
 		if req.InstanceType == "vm" {
 			estimatedDuration = 600
 		}
+		timeoutDuration, err := imageService.CreateTaskTimeoutForImageName(tx, provider.Type, provider.Architecture, req.InstanceType, req.Image, 0)
+		if err != nil {
+			return fmt.Errorf("计算实例创建任务等待时长失败: %w", err)
+		}
+		if timeoutDuration < 2400 {
+			timeoutDuration = 2400
+		}
 		providerID := provider.ID
 		newTask := &adminModel.Task{
 			UserID:                userID,
@@ -332,7 +340,7 @@ func (s *Service) ClaimResource(userID uint, req userModel.ClaimResourceRequest)
 			TaskType:              "create",
 			TaskData:              string(taskData),
 			Status:                "pending",
-			TimeoutDuration:       2400,
+			TimeoutDuration:       timeoutDuration,
 			IsForceStoppable:      true,
 			EstimatedDuration:     estimatedDuration,
 			PreallocatedCPU:       req.CPU,

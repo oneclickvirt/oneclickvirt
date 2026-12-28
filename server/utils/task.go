@@ -374,12 +374,15 @@ func GetCreateTaskTimeout(providerType, instanceType string) int {
 // instance type, and image preparation cost. Installer-based non-Linux VMs can
 // spend hours downloading, unpacking, or repacking media before the guest boots.
 func GetCreateTaskTimeoutForImage(providerType, instanceType, osType, imageURL string) int {
-	providerType = strings.ToLower(strings.TrimSpace(providerType))
+	providerType = NormalizeSystemImageProviderType(providerType)
 	instanceType = strings.ToLower(strings.TrimSpace(instanceType))
 	osType = NormalizeOSType(osType)
 	imageURLLower := strings.ToLower(strings.TrimSpace(imageURL))
 
 	if profile, ok := GuestProfileForImage(osType, instanceType, "", imageURL); ok && profile.CreateTimeoutSeconds > 0 {
+		if (providerType == "proxmox" || providerType == "proxmoxve") && instanceType == "vm" && strings.Contains(imageURLLower, ".iso") && profile.CreateTimeoutSeconds < 8*3600 {
+			return 8 * 3600
+		}
 		return profile.CreateTimeoutSeconds
 	}
 	if instanceType == "vm" {
@@ -403,4 +406,14 @@ func GetCreateTaskTimeoutForImage(providerType, instanceType, osType, imageURL s
 	default:
 		return GetDefaultTaskTimeout("create")
 	}
+}
+
+// GetCreateTaskTimeoutForImageWithOverrides returns the larger of the
+// historical task budget and the effective per-stage budgets plus time for
+// provider work between waits. This keeps an image-specific wait override
+// from being canceled by the outer task worker before the provider can use it.
+func GetCreateTaskTimeoutForImageWithOverrides(providerType, instanceType, osType, imageURL string, imageImportTimeoutSeconds, instanceInitTimeoutSeconds, guestBootTimeoutSeconds int) int {
+	base := GetCreateTaskTimeoutForImage(providerType, instanceType, osType, imageURL)
+	return CreateTaskLifecycleTimeoutSeconds(providerType, instanceType, imageURL,
+		imageImportTimeoutSeconds, instanceInitTimeoutSeconds, guestBootTimeoutSeconds, base)
 }

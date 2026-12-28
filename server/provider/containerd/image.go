@@ -75,8 +75,12 @@ func parseContainerdImageList(output string) []provider.Image {
 
 // sshPullImage 拉取镜像
 func (c *ContainerdProvider) sshPullImage(ctx context.Context, image string) error {
+	return c.sshPullImageWithTimeout(ctx, image, 30*time.Minute)
+}
+
+func (c *ContainerdProvider) sshPullImageWithTimeout(ctx context.Context, image string, timeout time.Duration) error {
 	pullCmd := fmt.Sprintf("%s pull --platform=%s %s", cliName, shellSingleQuote(c.containerdPlatform()), shellSingleQuote(image))
-	output, err := c.sshClient.Execute(pullCmd)
+	output, err := c.sshClient.ExecuteWithTimeout(pullCmd, timeout)
 	if err != nil {
 		global.APP_LOG.Error("Containerd镜像拉取失败",
 			zap.String("image", utils.TruncateString(image, 64)),
@@ -101,10 +105,19 @@ func (c *ContainerdProvider) sshDeleteImage(ctx context.Context, id string) erro
 // loadImageToContainerd 加载镜像到Containerd
 // containerd/nerdctl 2.x 对多架构 archive 必须显式指定 platform，否则可能报
 // "unable to initialize unpacker: no unpack platforms defined"。
-func (c *ContainerdProvider) loadImageToContainerd(imagePath, targetImageName string) error {
+func (c *ContainerdProvider) loadImageToContainerd(imagePath, targetImageName string, timeoutOverride ...time.Duration) error {
 	platform := c.containerdPlatform()
 	loadCmd := fmt.Sprintf("%s load --platform=%s --input=%s", cliName, shellSingleQuote(platform), shellSingleQuote(imagePath))
-	output, err := c.sshClient.ExecuteWithTimeout(loadCmd, 30*time.Minute)
+	timeout := 30 * time.Minute
+	if len(timeoutOverride) > 0 && timeoutOverride[0] > 0 {
+		timeout = timeoutOverride[0]
+	}
+	importDeadline := time.Now().Add(timeout)
+	remaining, remainingErr := utils.RemainingImageLifecycleTimeout(importDeadline, "Containerd镜像导入")
+	if remainingErr != nil {
+		return remainingErr
+	}
+	output, err := c.sshClient.ExecuteWithTimeout(loadCmd, remaining)
 	if err != nil {
 		global.APP_LOG.Warn("Containerd nerdctl load失败，尝试ctr --local导入",
 			zap.String("imagePath", utils.TruncateString(imagePath, 64)),
@@ -113,7 +126,11 @@ func (c *ContainerdProvider) loadImageToContainerd(imagePath, targetImageName st
 			zap.Error(err))
 
 		ctrCmd := fmt.Sprintf("command -v ctr >/dev/null 2>&1 && ctr images import --local --platform %s %s", shellSingleQuote(platform), shellSingleQuote(imagePath))
-		ctrOutput, ctrErr := c.sshClient.ExecuteWithTimeout(ctrCmd, 30*time.Minute)
+		remaining, remainingErr = utils.RemainingImageLifecycleTimeout(importDeadline, "Containerd镜像导入")
+		if remainingErr != nil {
+			return fmt.Errorf("nerdctl导入失败且Containerd镜像导入阶段已超时: %w", remainingErr)
+		}
+		ctrOutput, ctrErr := c.sshClient.ExecuteWithTimeout(ctrCmd, remaining)
 		if ctrErr != nil {
 			global.APP_LOG.Error("Containerd镜像加载失败",
 				zap.String("imagePath", utils.TruncateString(imagePath, 64)),

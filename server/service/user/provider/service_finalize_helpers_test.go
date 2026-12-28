@@ -1,6 +1,8 @@
 package provider
 
 import (
+	"context"
+	"net"
 	"testing"
 	"time"
 
@@ -8,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	providerModel "oneclickvirt/model/provider"
+	systemModel "oneclickvirt/model/system"
 )
 
 func finalizedSSHPortDB(t *testing.T) *gorm.DB {
@@ -254,6 +257,79 @@ func TestProviderCreateSSHWaitTimeout(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := providerCreateSSHWaitTimeout(tt.provider, tt.instance); got != tt.want {
 				t.Fatalf("providerCreateSSHWaitTimeout() = %s, want %s", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestProviderCreateImageGuestReadyTimeoutUsesOverrideAndFallback(t *testing.T) {
+	db := finalizedSSHPortDB(t)
+	if err := db.AutoMigrate(&systemModel.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+
+	provider := providerModel.Provider{Type: "lxd", Architecture: "amd64"}
+	instance := providerModel.Instance{Name: "slow-cloud-init", Image: "ubuntu:24.04", InstanceType: "container"}
+	fallback := providerCreateSSHWaitTimeout(provider, instance)
+	if got := providerCreateImageGuestReadyTimeout(db, provider, instance); got != fallback {
+		t.Fatalf("missing image override = %s, want provider default %s", got, fallback)
+	}
+
+	image := systemModel.SystemImage{
+		UUID: "lifecycle-timeout-test", Name: "ubuntu:24.04", ProviderType: "lxd",
+		InstanceType: "container", Architecture: "amd64", Status: "active", URL: "https://example.invalid/ubuntu.tar.gz",
+		GuestBootTimeoutSeconds: 900,
+	}
+	if err := db.Create(&image).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := providerCreateImageGuestReadyTimeout(db, provider, instance); got != 15*time.Minute {
+		t.Fatalf("image guest readiness override = %s, want 15m", got)
+	}
+
+	if err := db.Model(&image).Update("guest_boot_timeout_seconds", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := providerCreateImageGuestReadyTimeout(db, provider, instance); got != fallback {
+		t.Fatalf("zero image override = %s, want provider default %s", got, fallback)
+	}
+
+	provider.Architecture = "arm64"
+	if got := providerCreateImageGuestReadyTimeout(db, provider, instance); got != fallback {
+		t.Fatalf("architecture-mismatched image = %s, want provider default %s", got, fallback)
+	}
+}
+
+func TestGuestSSHRequiresAnIdentificationWithinDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name, banner string
+		ok           bool
+	}{
+		{"forwarder only", "", false}, {"wrong service", "HTTP/1.1 200 OK\r\n", false},
+		{"slow SSH with notice", "Welcome\r\nSSH-2.0-OpenSSH_9.2\r\n", true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ln.Close()
+			ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+			defer cancel()
+			go func() {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer c.Close()
+				if tt.banner == "" {
+					<-ctx.Done()
+					return
+				}
+				_, _ = c.Write([]byte(tt.banner))
+			}()
+			if err := probeGuestSSH(ctx, ln.Addr().String()); (err == nil) != tt.ok {
+				t.Fatalf("probe: %v", err)
 			}
 		})
 	}

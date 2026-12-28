@@ -259,6 +259,7 @@ func (p *Provider) CreateInstanceWithProgress(ctx context.Context, config rootPr
 	if err != nil {
 		return err
 	}
+	timeout = utils.ResolveImageLifecycleTimeout(config.InstanceInitTimeoutSeconds, timeout)
 	updateProgress(progress, 35, "creating "+p.spec.DisplayName+" instance")
 	if out, err := utils.ExecuteShellCommandTimeoutContext(ctx, exec, script, timeout); err != nil {
 		return fmt.Errorf("%s create failed: %w; output: %s", p.spec.DisplayName, err, utils.TruncateString(out, 600))

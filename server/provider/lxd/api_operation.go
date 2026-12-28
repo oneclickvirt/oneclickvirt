@@ -23,7 +23,7 @@ func (l *LXDProvider) apiEndpoint(path string) string {
 // operation before the caller performs another mutation on the same instance.
 // LXD and compatible API proxies may return a synchronous 200, so that form is
 // accepted without requiring an operation URL.
-func (l *LXDProvider) waitForAPIMutation(ctx context.Context, resp *http.Response, operation string) error {
+func (l *LXDProvider) waitForAPIMutation(ctx context.Context, resp *http.Response, operation string, timeout ...time.Duration) error {
 	if resp == nil {
 		return fmt.Errorf("LXD %s响应为空", operation)
 	}
@@ -46,8 +46,12 @@ func (l *LXDProvider) waitForAPIMutation(ctx context.Context, resp *http.Respons
 	if baseURL == "" {
 		return fmt.Errorf("LXD %s无法构造API基址", operation)
 	}
+	limit := lxdAPIOperationWaitTimeout
+	if len(timeout) > 0 && timeout[0] > 0 {
+		limit = timeout[0]
+	}
 	if err := utils.WaitForAsyncOperation(ctx, l.apiClient, parsed.Operation, baseURL, utils.AsyncOperationWaitOptions{
-		Timeout:      lxdAPIOperationWaitTimeout,
+		Timeout:      limit,
 		PollInterval: lxdAPIOperationPollInterval,
 	}); err != nil {
 		return fmt.Errorf("等待LXD %s完成失败: %w", operation, err)

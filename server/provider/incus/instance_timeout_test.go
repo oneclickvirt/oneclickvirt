@@ -3,6 +3,7 @@ package incus
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"oneclickvirt/global"
 	"oneclickvirt/provider"
@@ -16,6 +17,18 @@ func TestIncusExecReadyTimeout(t *testing.T) {
 	}
 	if got := incusExecReadyTimeout("container"); got != 30 {
 		t.Fatalf("container timeout = %d, want 30", got)
+	}
+	if got := incusExecReadyTimeout("vm", 3600); got != 3600 {
+		t.Fatalf("overridden VM timeout = %d, want 3600", got)
+	}
+	if got := incusExecReadyTimeout("container", 0); got != 30 {
+		t.Fatalf("zero override should use container fallback, got %d", got)
+	}
+	if got := incusResolvedCreateCommandTimeout("incus init image vm --vm", 1200); got != 20*time.Minute {
+		t.Fatalf("overridden init timeout = %s, want 20m", got)
+	}
+	if got := incusResolvedCreateCommandTimeout("incus init image vm --vm", 0); got != 15*time.Minute {
+		t.Fatalf("zero override should use VM init fallback, got %s", got)
 	}
 }
 

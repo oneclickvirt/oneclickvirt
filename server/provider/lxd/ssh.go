@@ -256,6 +256,10 @@ func (l *LXDProvider) validateCopyModeSource(config provider.InstanceConfig) err
 }
 
 func (l *LXDProvider) sshStartInstance(ctx context.Context, id string) error {
+	return l.sshStartInstanceWithBudget(ctx, id, 0)
+}
+
+func (l *LXDProvider) sshStartInstanceWithBudget(ctx context.Context, id string, overrideSeconds int) error {
 	if l.sshInstanceRunning(ctx, id) {
 		global.APP_LOG.Debug("LXD实例已在运行，跳过启动", zap.String("id", id))
 		return nil
@@ -272,7 +276,11 @@ func (l *LXDProvider) sshStartInstance(ctx context.Context, id string) error {
 	maxAttempts := 3
 	repairedCloudInitTemplates := false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		output, startErr = utils.ExecuteShellCommandContext(ctx, l.sshClient, startCmd)
+		if utils.ValidImageLifecycleTimeout(overrideSeconds) {
+			output, startErr = utils.ExecuteShellCommandTimeoutContext(ctx, l.sshClient, startCmd, time.Duration(overrideSeconds)*time.Second)
+		} else {
+			output, startErr = utils.ExecuteShellCommandContext(ctx, l.sshClient, startCmd)
+		}
 		if startErr == nil {
 			break
 		}
@@ -330,6 +338,12 @@ func (l *LXDProvider) sshStartInstance(ctx context.Context, id string) error {
 			return fmt.Errorf("failed to start instance: %w", startErr)
 		}
 		return fmt.Errorf("failed to start instance: %w; %s", startErr, strings.Join(details, "; "))
+	}
+
+	// The create path now probes exec under the same deadline. Do not
+	// impose the standalone start action's fixed state wait as a second cap.
+	if utils.ValidImageLifecycleTimeout(overrideSeconds) {
+		return nil
 	}
 
 	global.APP_LOG.Debug("已发送启动命令，等待实例启动", zap.String("id", id))

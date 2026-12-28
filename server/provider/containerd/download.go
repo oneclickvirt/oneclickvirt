@@ -18,8 +18,8 @@ import (
 // the full image-download timeout.
 const sshScriptDownloadTimeout = 2 * time.Minute
 
-// downloadImageToRemote 在远程服务器上下载镜像
-func (c *ContainerdProvider) downloadImageToRemote(imageURL, imageName, providerCountry, architecture string, useCDN bool) (string, error) {
+// downloadImageToRemoteWithTimeout 在远程服务器上下载镜像
+func (c *ContainerdProvider) downloadImageToRemoteWithTimeout(imageURL, imageName, providerCountry, architecture string, useCDN bool, timeout time.Duration) (string, error) {
 	downloadDir := imageDir
 
 	if _, err := c.sshClient.Execute(fmt.Sprintf("mkdir -p %s", shellSingleQuote(downloadDir))); err != nil {
@@ -42,7 +42,7 @@ func (c *ContainerdProvider) downloadImageToRemote(imageURL, imageName, provider
 		zap.String("imageName", imageName),
 		zap.String("downloadURL", downloadURL))
 
-	if err := c.downloadFileToRemote(downloadURL, remotePath); err != nil {
+	if err := c.downloadFileToRemoteWithTimeout(downloadURL, remotePath, timeout); err != nil {
 		c.removeRemoteFile(remotePath)
 		return "", fmt.Errorf("远程下载镜像失败: %w", err)
 	}
@@ -92,11 +92,7 @@ func (c *ContainerdProvider) removeRemoteFile(remotePath string) error {
 	return err
 }
 
-// downloadFileToRemote 在远程服务器上下载文件
-func (c *ContainerdProvider) downloadFileToRemote(url, remotePath string) error {
-	return c.downloadFileToRemoteWithTimeout(url, remotePath, 30*time.Minute)
-}
-
+// downloadFileToRemoteWithTimeout 在远程服务器上下载文件
 func (c *ContainerdProvider) downloadFileToRemoteWithTimeout(url, remotePath string, timeout time.Duration) error {
 	tmpPath := remotePath + ".tmp"
 	script := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(url), tmpPath, remotePath)

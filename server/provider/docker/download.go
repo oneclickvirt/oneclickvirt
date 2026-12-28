@@ -19,8 +19,8 @@ import (
 // before the caller can continue (or report the non-fatal preparation error).
 const sshScriptDownloadTimeout = 2 * time.Minute
 
-// downloadImageToRemote 在远程服务器上下载镜像
-func (d *DockerProvider) downloadImageToRemote(imageURL, imageName, providerCountry, architecture string, useCDN bool) (string, error) {
+// downloadImageToRemoteWithTimeout 在远程服务器上下载镜像
+func (d *DockerProvider) downloadImageToRemoteWithTimeout(imageURL, imageName, providerCountry, architecture string, useCDN bool, timeout time.Duration) (string, error) {
 	// 根据provider类型确定远程下载目录
 	downloadDir := d.runtime.ImageDir
 
@@ -53,7 +53,7 @@ func (d *DockerProvider) downloadImageToRemote(imageURL, imageName, providerCoun
 		zap.Bool("useCDN", useCDN))
 
 	// 在远程服务器上下载文件
-	if err := d.downloadFileToRemote(downloadURL, remotePath); err != nil {
+	if err := d.downloadFileToRemoteWithTimeout(downloadURL, remotePath, timeout); err != nil {
 		// 下载失败，删除不完整的文件
 		d.removeRemoteFile(remotePath)
 		return "", fmt.Errorf("远程下载镜像失败: %w", err)
@@ -107,11 +107,7 @@ func (d *DockerProvider) removeRemoteFile(remotePath string) error {
 	return err
 }
 
-// downloadFileToRemote 在远程服务器上下载文件
-func (d *DockerProvider) downloadFileToRemote(url, remotePath string) error {
-	return d.downloadFileToRemoteWithTimeout(url, remotePath, 30*time.Minute)
-}
-
+// downloadFileToRemoteWithTimeout 在远程服务器上下载文件
 func (d *DockerProvider) downloadFileToRemoteWithTimeout(url, remotePath string, timeout time.Duration) error {
 	tmpPath := remotePath + ".tmp"
 	script := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(url), tmpPath, remotePath)

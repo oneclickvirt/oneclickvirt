@@ -199,9 +199,19 @@ run_module_08() {
             ;;
     esac
     local tmp_img; tmp_img=$(test_api "Create temp image for delete test" "POST" "/api/v1/admin/system-images" "200|409|infra" \
-        "{\"name\":\"ci-temp-for-delete-${unique_suffix}\",\"providerType\":\"${img_provider_type}\",\"instanceType\":\"container\",\"architecture\":\"${test_arch}\",\"url\":\"${tmp_url}\",\"description\":\"temp for delete test\",\"osType\":\"temp\",\"osVersion\":\"1\",\"minMemoryMB\":64,\"minDiskMB\":64}" "$group")
+        "{\"name\":\"ci-temp-for-delete-${unique_suffix}\",\"providerType\":\"${img_provider_type}\",\"instanceType\":\"container\",\"architecture\":\"${test_arch}\",\"url\":\"${tmp_url}\",\"description\":\"temp for delete test\",\"imageImportTimeoutSeconds\":5400,\"instanceInitTimeoutSeconds\":360,\"guestBootTimeoutSeconds\":180,\"osType\":\"temp\",\"osVersion\":\"1\",\"minMemoryMB\":64,\"minDiskMB\":64}" "$group")
     local tmp_iid; tmp_iid=$(echo "$tmp_img" | jq -r '.data.id // .data.ID // empty' 2>/dev/null)
     if [[ -n "$tmp_iid" ]]; then
+        local updated_img
+        updated_img=$(test_api "Clear only instance initialization timeout" "PUT" "/api/v1/admin/system-images/${tmp_iid}" "200" \
+            '{"instanceInitTimeoutSeconds":0}' "$group")
+        if ! jq -e '.data | .imageImportTimeoutSeconds == 5400 and .instanceInitTimeoutSeconds == 0 and .guestBootTimeoutSeconds == 180' <<<"$updated_img" >/dev/null; then
+            record_fail_result "Image timeout round trip" ASSERT "/api/v1/admin/system-images/${tmp_iid}" "5400/0/180" "unexpected per-stage timeouts" "" "$group"
+        fi
+        test_api "Reject negative image wait" "PUT" "/api/v1/admin/system-images/${tmp_iid}" "400" \
+            '{"imageImportTimeoutSeconds":-1}' "$group"
+        test_api "Reject guest wait above 48 hours" "PUT" "/api/v1/admin/system-images/${tmp_iid}" "400" \
+            '{"guestBootTimeoutSeconds":172801}' "$group"
         test_api "Delete image" "DELETE" "/api/v1/admin/system-images/${tmp_iid}" "200" "" "$group"
     else
         log_info "Temp image creation returned non-200, skipping single-delete test"
@@ -212,7 +222,7 @@ run_module_08() {
 
     # -- Batch delete --
     # NOTE: Keep iid1 (debian) and iid2 (ubuntu) for downstream module 10 which
-    # creates instances with debian:12 and resolves them via populateImageURLFromSystemImage.
+    # creates instances with debian:12 and resolves them via ResolveCreateImage.
     # The batch-delete test is covered by the temp image above.
     # Only batch-delete if neither is needed; otherwise, test batch-status instead.
     if [[ -n "$iid1" && -n "$iid2" ]]; then

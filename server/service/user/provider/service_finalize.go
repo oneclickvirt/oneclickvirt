@@ -329,8 +329,20 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 
 	// 如果Provider创建实例成功，执行后处理任务（同步完成关键任务后再标记完成）
 	if apiError == nil {
-		go func(instanceID uint, providerID uint, taskID uint) {
-			taskCtx, taskCancel := context.WithTimeout(ctx, 45*time.Minute)
+		sshWaitTimeout := 30 * time.Second
+		var dbProviderForWait providerModel.Provider
+		var instanceForWait providerModel.Instance
+		if err := global.GetDB().Select("instance_type, image").Where("id = ?", instance.ID).First(&instanceForWait).Error; err == nil {
+			if err := global.GetDB().Select("type, architecture, pve_kvm_available").Where("id = ?", instance.ProviderID).First(&dbProviderForWait).Error; err == nil {
+				sshWaitTimeout = providerCreateImageGuestReadyTimeout(global.GetDB(), dbProviderForWait, instanceForWait)
+			}
+		}
+		// The post-create phase has other bounded work besides SSH readiness.
+		// Keep its historical 45-minute allowance and add the image-specific
+		// readiness budget so a configured slow image is not canceled first.
+		postProcessTimeout := 45*time.Minute + sshWaitTimeout
+		go func(instanceID uint, providerID uint, taskID uint, sshWaitTimeout, postProcessTimeout time.Duration) {
+			taskCtx, taskCancel := context.WithTimeout(ctx, postProcessTimeout)
 			defer s.taskService.ReleaseTaskLocks(taskID)
 			defer taskCancel()
 			defer func() {
@@ -377,15 +389,6 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 
 			// 长耗时等待阶段单独占用 70-82%，避免 VM cloud-init/SSH 等待时进度条长期卡在小区间。
 			s.updateTaskProgress(taskID, 70, "step.waitingSSHReady")
-			// 根据Provider类型和实例类型确定SSH等待时长。
-			sshWaitTimeout := 30 * time.Second // 容器默认30s
-			var dbProviderForWait providerModel.Provider
-			var instanceForWait providerModel.Instance
-			_ = global.GetDB().Select("instance_type").Where("id = ?", instanceID).First(&instanceForWait).Error
-			if err := global.GetDB().Select("type, pve_kvm_available").Where("id = ?", providerID).First(&dbProviderForWait).Error; err == nil {
-				sshWaitTimeout = providerCreateSSHWaitTimeout(dbProviderForWait, instanceForWait)
-			}
-
 			// 智能等待实例SSH服务就绪，传入taskID以便更新进度。
 			// 这里不直接判失败，因为 LXD/Incus 等容器可能不暴露外部 SSH，后续仍可通过 lxc/incus exec 设置密码；
 			// 但必须把等待失败原因写入任务详情，避免排查时只看到进度停留。
@@ -602,7 +605,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 			global.APP_LOG.Debug("实例创建后处理任务完成",
 				zap.Uint("instanceId", instanceID),
 				zap.Bool("passwordSetSuccess", passwordSetSuccess))
-		}(instance.ID, instance.ProviderID, task.ID)
+		}(instance.ID, instance.ProviderID, task.ID, sshWaitTimeout, postProcessTimeout)
 	}
 	global.APP_LOG.Info("实例创建最终化完成", zap.Uint("taskId", task.ID))
 

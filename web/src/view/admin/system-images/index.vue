@@ -356,7 +356,7 @@
     <el-dialog
       v-model="dialogVisible"
       :title="dialogTitle"
-      width="800px"
+      width="min(800px, 96vw)"
       :before-close="handleDialogClose"
     >
       <el-form
@@ -548,6 +548,38 @@
             </el-form-item>
           </el-col>
         </el-row>
+        <details
+          class="image-timeouts"
+          :open="Boolean(form.imageImportTimeoutSeconds || form.instanceInitTimeoutSeconds || form.guestBootTimeoutSeconds)"
+        >
+          <summary>{{ $t('admin.systemImages.lifecycleTimeouts') }}</summary>
+          <div class="form-hint">
+            {{ $t('admin.systemImages.lifecycleTimeoutHint') }}
+          </div>
+          <el-row :gutter="16">
+            <el-col
+              v-for="field in ['imageImportTimeoutSeconds', 'instanceInitTimeoutSeconds', 'guestBootTimeoutSeconds']"
+              :key="field"
+              :xs="24"
+              :sm="8"
+            >
+              <el-form-item
+                :label="$t(`admin.systemImages.${field}`)"
+                label-position="top"
+              >
+                <el-input-number
+                  v-model="form[field]"
+                  :min="0"
+                  :max="172800"
+                  :precision="0"
+                  :value-on-clear="0"
+                  controls-position="right"
+                  style="width: 100%;"
+                />
+              </el-form-item>
+            </el-col>
+          </el-row>
+        </details>
         <el-form-item :label="$t('admin.systemImages.useCdn')">
           <el-switch
             v-model="form.useCdn"
@@ -627,6 +659,19 @@ onMounted(() => {
 })
 </script>
 <style scoped>
+.image-timeouts {
+  margin-bottom: 18px;
+}
+
+.image-timeouts summary {
+  cursor: pointer;
+  color: var(--el-color-primary);
+}
+
+.image-timeouts .form-hint {
+  margin: 6px 0 12px;
+}
+
 .card-header {
   display: flex;
   justify-content: space-between;

@@ -37,6 +37,14 @@ type ContextShellExecutor interface {
 	ExecuteContext(context.Context, string) (string, error)
 }
 
+// An explicit command deadline may extend the transport default. A task
+// deadline alone must never extend unrelated commands on that task.
+type commandDeadlineKey struct{}
+
+func HasCommandDeadline(ctx context.Context) bool {
+	return ctx.Value(commandDeadlineKey{}) == true
+}
+
 // ExecuteShellCommandTimeoutContext keeps cancellation and the command-specific
 // timeout together. Legacy transports finish in flight before releasing locks.
 func ExecuteShellCommandTimeoutContext(ctx context.Context, executor ShellExecutor, command string, timeout time.Duration) (string, error) {
@@ -48,6 +56,7 @@ func ExecuteShellCommandTimeoutContext(ctx context.Context, executor ShellExecut
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	ctx = context.WithValue(ctx, commandDeadlineKey{}, true)
 	if contextual, ok := executor.(ContextShellExecutor); ok {
 		output, err := contextual.ExecuteContext(ctx, command)
 		if ctx.Err() != nil {
@@ -55,7 +64,12 @@ func ExecuteShellCommandTimeoutContext(ctx context.Context, executor ShellExecut
 		}
 		return output, err
 	}
-	output, err := executor.ExecuteWithTimeout(command, timeout)
+	deadline, _ := ctx.Deadline()
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return "", context.DeadlineExceeded
+	}
+	output, err := executor.ExecuteWithTimeout(command, remaining)
 	if ctx.Err() != nil {
 		return output, ctx.Err()
 	}

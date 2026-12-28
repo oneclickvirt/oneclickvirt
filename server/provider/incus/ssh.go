@@ -296,7 +296,7 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 		}
 
 		updateProgress(35, "创建Incus实例...")
-		if err := i.executeCreateCommand(cmd); err != nil {
+		if err := i.executeCreateCommand(ctx, cmd, config); err != nil {
 			if provider.RuntimeImageNotFound(err.Error()) {
 				fallbackAlias := config.Image
 				if strings.ContainsAny(fallbackAlias, ":/") || !strings.HasPrefix(fallbackAlias, "oneclickvirt_") {
@@ -306,9 +306,9 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 					global.APP_LOG.Warn("Incus创建时镜像不存在，尝试spiritlhl远程源兜底并重试",
 						zap.String("image", utils.TruncateString(config.Image, 100)),
 						zap.String("fallbackAlias", utils.TruncateString(fallbackAlias, 100)))
-					if copyErr := i.copySpiritlhlImageToLocal(config.Image, fallbackAlias, config.InstanceType); copyErr == nil {
+					if copyErr := i.copySpiritlhlImageToLocalWithTimeout(config.Image, fallbackAlias, config.InstanceType, utils.ResolveImageLifecycleTimeout(config.ImageImportTimeoutSeconds, time.Hour)); copyErr == nil {
 						retryCmd := strings.Replace(cmd, shellSingleQuote(config.Image), shellSingleQuote(fallbackAlias), 1)
-						if retryErr := i.executeCreateCommand(retryCmd); retryErr == nil {
+						if retryErr := i.executeCreateCommand(ctx, retryCmd, config); retryErr == nil {
 							global.APP_LOG.Info("Incus使用spiritlhl本地缓存镜像重试创建成功",
 								zap.String("instance", config.Name),
 								zap.String("alias", utils.TruncateString(fallbackAlias, 100)))
@@ -368,23 +368,26 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 	updateProgress(50, "启动实例...")
 	// 启动实例
 	time.Sleep(6 * time.Second)
-	err = i.sshStartInstance(ctx, config.Name)
+	bootCtx := ctx
+	if utils.ValidImageLifecycleTimeout(config.GuestBootTimeoutSeconds) {
+		var cancelBoot context.CancelFunc
+		bootCtx, cancelBoot = context.WithTimeout(ctx, time.Duration(config.GuestBootTimeoutSeconds)*time.Second)
+		defer cancelBoot()
+	}
+	err = i.sshStartInstanceWithBudget(bootCtx, config.Name, config.GuestBootTimeoutSeconds)
 	if err != nil {
 		return fmt.Errorf("启动实例失败 [%s]: %w", i.formatImageContext(config, ""), err)
 	}
 
-	updateProgress(55, "等待实例就绪...")
-	if err := i.waitForInstanceState(config.Name, "RUNNING", 30); err != nil {
-		global.APP_LOG.Warn("等待实例就绪超时，但继续配置流程",
-			zap.String("instance", config.Name),
-			zap.Error(err))
-	}
-
+	updateProgress(55, "等待实例可执行命令...")
+	// Exec readiness below covers the RUNNING transition too. Removing the
+	// separate fixed 30-second state wait makes the image-specific boot budget
+	// effective from the first readiness check.
 	// 验证实例可以执行命令（容器和虚拟机都需要）
 	if config.InstanceType == "vm" {
-		waitTimeout := incusExecReadyTimeout(config.InstanceType)
+		waitTimeout := incusExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)
 		updateProgress(58, fmt.Sprintf("等待虚拟机Agent启动（最多%d秒）...", waitTimeout))
-		if err := i.waitForInstanceExecReady(config.Name, waitTimeout); err != nil {
+		if err := i.waitForInstanceExecReady(bootCtx, config.Name, waitTimeout); err != nil {
 			global.APP_LOG.Error("等待虚拟机Agent启动超时",
 				zap.String("instanceName", config.Name),
 				zap.Int("timeoutSeconds", waitTimeout),
@@ -395,9 +398,9 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 				zap.String("instanceName", config.Name))
 		}
 	} else {
-		waitTimeout := incusExecReadyTimeout(config.InstanceType)
+		waitTimeout := incusExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)
 		updateProgress(58, fmt.Sprintf("等待容器启动（最多%d秒）...", waitTimeout))
-		if err := i.waitForInstanceExecReady(config.Name, waitTimeout); err != nil {
+		if err := i.waitForInstanceExecReady(bootCtx, config.Name, waitTimeout); err != nil {
 			global.APP_LOG.Warn("等待容器启动超时",
 				zap.String("instanceName", config.Name),
 				zap.Int("timeoutSeconds", waitTimeout),
@@ -433,13 +436,16 @@ func (i *IncusProvider) sshCreateInstanceWithProgress(ctx context.Context, confi
 		return fmt.Errorf("配置实例系统失败: %w", err)
 	}
 
-	waitTimeout := incusExecReadyTimeout(config.InstanceType)
-	updateProgress(80, fmt.Sprintf("等待实例完全启动（最多%d秒）...", waitTimeout))
-	if err := i.waitForInstanceExecReady(config.Name, waitTimeout); err != nil {
-		global.APP_LOG.Warn("等待实例完全启动超时，继续后续流程",
+	recheckTimeout := incusExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)
+	if recheckTimeout > 60 {
+		recheckTimeout = 60
+	}
+	updateProgress(80, fmt.Sprintf("确认实例启动状态（最多%d秒）...", recheckTimeout))
+	if err := i.waitForInstanceExecReady(bootCtx, config.Name, recheckTimeout); err != nil {
+		global.APP_LOG.Warn("实例就绪复查超时，继续后续流程",
 			zap.String("instanceName", config.Name),
 			zap.String("instanceType", config.InstanceType),
-			zap.Int("timeoutSeconds", waitTimeout),
+			zap.Int("timeoutSeconds", recheckTimeout),
 			zap.Error(err))
 	} else {
 		global.APP_LOG.Debug("实例已启动",

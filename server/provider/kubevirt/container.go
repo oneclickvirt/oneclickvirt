@@ -184,7 +184,8 @@ func (p *KubeVirtProvider) sshCreateK3sContainer(ctx context.Context, config pro
 	updateProgress(45, "创建K3s Deployment")
 	p.sshClient.Execute(fmt.Sprintf("kubectl delete deploy %s -n %s --ignore-not-found=true 2>/dev/null", shellSingleQuote(name), shellSingleQuote(Namespace)))
 	deployCmd := fmt.Sprintf("cat << 'DEPLOYEOF' | kubectl apply -f - 2>&1\n%s\nDEPLOYEOF", deploymentYAML)
-	output, err := p.sshClient.Execute(deployCmd)
+	initDeadline := time.Now().Add(utils.ResolveImageLifecycleTimeout(config.InstanceInitTimeoutSeconds, utils.DefaultImageLifecycleTimeouts("kubevirt", "container").InstanceInit))
+	output, err := utils.ExecuteShellCommandWithLifecycleDeadline(ctx, p.sshClient, deployCmd, initDeadline, "KubeVirt Deployment")
 	if err != nil {
 		global.APP_LOG.Error("KubeVirt容器Deployment创建失败", zap.String("name", config.Name), zap.String("output", utils.TruncateString(output, 500)), zap.Error(err))
 		return fmt.Errorf("failed to create k3s deployment: %w (kubectl output: %s)", err, utils.TruncateString(strings.TrimSpace(output), 1200))
@@ -195,7 +196,7 @@ func (p *KubeVirtProvider) sshCreateK3sContainer(ctx context.Context, config pro
 		svcYAML := buildKubeVirtContainerServiceYAML(name, ports)
 		p.sshClient.Execute(fmt.Sprintf("kubectl delete svc %s -n %s --ignore-not-found=true 2>/dev/null", shellSingleQuote(name+"-ports"), shellSingleQuote(Namespace)))
 		svcCmd := fmt.Sprintf("cat << 'SVCEOF' | kubectl apply -f - 2>&1\n%s\nSVCEOF", svcYAML)
-		output, err = p.sshClient.Execute(svcCmd)
+		output, err = utils.ExecuteShellCommandWithLifecycleDeadline(ctx, p.sshClient, svcCmd, initDeadline, "KubeVirt Service")
 		if err != nil {
 			global.APP_LOG.Warn("KubeVirt容器Service创建失败", zap.String("name", config.Name), zap.String("output", utils.TruncateString(output, 500)), zap.Error(err))
 			return fmt.Errorf("failed to create k3s service: %w (kubectl output: %s)", err, utils.TruncateString(strings.TrimSpace(output), 1200))
@@ -203,8 +204,9 @@ func (p *KubeVirtProvider) sshCreateK3sContainer(ctx context.Context, config pro
 	}
 
 	updateProgress(80, "等待K3s容器就绪")
-	rolloutCmd := fmt.Sprintf("kubectl rollout status deploy/%s -n %s --timeout=180s 2>&1", shellSingleQuote(name), shellSingleQuote(Namespace))
-	output, err = p.sshClient.Execute(rolloutCmd)
+	bootTimeout := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, kubeVirtGuestBootTimeout)
+	rolloutCmd := fmt.Sprintf("kubectl rollout status deploy/%s -n %s --timeout=%ds 2>&1", shellSingleQuote(name), shellSingleQuote(Namespace), int(bootTimeout.Seconds()))
+	output, err = utils.ExecuteShellCommandTimeoutContext(ctx, p.sshClient, rolloutCmd, bootTimeout)
 	if err != nil {
 		diagnostics := p.collectK3sContainerDiagnostics(ctx, name)
 		_ = p.sshDeleteK3sContainer(context.Background(), name)
@@ -237,6 +239,7 @@ func (p *KubeVirtProvider) prepareK3sContainerImage(ctx context.Context, config 
 	}
 	targetRef := fmt.Sprintf("localhost/oneclickvirt/%s:latest", name)
 	dest := path.Join("/var/lib/oneclickvirt/k3s-images", name+".tar.gz")
+	importTimeout := utils.ResolveImageLifecycleTimeout(config.ImageImportTimeoutSeconds, kubeVirtDataVolumeImportTimeout)
 	script := fmt.Sprintf(`set -e
 umask 077
 image_dir=%s
@@ -246,9 +249,9 @@ load_log="${dest}.import.log"
 mkdir -p "$image_dir"
 rm -f "$load_log"
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL --connect-timeout 15 --max-time 300 --retry 2 --retry-delay 2 --retry-max-time 360 -o "$dest" %s
+  curl -fsSL --connect-timeout 15 --max-time %[4]d --retry 2 --retry-delay 2 --retry-max-time %[4]d -o "$dest" %s
 else
-  timeout 360 wget -q --timeout=30 --tries=3 -O "$dest" %s
+  timeout %[4]d wget -q --timeout=30 --tries=3 -O "$dest" %s
 fi
 if [ ! -s "$dest" ]; then
   echo "downloaded container image is empty: $dest" >&2
@@ -283,9 +286,9 @@ else
   exit 1
 fi
 printf '%%s' "$target_ref"`, shellSingleQuote("/var/lib/oneclickvirt/k3s-images"), shellSingleQuote(dest), shellSingleQuote(targetRef),
-		shellSingleQuote(resolvedURL), shellSingleQuote(resolvedURL), kubeVirtContainerImageLoaderFunction())
+		int(importTimeout.Seconds()), shellSingleQuote(resolvedURL), kubeVirtContainerImageLoaderFunction())
 	updateProgress(30, "下载并导入K3s容器镜像")
-	output, err := p.sshClient.Execute(script)
+	output, err := utils.ExecuteShellCommandTimeoutContext(ctx, p.sshClient, script, importTimeout)
 	if err != nil {
 		return "", fmt.Errorf("failed to import k3s container image: %w (output: %s)", err, utils.TruncateString(output, 1200))
 	}

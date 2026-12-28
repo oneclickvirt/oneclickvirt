@@ -260,9 +260,18 @@ func (p *QEMUProvider) sshCreateInstance(ctx context.Context, config provider.In
 		}
 
 		tmpPath := baseImage + ".tmp"
+		imageImportTimeout := utils.ResolveImageLifecycleTimeout(
+			config.ImageImportTimeoutSeconds,
+			utils.DefaultImageLifecycleTimeouts("qemu", "vm").ImageImport,
+		)
+		imageImportDeadline := time.Now().Add(imageImportTimeout)
 		runDownload := func(rawURL string) (string, error) {
 			downloadScript := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(rawURL), tmpPath, baseImage)
-			return p.sshClient.ExecuteViaTempScript(downloadScript, nil, 30*time.Minute)
+			remaining := time.Until(imageImportDeadline)
+			if remaining <= 0 {
+				return "", context.DeadlineExceeded
+			}
+			return p.sshClient.ExecuteViaTempScript(downloadScript, nil, remaining)
 		}
 		dlOutput, dlErr := runDownload(downloadURL)
 		if dlErr != nil {
@@ -427,7 +436,19 @@ func (p *QEMUProvider) sshCreateInstance(ctx context.Context, config provider.In
 		shellSingleQuote("type=smbios,system.serial=ds=nocloud"),
 		shellSingleQuote("pty,target_type=serial"), bootArgs)
 
-	output, err = p.sshClient.Execute(virtCmd)
+	instanceInitTimeout := utils.ResolveImageLifecycleTimeout(
+		config.InstanceInitTimeoutSeconds,
+		utils.DefaultImageLifecycleTimeouts("qemu", "vm").InstanceInit,
+	)
+	instanceInitDeadline := time.Now().Add(instanceInitTimeout)
+	runInstanceInit := func(command string) (string, error) {
+		remaining := time.Until(instanceInitDeadline)
+		if remaining <= 0 {
+			return "", context.DeadlineExceeded
+		}
+		return p.sshClient.ExecuteWithTimeout(command, remaining)
+	}
+	output, err = runInstanceInit(virtCmd)
 	virtRC := err
 
 	// 如果失败，用 detect=on,require=off 重试
@@ -448,7 +469,7 @@ func (p *QEMUProvider) sshCreateInstance(ctx context.Context, config provider.In
 			shellSingleQuote("detect=on,require=off"),
 			shellSingleQuote("type=smbios,system.serial=ds=nocloud"),
 			shellSingleQuote("pty,target_type=serial"), bootArgs)
-		output, err = p.sshClient.Execute(retryCmd)
+		output, err = runInstanceInit(retryCmd)
 		virtRC = err
 	}
 
@@ -469,7 +490,7 @@ func (p *QEMUProvider) sshCreateInstance(ctx context.Context, config provider.In
 			shellSingleQuote("detect=on,require=off"),
 			shellSingleQuote("type=smbios,system.serial=ds=nocloud"),
 			shellSingleQuote("pty,target_type=serial"), bootArgs)
-		output, err = p.sshClient.Execute(tcgCmd)
+		output, err = runInstanceInit(tcgCmd)
 		virtRC = err
 		virtType = "qemu"
 	}
@@ -505,14 +526,27 @@ func (p *QEMUProvider) sshCreateInstance(ctx context.Context, config provider.In
 	if virtType == "qemu" {
 		startWaitSeconds = 300
 	}
+	guestBootTimeout := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, time.Duration(startWaitSeconds)*time.Second)
+	guestBootDeadline := time.Now().Add(guestBootTimeout)
+	startWaitSeconds = int(guestBootTimeout.Seconds())
 	var vmStarted bool
-	for i := 0; i < startWaitSeconds/2; i++ {
-		statusOutput, err := p.sshClient.Execute(fmt.Sprintf("LC_ALL=C NO_COLOR=1 virsh domstate %s 2>/dev/null", shellSingleQuote(config.Name)))
+	for {
+		remaining := time.Until(guestBootDeadline)
+		if remaining <= 0 {
+			break
+		}
+		statusOutput, err := p.sshClient.ExecuteWithTimeout(
+			fmt.Sprintf("LC_ALL=C NO_COLOR=1 virsh domstate %s 2>/dev/null", shellSingleQuote(config.Name)),
+			min(remaining, 10*time.Second),
+		)
 		if err == nil && mapVirshStatus(statusOutput) == "running" {
 			vmStarted = true
 			break
 		}
-		if err := sleepWithContext(ctx, 2*time.Second); err != nil {
+		if !time.Now().Before(guestBootDeadline) {
+			break
+		}
+		if err := sleepWithContext(ctx, min(time.Until(guestBootDeadline), 2*time.Second)); err != nil {
 			global.APP_LOG.Warn("QEMU虚拟机创建等待启动被取消，开始清理远端资源",
 				zap.String("name", utils.TruncateString(config.Name, 32)),
 				zap.Error(err))

@@ -14,6 +14,7 @@ import (
 	imageModel "oneclickvirt/model/image"
 	providerModel "oneclickvirt/model/provider"
 	resourceModel "oneclickvirt/model/resource"
+	systemModel "oneclickvirt/model/system"
 	"oneclickvirt/provider"
 	"oneclickvirt/utils"
 
@@ -220,6 +221,13 @@ func (s *ProviderApiService) CreateInstanceByProviderID(ctx context.Context, pro
 		}
 
 		config.ImageURL = imageURL
+		var systemImage systemModel.SystemImage
+		if err := global.GetDB().First(&systemImage, req.SystemImageID).Error; err != nil {
+			return fmt.Errorf("读取系统镜像超时配置失败: %w", err)
+		}
+		config.ImageImportTimeoutSeconds = systemImage.ImageImportTimeoutSeconds
+		config.InstanceInitTimeoutSeconds = systemImage.InstanceInitTimeoutSeconds
+		config.GuestBootTimeoutSeconds = systemImage.GuestBootTimeoutSeconds
 		global.APP_LOG.Debug("镜像信息准备完成", zap.String("imageURL", imageURL))
 	}
 

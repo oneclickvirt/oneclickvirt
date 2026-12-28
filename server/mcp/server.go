@@ -714,13 +714,16 @@ func (s *MCPServer) getInstanceDetail(args map[string]interface{}) (string, erro
 // Allow only creation metadata in both catalogs. URLs can contain signed
 // credentials, and descriptions may contain private operator notes.
 type catalogImage struct {
-	ID           uint   `json:"id"`
-	Name         string `json:"name"`
-	ProviderType string `json:"providerType"`
-	InstanceType string `json:"instanceType"`
-	Architecture string `json:"architecture"`
-	Status       string `json:"status,omitempty"`
-	BootWarning  string `json:"bootWarning,omitempty"`
+	ID                         uint   `json:"id"`
+	Name                       string `json:"name"`
+	ProviderType               string `json:"providerType"`
+	InstanceType               string `json:"instanceType"`
+	Architecture               string `json:"architecture"`
+	Status                     string `json:"status,omitempty"`
+	BootWarning                string `json:"bootWarning,omitempty"`
+	ImageImportTimeoutSeconds  int    `json:"imageImportTimeoutSeconds,omitempty"`
+	InstanceInitTimeoutSeconds int    `json:"instanceInitTimeoutSeconds,omitempty"`
+	GuestBootTimeoutSeconds    int    `json:"guestBootTimeoutSeconds,omitempty"`
 
 	OSType      string `json:"osType,omitempty"`
 	OSVersion   string `json:"osVersion,omitempty"`

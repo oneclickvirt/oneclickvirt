@@ -206,6 +206,11 @@ func (c *ContainerdProvider) sshCreateInstanceWithProgress(ctx context.Context, 
 	} else {
 		imageExistsResult := c.imageExists(imageNameWithPrefix)
 		if !imageExistsResult {
+			imageImportTimeout := utils.ResolveImageLifecycleTimeout(
+				config.ImageImportTimeoutSeconds,
+				utils.DefaultImageLifecycleTimeouts("containerd", config.InstanceType).ImageImport,
+			)
+			imageImportDeadline := time.Now().Add(imageImportTimeout)
 			if config.ImageURL != "" {
 				imageURL := config.ImageURL
 				imageName := config.Image
@@ -216,13 +221,21 @@ func (c *ContainerdProvider) sshCreateInstanceWithProgress(ctx context.Context, 
 					}
 
 					updateProgress(30, "下载镜像到远程服务器...")
-					remotePath, err := c.downloadImageToRemote(imageURL, imageName, c.config.Country, c.config.Architecture, useCDN)
+					remaining, err := utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Containerd镜像导入")
+					if err != nil {
+						return nil, err
+					}
+					remotePath, err := c.downloadImageToRemoteWithTimeout(imageURL, imageName, c.config.Country, c.config.Architecture, useCDN, remaining)
 					if err != nil {
 						return nil, fmt.Errorf("下载镜像失败: %w", err)
 					}
 
 					updateProgress(50, "加载镜像到Containerd...")
-					if err := c.loadImageToContainerd(remotePath, imageNameWithPrefix); err != nil {
+					remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Containerd镜像导入")
+					if err != nil {
+						return nil, err
+					}
+					if err := c.loadImageToContainerd(remotePath, imageNameWithPrefix, remaining); err != nil {
 						global.APP_LOG.Warn("Containerd镜像加载失败，尝试重新下载",
 							zap.String("image", utils.TruncateString(imageNameWithPrefix, 64)),
 							zap.Error(err))
@@ -231,13 +244,21 @@ func (c *ContainerdProvider) sshCreateInstanceWithProgress(ctx context.Context, 
 						c.cleanupContainerdImage(imageNameWithPrefix)
 
 						updateProgress(40, "重新下载镜像...")
-						remotePath, err = c.downloadImageToRemote(imageURL, imageName, c.config.Country, c.config.Architecture, useCDN)
+						remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Containerd镜像导入")
+						if err != nil {
+							return nil, err
+						}
+						remotePath, err = c.downloadImageToRemoteWithTimeout(imageURL, imageName, c.config.Country, c.config.Architecture, useCDN, remaining)
 						if err != nil {
 							return nil, fmt.Errorf("重新下载镜像失败: %w", err)
 						}
 
 						updateProgress(55, "重新加载镜像到Containerd...")
-						if err := c.loadImageToContainerd(remotePath, imageNameWithPrefix); err != nil {
+						remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Containerd镜像导入")
+						if err != nil {
+							return nil, err
+						}
+						if err := c.loadImageToContainerd(remotePath, imageNameWithPrefix, remaining); err != nil {
 							return nil, fmt.Errorf("重新加载镜像失败: %w", err)
 						}
 					}
@@ -256,7 +277,11 @@ func (c *ContainerdProvider) sshCreateInstanceWithProgress(ctx context.Context, 
 					zap.String("rawImage", utils.TruncateString(config.Image, 64)),
 					zap.String("targetImage", utils.TruncateString(imageNameWithPrefix, 64)))
 
-				pullErr := c.sshPullImage(ctx, config.Image)
+				pullTimeout, err := utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Containerd镜像导入")
+				if err != nil {
+					return err
+				}
+				pullErr := c.sshPullImageWithTimeout(ctx, config.Image, pullTimeout)
 				if pullErr != nil {
 					global.APP_LOG.Error("从 registry 拉取镜像也失败",
 						zap.String("rawImage", utils.TruncateString(config.Image, 64)),
@@ -479,8 +504,15 @@ func (c *ContainerdProvider) sshCreateInstanceWithProgress(ctx context.Context, 
 	global.APP_LOG.Debug("开始执行Containerd创建命令",
 		zap.String("name", utils.TruncateString(config.Name, 32)))
 
+	instanceInitDeadline := time.Now().Add(utils.ResolveImageLifecycleTimeout(
+		config.InstanceInitTimeoutSeconds,
+		utils.DefaultImageLifecycleTimeouts("containerd", config.InstanceType).InstanceInit,
+	))
+	runInstanceInit := func(command string) (string, error) {
+		return utils.ExecuteShellCommandWithLifecycleDeadline(ctx, c.sshClient, command, instanceInitDeadline, "Containerd实例创建")
+	}
 	effectiveCmd := cmd
-	output, err := utils.ExecuteShellCommandContext(ctx, c.sshClient, effectiveCmd)
+	output, err := runInstanceInit(effectiveCmd)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -493,7 +525,7 @@ func (c *ContainerdProvider) sshCreateInstanceWithProgress(ctx context.Context, 
 			return fmt.Errorf("创建回退前清理失败: %w", cleanupErr)
 		}
 		effectiveCmd = strings.Replace(cmd, gpuOptStr, "", 1)
-		output, err = utils.ExecuteShellCommandContext(ctx, c.sshClient, effectiveCmd)
+		output, err = runInstanceInit(effectiveCmd)
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -530,7 +562,7 @@ func (c *ContainerdProvider) sshCreateInstanceWithProgress(ctx context.Context, 
 	}
 
 	updateProgress(96, "等待容器完全启动...")
-	if err := c.ensureContainerRunning(ctx, config.Name); err != nil {
+	if err := c.ensureContainerRunning(ctx, config.Name, config.GuestBootTimeoutSeconds); err != nil {
 		return fmt.Errorf("新建容器未就绪: %w", err)
 	}
 

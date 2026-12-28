@@ -57,11 +57,18 @@ func (p *ProxmoxProvider) sshStartInstance(ctx context.Context, id string) error
 // the new row, so rediscovery here can incorrectly report that creation
 // succeeded while leaving the guest stopped.
 func (p *ProxmoxProvider) sshStartKnownInstance(ctx context.Context, vmid, instanceType string) error {
+	return p.sshStartKnownInstanceWithTimeout(ctx, vmid, instanceType, 0)
+}
+
+func (p *ProxmoxProvider) sshStartKnownInstanceWithTimeout(ctx context.Context, vmid, instanceType string, timeoutOverrideSeconds int) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	vmid = strings.TrimSpace(vmid)
 	instanceType = strings.ToLower(strings.TrimSpace(instanceType))
+	maxWaitTime := utils.ResolveImageLifecycleTimeout(timeoutOverrideSeconds, proxmoxStartWaitTimeout(instanceType))
+	waitCtx, cancel := context.WithTimeout(ctx, maxWaitTime)
+	defer cancel()
 	numericVMID, err := strconv.Atoi(vmid)
 	if err != nil || numericVMID <= 0 {
 		return fmt.Errorf("invalid Proxmox VMID %q", vmid)
@@ -80,12 +87,8 @@ func (p *ProxmoxProvider) sshStartKnownInstance(ctx context.Context, vmid, insta
 		return fmt.Errorf("unknown instance type: %s", instanceType)
 	}
 
-	statusOutput, err := utils.ExecuteShellCommandContext(ctx, p.sshClient, statusCommand)
+	statusOutput, err := utils.ExecuteShellCommandContext(waitCtx, p.sshClient, statusCommand)
 	if err == nil && parsePVEStatusOutput(statusOutput) == "running" {
-		// 实例已经在运行，等待3秒认为启动成功
-		if err := utils.SleepContext(ctx, 3*time.Second); err != nil {
-			return err
-		}
 		global.APP_LOG.Debug("Proxmox实例已经在运行",
 			zap.String("id", vmid),
 			zap.String("vmid", vmid),
@@ -94,9 +97,9 @@ func (p *ProxmoxProvider) sshStartKnownInstance(ctx context.Context, vmid, insta
 	}
 
 	// 执行启动命令
-	startOutput, err := utils.ExecuteShellCommandContext(ctx, p.sshClient, startCommand)
+	startOutput, err := utils.ExecuteShellCommandTimeoutContext(waitCtx, p.sshClient, startCommand, maxWaitTime)
 	if err != nil {
-		statusAfter, statusErr := utils.ExecuteShellCommandContext(ctx, p.sshClient, statusCommand)
+		statusAfter, statusErr := utils.ExecuteShellCommandContext(waitCtx, p.sshClient, statusCommand)
 		if statusErr == nil && parsePVEStatusOutput(statusAfter) == "running" {
 			global.APP_LOG.Debug("Proxmox启动命令失败后状态已变为运行，继续流程",
 				zap.String("id", vmid),
@@ -114,10 +117,7 @@ func (p *ProxmoxProvider) sshStartKnownInstance(ctx context.Context, vmid, insta
 		zap.String("type", instanceType))
 
 	// 等待实例真正启动
-	maxWaitTime := proxmoxStartWaitTimeout(instanceType)
 	checkInterval := 3 * time.Second
-	waitCtx, cancel := context.WithTimeout(ctx, maxWaitTime)
-	defer cancel()
 	startTime := time.Now()
 	lastStatus := strings.TrimSpace(statusOutput)
 	var lastStatusErr error
@@ -150,7 +150,7 @@ func (p *ProxmoxProvider) sshStartKnownInstance(ctx context.Context, vmid, insta
 			if instanceType == "vm" {
 				// 快速检测2次，判断是否支持Agent
 				agentSupported := false
-				for i := 0; i < 2; i++ {
+				for i := 0; i < 2 && waitCtx.Err() == nil; i++ {
 					agentCmd := fmt.Sprintf("qm agent %s ping 2>/dev/null", vmid)
 					_, err := utils.ExecuteShellCommandContext(waitCtx, p.sshClient, agentCmd)
 					if err == nil {
@@ -160,7 +160,7 @@ func (p *ProxmoxProvider) sshStartKnownInstance(ctx context.Context, vmid, insta
 						break
 					}
 					if err := utils.SleepContext(waitCtx, 2*time.Second); err != nil {
-						return err
+						break
 					}
 				}
 
@@ -168,7 +168,7 @@ func (p *ProxmoxProvider) sshStartKnownInstance(ctx context.Context, vmid, insta
 				if !agentSupported {
 					agentWaitTime := 12 * time.Second
 					agentStartTime := time.Now()
-					for time.Since(agentStartTime) < agentWaitTime {
+					for time.Since(agentStartTime) < agentWaitTime && waitCtx.Err() == nil {
 						agentCmd := fmt.Sprintf("qm agent %s ping 2>/dev/null", vmid)
 						_, err := utils.ExecuteShellCommandContext(waitCtx, p.sshClient, agentCmd)
 						if err == nil {
@@ -178,16 +178,12 @@ func (p *ProxmoxProvider) sshStartKnownInstance(ctx context.Context, vmid, insta
 							break
 						}
 						if err := utils.SleepContext(waitCtx, 3*time.Second); err != nil {
-							return err
+							break
 						}
 					}
 				}
 			}
 
-			// 额外等待确保系统稳定
-			if err := utils.SleepContext(waitCtx, 3*time.Second); err != nil {
-				return err
-			}
 			return nil
 		}
 

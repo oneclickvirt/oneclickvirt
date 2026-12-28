@@ -10714,6 +10714,24 @@ const docTemplate = `{
                     "管理员管理"
                 ],
                 "summary": "更新System 镜像",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "系统镜像ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "更新系统镜像请求参数",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/system.UpdateSystemImageRequest"
+                        }
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "更新System 镜像成功",
@@ -24278,8 +24296,15 @@ const docTemplate = `{
                     "description": "GPU直通配置（LXD/Incus 原生支持，Docker/Podman/Containerd/Orbstack 尽力通过运行参数附加）",
                     "type": "boolean"
                 },
+                "guest_boot_timeout_seconds": {
+                    "type": "integer"
+                },
                 "image": {
                     "type": "string"
+                },
+                "image_import_timeout_seconds": {
+                    "description": "Per-image lifecycle stage overrides in seconds. Zero selects the\nprovider-specific default for that stage.",
+                    "type": "integer"
                 },
                 "image_path": {
                     "description": "镜像文件路径",
@@ -24288,6 +24313,9 @@ const docTemplate = `{
                 "image_url": {
                     "description": "镜像下载URL",
                     "type": "string"
+                },
+                "instance_init_timeout_seconds": {
+                    "type": "integer"
                 },
                 "instance_type": {
                     "description": "container 或 vm",
@@ -24979,6 +25007,24 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "guestBootTimeoutSeconds": {
+                    "description": "Guest boot and SSH readiness wait in seconds. 0 uses provider default.",
+                    "type": "integer",
+                    "maximum": 172800,
+                    "minimum": 0
+                },
+                "imageImportTimeoutSeconds": {
+                    "description": "Image download/import wait in seconds. 0 uses provider default.",
+                    "type": "integer",
+                    "maximum": 172800,
+                    "minimum": 0
+                },
+                "instanceInitTimeoutSeconds": {
+                    "description": "Provider instance creation wait in seconds. 0 uses provider default.",
+                    "type": "integer",
+                    "maximum": 172800,
+                    "minimum": 0
+                },
                 "instanceType": {
                     "type": "string",
                     "enum": [
@@ -25191,6 +25237,104 @@ const docTemplate = `{
                 },
                 "timestamp": {
                     "type": "string"
+                }
+            }
+        },
+        "system.UpdateSystemImageRequest": {
+            "type": "object",
+            "properties": {
+                "architecture": {
+                    "type": "string",
+                    "enum": [
+                        "amd64",
+                        "arm64",
+                        "s390x"
+                    ]
+                },
+                "checksum": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "guestBootTimeoutSeconds": {
+                    "description": "Guest boot and SSH readiness wait in seconds. 0 uses provider default.",
+                    "type": "integer",
+                    "maximum": 172800,
+                    "minimum": 0
+                },
+                "imageImportTimeoutSeconds": {
+                    "description": "Image download/import wait in seconds. 0 uses provider default.",
+                    "type": "integer",
+                    "maximum": 172800,
+                    "minimum": 0
+                },
+                "instanceInitTimeoutSeconds": {
+                    "description": "Provider instance creation wait in seconds. 0 uses provider default.",
+                    "type": "integer",
+                    "maximum": 172800,
+                    "minimum": 0
+                },
+                "instanceType": {
+                    "type": "string",
+                    "enum": [
+                        "vm",
+                        "container"
+                    ]
+                },
+                "minDiskMB": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "minMemoryMB": {
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "name": {
+                    "type": "string"
+                },
+                "osType": {
+                    "type": "string"
+                },
+                "osVersion": {
+                    "type": "string"
+                },
+                "providerType": {
+                    "type": "string",
+                    "enum": [
+                        "proxmox",
+                        "lxd",
+                        "incus",
+                        "docker",
+                        "podman",
+                        "containerd",
+                        "orbstack",
+                        "qemu",
+                        "kubevirt",
+                        "vmware",
+                        "virtualbox",
+                        "multipass",
+                        "vagrant"
+                    ]
+                },
+                "size": {
+                    "type": "integer"
+                },
+                "status": {
+                    "type": "string",
+                    "enum": [
+                        "active",
+                        "inactive"
+                    ]
+                },
+                "tags": {
+                    "type": "string"
+                },
+                "url": {
+                    "type": "string"
+                },
+                "useCdn": {
+                    "type": "boolean"
                 }
             }
         },
@@ -25726,11 +25870,20 @@ const docTemplate = `{
                 "displayName": {
                     "type": "string"
                 },
+                "guestBootTimeoutSeconds": {
+                    "type": "integer"
+                },
                 "id": {
+                    "type": "integer"
+                },
+                "imageImportTimeoutSeconds": {
                     "type": "integer"
                 },
                 "imageUrl": {
                     "type": "string"
+                },
+                "instanceInitTimeoutSeconds": {
+                    "type": "integer"
                 },
                 "instanceType": {
                     "type": "string"

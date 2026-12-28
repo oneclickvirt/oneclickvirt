@@ -280,21 +280,24 @@ type AvailableProviderResponse struct {
 
 // SystemImageResponse 系统镜像响应
 type SystemImageResponse struct {
-	BootWarning  string `json:"bootWarning,omitempty"`
-	ID           uint   `json:"id"`
-	Name         string `json:"name"`
-	DisplayName  string `json:"displayName"`
-	Version      string `json:"version"`
-	Architecture string `json:"architecture"`
-	OsType       string `json:"osType"`
-	ProviderType string `json:"providerType"`
-	InstanceType string `json:"instanceType"`
-	ImageURL     string `json:"imageUrl"`
-	Description  string `json:"description"`
-	IsActive     bool   `json:"isActive"`
-	MinMemoryMB  int    `json:"minMemoryMB"`
-	MinDiskMB    int    `json:"minDiskMB"`
-	UseCDN       bool   `json:"useCdn"`
+	BootWarning                string `json:"bootWarning,omitempty"`
+	ImageImportTimeoutSeconds  int    `json:"imageImportTimeoutSeconds,omitempty"`
+	InstanceInitTimeoutSeconds int    `json:"instanceInitTimeoutSeconds,omitempty"`
+	GuestBootTimeoutSeconds    int    `json:"guestBootTimeoutSeconds,omitempty"`
+	ID                         uint   `json:"id"`
+	Name                       string `json:"name"`
+	DisplayName                string `json:"displayName"`
+	Version                    string `json:"version"`
+	Architecture               string `json:"architecture"`
+	OsType                     string `json:"osType"`
+	ProviderType               string `json:"providerType"`
+	InstanceType               string `json:"instanceType"`
+	ImageURL                   string `json:"imageUrl"`
+	Description                string `json:"description"`
+	IsActive                   bool   `json:"isActive"`
+	MinMemoryMB                int    `json:"minMemoryMB"`
+	MinDiskMB                  int    `json:"minDiskMB"`
+	UseCDN                     bool   `json:"useCdn"`
 }
 
 // InstanceConfigResponse 实例配置响应

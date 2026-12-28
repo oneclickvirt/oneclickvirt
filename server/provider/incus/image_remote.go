@@ -31,7 +31,7 @@ func (i *IncusProvider) isRemoteFileValid(remotePath string) bool {
 }
 
 // downloadImageToRemote 在远程服务器上下载镜像
-func (i *IncusProvider) downloadImageToRemote(imageURL, imageName, architecture, instanceType string, useCDN bool) (string, error) {
+func (i *IncusProvider) downloadImageToRemote(imageURL, imageName, architecture, instanceType string, useCDN bool, timeoutOverride ...time.Duration) (string, error) {
 	// 根据实例类型确定远程下载目录
 	var downloadDir string
 	if instanceType == "vm" {
@@ -72,7 +72,11 @@ func (i *IncusProvider) downloadImageToRemote(imageURL, imageName, architecture,
 		zap.Bool("useCDN", useCDN))
 
 	// 在远程服务器上下载文件
-	if err := i.downloadFileToRemote(downloadURL, remotePath); err != nil {
+	downloadTimeout := 30 * time.Minute
+	if len(timeoutOverride) > 0 && timeoutOverride[0] > 0 {
+		downloadTimeout = timeoutOverride[0]
+	}
+	if err := i.downloadFileToRemoteWithTimeout(downloadURL, remotePath, downloadTimeout); err != nil {
 		// 下载失败，删除不完整的文件
 		i.removeRemoteFile(remotePath)
 		return "", fmt.Errorf("远程下载镜像失败: %w", err)
@@ -85,7 +89,7 @@ func (i *IncusProvider) downloadImageToRemote(imageURL, imageName, architecture,
 	return remotePath, nil
 }
 
-// downloadFileToRemote 在远程服务器上下载文件
+// downloadFileToRemoteWithTimeout 在远程服务器上下载文件
 
 // generateRemoteFileName 生成远程文件名
 func (i *IncusProvider) generateRemoteFileName(imageName, imageURL, architecture, instanceType string) string {
@@ -118,11 +122,7 @@ func (i *IncusProvider) removeRemoteFile(remotePath string) error {
 	return err
 }
 
-// downloadFileToRemote 在远程服务器上下载文件
-func (i *IncusProvider) downloadFileToRemote(url, remotePath string) error {
-	return i.downloadFileToRemoteWithTimeout(url, remotePath, 30*time.Minute)
-}
-
+// downloadFileToRemoteWithTimeout 在远程服务器上下载文件
 func (i *IncusProvider) downloadFileToRemoteWithTimeout(url, remotePath string, timeout time.Duration) error {
 	tmpPath := remotePath + ".tmp"
 	script := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(url), tmpPath, remotePath)

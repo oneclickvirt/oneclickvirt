@@ -32,39 +32,45 @@ func systemImageResponse(image systemModel.SystemImage) SystemImageResponse {
 
 // CreateSystemImageRequest 创建系统镜像请求
 type CreateSystemImageRequest struct {
-	Name         string `json:"name" binding:"required"`
-	ProviderType string `json:"providerType" binding:"required,oneof=proxmox lxd incus docker podman containerd orbstack qemu kubevirt vmware virtualbox multipass vagrant"`
-	InstanceType string `json:"instanceType" binding:"required,oneof=vm container"`
-	Architecture string `json:"architecture" binding:"required,oneof=amd64 arm64 s390x"`
-	URL          string `json:"url" binding:"required,url"`
-	Checksum     string `json:"checksum"`
-	Size         int64  `json:"size"`
-	Description  string `json:"description"`
-	OSType       string `json:"osType"`
-	OSVersion    string `json:"osVersion"`
-	Tags         string `json:"tags"`
-	MinMemoryMB  int    `json:"minMemoryMB" binding:"required,min=1"`
-	MinDiskMB    int    `json:"minDiskMB" binding:"required,min=1"`
-	UseCDN       bool   `json:"useCdn"`
+	Name                       string `json:"name" binding:"required"`
+	ProviderType               string `json:"providerType" binding:"required,oneof=proxmox lxd incus docker podman containerd orbstack qemu kubevirt vmware virtualbox multipass vagrant"`
+	InstanceType               string `json:"instanceType" binding:"required,oneof=vm container"`
+	Architecture               string `json:"architecture" binding:"required,oneof=amd64 arm64 s390x"`
+	URL                        string `json:"url" binding:"required,url"`
+	Checksum                   string `json:"checksum"`
+	Size                       int64  `json:"size"`
+	Description                string `json:"description"`
+	OSType                     string `json:"osType"`
+	OSVersion                  string `json:"osVersion"`
+	Tags                       string `json:"tags"`
+	MinMemoryMB                int    `json:"minMemoryMB" binding:"required,min=1"`
+	MinDiskMB                  int    `json:"minDiskMB" binding:"required,min=1"`
+	ImageImportTimeoutSeconds  int    `json:"imageImportTimeoutSeconds" binding:"omitempty,min=0,max=172800"`  // Image download/import wait in seconds. 0 uses provider default.
+	InstanceInitTimeoutSeconds int    `json:"instanceInitTimeoutSeconds" binding:"omitempty,min=0,max=172800"` // Provider instance creation wait in seconds. 0 uses provider default.
+	GuestBootTimeoutSeconds    int    `json:"guestBootTimeoutSeconds" binding:"omitempty,min=0,max=172800"`    // Guest boot and SSH readiness wait in seconds. 0 uses provider default.
+	UseCDN                     bool   `json:"useCdn"`
 }
 
 // UpdateSystemImageRequest 更新系统镜像请求
 type UpdateSystemImageRequest struct {
-	Name         string `json:"name"`
-	ProviderType string `json:"providerType" binding:"omitempty,oneof=proxmox lxd incus docker podman containerd orbstack qemu kubevirt vmware virtualbox multipass vagrant"`
-	InstanceType string `json:"instanceType" binding:"omitempty,oneof=vm container"`
-	Architecture string `json:"architecture" binding:"omitempty,oneof=amd64 arm64 s390x"`
-	URL          string `json:"url" binding:"omitempty,url"`
-	Checksum     string `json:"checksum"`
-	Size         int64  `json:"size"`
-	Status       string `json:"status" binding:"omitempty,oneof=active inactive"`
-	Description  string `json:"description"`
-	OSType       string `json:"osType"`
-	OSVersion    string `json:"osVersion"`
-	Tags         string `json:"tags"`
-	MinMemoryMB  *int   `json:"minMemoryMB" binding:"omitempty,min=1"`
-	MinDiskMB    *int   `json:"minDiskMB" binding:"omitempty,min=1"`
-	UseCDN       *bool  `json:"useCdn"`
+	Name                       string `json:"name"`
+	ProviderType               string `json:"providerType" binding:"omitempty,oneof=proxmox lxd incus docker podman containerd orbstack qemu kubevirt vmware virtualbox multipass vagrant"`
+	InstanceType               string `json:"instanceType" binding:"omitempty,oneof=vm container"`
+	Architecture               string `json:"architecture" binding:"omitempty,oneof=amd64 arm64 s390x"`
+	URL                        string `json:"url" binding:"omitempty,url"`
+	Checksum                   string `json:"checksum"`
+	Size                       int64  `json:"size"`
+	Status                     string `json:"status" binding:"omitempty,oneof=active inactive"`
+	Description                string `json:"description"`
+	OSType                     string `json:"osType"`
+	OSVersion                  string `json:"osVersion"`
+	Tags                       string `json:"tags"`
+	MinMemoryMB                *int   `json:"minMemoryMB" binding:"omitempty,min=1"`
+	MinDiskMB                  *int   `json:"minDiskMB" binding:"omitempty,min=1"`
+	ImageImportTimeoutSeconds  *int   `json:"imageImportTimeoutSeconds" binding:"omitempty,min=0,max=172800"`  // Image download/import wait in seconds. 0 uses provider default.
+	InstanceInitTimeoutSeconds *int   `json:"instanceInitTimeoutSeconds" binding:"omitempty,min=0,max=172800"` // Provider instance creation wait in seconds. 0 uses provider default.
+	GuestBootTimeoutSeconds    *int   `json:"guestBootTimeoutSeconds" binding:"omitempty,min=0,max=172800"`    // Guest boot and SSH readiness wait in seconds. 0 uses provider default.
+	UseCDN                     *bool  `json:"useCdn"`
 }
 
 type SyncSystemImagesRequest struct {
@@ -273,22 +279,25 @@ func CreateSystemImage(c *gin.Context) {
 
 	// 创建系统镜像
 	image := systemModel.SystemImage{
-		Name:         req.Name,
-		ProviderType: req.ProviderType,
-		InstanceType: req.InstanceType,
-		Architecture: req.Architecture,
-		URL:          req.URL,
-		Checksum:     req.Checksum,
-		Size:         req.Size,
-		Status:       "active",
-		Description:  req.Description,
-		OSType:       req.OSType,
-		OSVersion:    req.OSVersion,
-		Tags:         req.Tags,
-		MinMemoryMB:  req.MinMemoryMB,
-		MinDiskMB:    req.MinDiskMB,
-		UseCDN:       req.UseCDN,
-		CreatedBy:    func() *uint { id := userID.(uint); return &id }(),
+		Name:                       req.Name,
+		ProviderType:               req.ProviderType,
+		InstanceType:               req.InstanceType,
+		Architecture:               req.Architecture,
+		URL:                        req.URL,
+		Checksum:                   req.Checksum,
+		Size:                       req.Size,
+		Status:                     "active",
+		Description:                req.Description,
+		OSType:                     req.OSType,
+		OSVersion:                  req.OSVersion,
+		Tags:                       req.Tags,
+		MinMemoryMB:                req.MinMemoryMB,
+		MinDiskMB:                  req.MinDiskMB,
+		ImageImportTimeoutSeconds:  req.ImageImportTimeoutSeconds,
+		InstanceInitTimeoutSeconds: req.InstanceInitTimeoutSeconds,
+		GuestBootTimeoutSeconds:    req.GuestBootTimeoutSeconds,
+		UseCDN:                     req.UseCDN,
+		CreatedBy:                  func() *uint { id := userID.(uint); return &id }(),
 	}
 
 	// 使用数据库抽象层创建
@@ -311,6 +320,8 @@ func CreateSystemImage(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security BearerAuth
+// @Param id path int true "系统镜像ID"
+// @Param request body UpdateSystemImageRequest true "更新系统镜像请求参数"
 // @Success 200 {object} common.Response{data=object} "更新System 镜像成功"
 // @Failure 400 {object} common.Response "参数错误"
 // @Failure 500 {object} common.Response "更新System 镜像失败"
@@ -439,6 +450,15 @@ func UpdateSystemImage(c *gin.Context) {
 	if req.MinDiskMB != nil {
 		updates["min_disk_mb"] = *req.MinDiskMB
 	}
+	if req.ImageImportTimeoutSeconds != nil {
+		updates["image_import_timeout_seconds"] = *req.ImageImportTimeoutSeconds
+	}
+	if req.InstanceInitTimeoutSeconds != nil {
+		updates["instance_init_timeout_seconds"] = *req.InstanceInitTimeoutSeconds
+	}
+	if req.GuestBootTimeoutSeconds != nil {
+		updates["guest_boot_timeout_seconds"] = *req.GuestBootTimeoutSeconds
+	}
 	if req.UseCDN != nil {
 		updates["use_cdn"] = *req.UseCDN
 	}
@@ -449,6 +469,15 @@ func UpdateSystemImage(c *gin.Context) {
 		return
 	}
 
+	if req.ImageImportTimeoutSeconds != nil {
+		image.ImageImportTimeoutSeconds = *req.ImageImportTimeoutSeconds
+	}
+	if req.InstanceInitTimeoutSeconds != nil {
+		image.InstanceInitTimeoutSeconds = *req.InstanceInitTimeoutSeconds
+	}
+	if req.GuestBootTimeoutSeconds != nil {
+		image.GuestBootTimeoutSeconds = *req.GuestBootTimeoutSeconds
+	}
 	common.ResponseSuccess(c, systemImageResponse(image), "更新成功")
 }
 

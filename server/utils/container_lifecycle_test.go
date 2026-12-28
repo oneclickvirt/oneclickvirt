@@ -93,6 +93,18 @@ func TestRuntimeCancellationStopsFollowupMutations(t *testing.T) {
 	}
 }
 
+func TestRuntimeStartUsesCallerBootBudget(t *testing.T) {
+	e := &runtimeLifecycleExecutor{outputs: []string{"created", "", "created", "created", "created", "created"}}
+	started := time.Now()
+	err := EnsureRuntimeContainerRunningWithTimeout(context.Background(), e, "docker", "guest", 15*time.Millisecond)
+	if err == nil {
+		t.Fatal("container that never reaches running should time out")
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("custom boot budget was not applied promptly, elapsed=%s", elapsed)
+	}
+}
+
 func TestRuntimeCreateAndCleanupProtectExistingResources(t *testing.T) {
 	for _, cli := range []string{"docker", "podman", "nerdctl"} {
 		e := &runtimeLifecycleExecutor{outputs: []string{"other\n\x1b[32mguest\x1b[0m\n"}}

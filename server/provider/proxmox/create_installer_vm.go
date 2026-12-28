@@ -37,14 +37,20 @@ func (p *ProxmoxProvider) shouldForceSSHForInstaller(ctx context.Context, config
 		return false
 	}
 	systemConfig := &provider.InstanceConfig{
-		Image:        config.Image,
-		InstanceType: config.InstanceType,
+		Image:                      config.Image,
+		InstanceType:               config.InstanceType,
+		ImageImportTimeoutSeconds:  config.ImageImportTimeoutSeconds,
+		InstanceInitTimeoutSeconds: config.InstanceInitTimeoutSeconds,
+		GuestBootTimeoutSeconds:    config.GuestBootTimeoutSeconds,
 	}
 	if err := p.queryAndSetSystemImage(ctx, systemConfig); err != nil {
 		return false
 	}
 	config.ImageURL = systemConfig.ImageURL
 	config.UseCDN = systemConfig.UseCDN
+	config.ImageImportTimeoutSeconds = systemConfig.ImageImportTimeoutSeconds
+	config.InstanceInitTimeoutSeconds = systemConfig.InstanceInitTimeoutSeconds
+	config.GuestBootTimeoutSeconds = systemConfig.GuestBootTimeoutSeconds
 	return isProxmoxInstallerImageURL(config.ImageURL)
 }
 
@@ -83,6 +89,9 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		}
 	}
 	macOSCPUArgs := ""
+	imageImportTimeout := proxmoxImageImportTimeout(config, imageURL)
+	imageImportDeadline := time.Now().Add(imageImportTimeout)
+	hasImageImportOverride := config.ImageImportTimeoutSeconds > 0 && config.ImageImportTimeoutSeconds <= utils.MaxImageLifecycleTimeoutSeconds
 	if macOSInstaller {
 		vendor, _ := p.sshClient.Execute("grep -m1 -E 'vendor_id[[:space:]]*:[[:space:]]*AuthenticAMD' /proc/cpuinfo || true")
 		if strings.TrimSpace(vendor) != "" {
@@ -90,13 +99,17 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		} else {
 			macOSCPUArgs = "-cpu host,kvm=on,vendor=GenuineIntel,+kvm_pv_unhalt,+kvm_pv_eoi,+hypervisor,+invtsc"
 		}
-		if err := p.prepareOpenCore(vmid, useCDN); err != nil {
+		openCoreTimeout, err := proxmoxInstallerStepTimeout(imageImportDeadline, 15*time.Minute, hasImageImportOverride)
+		if err != nil {
+			return err
+		}
+		if err := p.prepareOpenCore(vmid, useCDN, openCoreTimeout); err != nil {
 			return err
 		}
 	}
 
 	updateProgress(30, "准备安装镜像...")
-	isoPath, isoFileName, err := p.prepareInstallerISO(imageURL, config.Image, useCDN)
+	isoPath, isoFileName, err := p.prepareInstallerISO(imageURL, config.Image, useCDN, imageImportDeadline, hasImageImportOverride)
 	if err != nil {
 		return err
 	}
@@ -149,7 +162,8 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		// Android-x86 and Bliss OS use the VirtIO GPU on KVM guests.
 		createCmd += " --vga virtio"
 	}
-	if _, err := p.sshClient.Execute(createCmd); err != nil {
+	instanceInitTimeout := proxmoxInstanceInitTimeout(config)
+	if _, err := p.sshClient.ExecuteWithTimeout(createCmd, instanceInitTimeout); err != nil {
 		return fmt.Errorf("创建安装型虚拟机失败: %v", err)
 	}
 
@@ -163,7 +177,11 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		if err != nil {
 			return err
 		}
-		if output, err := p.sshClient.ExecuteWithTimeout(cmd, 2*time.Hour); err != nil {
+		mediaImportTimeout, timeoutErr := proxmoxInstallerStepTimeout(imageImportDeadline, 2*time.Hour, hasImageImportOverride)
+		if timeoutErr != nil {
+			return timeoutErr
+		}
+		if output, err := p.sshClient.ExecuteWithTimeout(cmd, mediaImportTimeout); err != nil {
 			return fmt.Errorf("导入 OpenCore 引导盘和 macOS 安装介质失败，请检查存储空间和 qm import-from 支持: %w (%s)", err, utils.TruncateString(output, 500))
 		}
 	} else {
@@ -177,16 +195,25 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	}
 
 	updateProgress(80, "启动安装型虚拟机...")
-	if _, err := p.sshClient.Execute(fmt.Sprintf("qm start %d", vmid)); err != nil {
+	maxWaitTime := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, p.waitScale(90*time.Second))
+	guestBootDeadline := time.Now().Add(maxWaitTime)
+	if _, err := utils.ExecuteShellCommandWithLifecycleDeadline(ctx, p.sshClient, fmt.Sprintf("qm start %d", vmid), guestBootDeadline, "启动安装型虚拟机"); err != nil {
 		return fmt.Errorf("启动安装型虚拟机失败: %v", err)
 	}
 
 	updateProgress(90, "等待安装器启动...")
-	maxWaitTime := p.waitScale(90 * time.Second)
 	checkInterval := p.waitScale(3 * time.Second)
-	startTime := time.Now()
-	for time.Since(startTime) < maxWaitTime {
-		statusOutput, err := p.sshClient.Execute(fmt.Sprintf("qm status %d", vmid))
+	lastStatus := "unknown"
+	var lastStatusErr error
+	for {
+		remaining := time.Until(guestBootDeadline)
+		if remaining <= 0 {
+			break
+		}
+		pollTimeout := min(remaining, 10*time.Second)
+		statusOutput, err := p.sshClient.ExecuteWithTimeout(fmt.Sprintf("qm status %d", vmid), pollTimeout)
+		lastStatus = strings.TrimSpace(statusOutput)
+		lastStatusErr = err
 		if err == nil && strings.Contains(statusOutput, "status: running") {
 			updateProgress(100, "安装型虚拟机创建完成")
 			global.APP_LOG.Info("Proxmox安装型虚拟机创建成功",
@@ -195,14 +222,23 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 				zap.String("isoPath", "/var/lib/vz/template/iso/"+isoFileName))
 			return nil
 		}
-		time.Sleep(checkInterval)
+		waitFor := min(time.Until(guestBootDeadline), checkInterval)
+		if waitFor <= 0 {
+			break
+		}
+		timer := time.NewTimer(waitFor)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("等待安装型虚拟机启动被取消: %w", ctx.Err())
+		case <-timer.C:
+		}
 	}
 
-	statusOutput, statusErr := p.sshClient.Execute(fmt.Sprintf("qm status %d", vmid))
-	if statusErr != nil {
-		return fmt.Errorf("等待安装型虚拟机 %d 启动超时（最后状态查询失败: %v）", vmid, statusErr)
+	if lastStatusErr != nil {
+		return fmt.Errorf("等待安装型虚拟机 %d 启动超时（最后状态查询失败: %v）", vmid, lastStatusErr)
 	}
-	return fmt.Errorf("等待安装型虚拟机 %d 启动超时（最后状态: %s）", vmid, strings.TrimSpace(statusOutput))
+	return fmt.Errorf("等待安装型虚拟机 %d 启动超时（最后状态: %s）", vmid, lastStatus)
 }
 
 const (
@@ -247,7 +283,7 @@ func installerBootCommand(vmid int, mac bool) string {
 	return fmt.Sprintf("qm set %d --boot %s", vmid, shellSingleQuote("order="+order))
 }
 
-func (p *ProxmoxProvider) prepareOpenCore(vmid int, useCDN bool) error {
+func (p *ProxmoxProvider) prepareOpenCore(vmid int, useCDN bool, timeout time.Duration) error {
 	check := func(file string) string {
 		return fmt.Sprintf("printf '%%s  %%s\n' %s %s | sha256sum -c -", shellSingleQuote(openCoreDigest), shellSingleQuote(file))
 	}
@@ -256,7 +292,7 @@ func (p *ProxmoxProvider) prepareOpenCore(vmid int, useCDN bool) error {
 	}
 	staged := fmt.Sprintf("%s.%d.part", openCorePath, vmid)
 	defer p.sshClient.Execute("rm -f -- " + shellSingleQuote(staged) + " " + shellSingleQuote(staged+".tmp"))
-	if _, err := p.downloadRemoteFileWithFallback(p.getDownloadURL(openCoreURL, useCDN), openCoreURL, staged+".tmp", staged, 15*time.Minute); err != nil {
+	if _, err := p.downloadRemoteFileWithFallback(p.getDownloadURL(openCoreURL, useCDN), openCoreURL, staged+".tmp", staged, timeout); err != nil {
 		return fmt.Errorf("下载 OpenCore 启动盘失败: %w", err)
 	}
 	if _, err := p.sshClient.Execute(check(staged) + " && mv -- " + shellSingleQuote(staged) + " " + shellSingleQuote(openCorePath)); err != nil {
@@ -265,7 +301,7 @@ func (p *ProxmoxProvider) prepareOpenCore(vmid int, useCDN bool) error {
 	return nil
 }
 
-func (p *ProxmoxProvider) prepareInstallerISO(imageURL, imageName string, useCDN bool) (string, string, error) {
+func (p *ProxmoxProvider) prepareInstallerISO(imageURL, imageName string, useCDN bool, deadline time.Time, hasTimeoutOverride bool) (string, string, error) {
 	isoDir := "/var/lib/vz/template/iso"
 	if _, err := p.sshClient.Execute(fmt.Sprintf("mkdir -p %s", shellSingleQuote(isoDir))); err != nil {
 		return "", "", fmt.Errorf("创建PVE ISO目录失败: %v", err)
@@ -283,7 +319,11 @@ func (p *ProxmoxProvider) prepareInstallerISO(imageURL, imageName string, useCDN
 		downloadURL := p.getDownloadURL(imageURL, useCDN)
 		tmpPath := archivePath + ".tmp"
 		script := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(imageURL, downloadURL), tmpPath, archivePath)
-		output, err := p.sshClient.ExecuteViaTempScript(script, nil, 4*time.Hour)
+		downloadTimeout, timeoutErr := proxmoxInstallerStepTimeout(deadline, 4*time.Hour, hasTimeoutOverride)
+		if timeoutErr != nil {
+			return "", "", timeoutErr
+		}
+		output, err := p.sshClient.ExecuteViaTempScript(script, nil, downloadTimeout)
 		if err != nil {
 			p.sshClient.Execute(fmt.Sprintf("rm -f %s", shellSingleQuote(tmpPath)))
 			return "", "", fmt.Errorf("下载安装镜像失败: %s: %w", utils.TruncateString(output, 300), err)
@@ -317,11 +357,26 @@ if [ -n %s ]; then
 fi
 mv -f "$iso" "$dst"
 `, shellSingleQuote(archivePath), shellSingleQuote(finalISOPath), shellSingleQuote(digest))
-	output, err := p.sshClient.ExecuteViaTempScript(extractScript, nil, 2*time.Hour)
+	extractTimeout, timeoutErr := proxmoxInstallerStepTimeout(deadline, 2*time.Hour, hasTimeoutOverride)
+	if timeoutErr != nil {
+		return "", "", timeoutErr
+	}
+	output, err := p.sshClient.ExecuteViaTempScript(extractScript, nil, extractTimeout)
 	if err != nil {
 		return "", "", fmt.Errorf("解压安装镜像失败: %s: %w", utils.TruncateString(output, 300), err)
 	}
 	return finalISOPath, finalISOFileName, nil
+}
+
+func proxmoxInstallerStepTimeout(deadline time.Time, defaultTimeout time.Duration, useRemainingBudget bool) (time.Duration, error) {
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return 0, fmt.Errorf("Proxmox安装镜像阶段超时")
+	}
+	if useRemainingBudget || defaultTimeout <= 0 || remaining < defaultTimeout {
+		return remaining, nil
+	}
+	return defaultTimeout, nil
 }
 
 // Built-in macOS installers are large partitioned images. Only trust a

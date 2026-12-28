@@ -115,7 +115,7 @@ func (i *IncusProvider) handleImageDownloadAndImport(ctx context.Context, config
 	// 无 URL（数据库无匹配的系统镜像）：先尝试 spiritlhl simplestreams 镜像源，
 	// 成功后复制到本地 alias，再使用本地镜像创建实例；失败再回退到官方 images:/ubuntu: 远程。
 	if fallbackAlias := i.spiritlhlLocalAlias(originalImageName, config.InstanceType); fallbackAlias != "" {
-		if err := i.copySpiritlhlImageToLocal(originalImageName, fallbackAlias, config.InstanceType); err == nil {
+		if err := i.copySpiritlhlImageToLocalWithTimeout(originalImageName, fallbackAlias, config.InstanceType, utils.ResolveImageLifecycleTimeout(config.ImageImportTimeoutSeconds, time.Hour)); err == nil {
 			config.Image = fallbackAlias
 			global.APP_LOG.Info("已从spiritlhl Incus镜像源复制镜像到本地",
 				zap.String("original", originalImageName),
@@ -161,8 +161,18 @@ func (i *IncusProvider) downloadAndImportImage(ctx context.Context, config *prov
 	aliasKey := config.Image
 	imageURL := config.ImageURL
 	useCDN := config.UseCDN
+	imageImportTimeout := utils.ResolveImageLifecycleTimeout(
+		config.ImageImportTimeoutSeconds,
+		utils.DefaultImageLifecycleTimeouts("incus", config.InstanceType).ImageImport,
+	)
+	imageImportDeadline := time.Now().Add(imageImportTimeout)
+	remainingImageImportTimeout := func() time.Duration { return time.Until(imageImportDeadline) }
 	trySpiritlhlFallback := func(stage string, cause error) error {
-		if err := i.copySpiritlhlImageToLocal(originalImageName, aliasKey, config.InstanceType); err == nil {
+		fallbackTimeout := remainingImageImportTimeout()
+		if fallbackTimeout <= 0 {
+			return fmt.Errorf("镜像导入阶段耗尽等待时间后回退失败: %w", cause)
+		}
+		if err := i.copySpiritlhlImageToLocalWithTimeout(originalImageName, aliasKey, config.InstanceType, fallbackTimeout); err == nil {
 			global.APP_LOG.Info("Incus镜像下载/导入异常后已回退到spiritlhl本地缓存",
 				zap.String("stage", stage),
 				zap.String("alias", utils.TruncateString(aliasKey, 100)),
@@ -191,7 +201,17 @@ func (i *IncusProvider) downloadAndImportImage(ctx context.Context, config *prov
 			zap.String("type", config.InstanceType),
 			zap.Bool("useCDN", useCDN))
 
-		imagePath, err := i.downloadImageToRemote(imageURL, originalImageName, i.getCurrentArchitecture(), config.InstanceType, useCDN)
+		downloadTimeout := 30 * time.Minute
+		if utils.ValidImageLifecycleTimeout(config.ImageImportTimeoutSeconds) {
+			downloadTimeout = remainingImageImportTimeout()
+		}
+		if remaining := remainingImageImportTimeout(); remaining < downloadTimeout {
+			downloadTimeout = remaining
+		}
+		if downloadTimeout <= 0 {
+			return nil, fmt.Errorf("镜像导入阶段等待时间已耗尽")
+		}
+		imagePath, err := i.downloadImageToRemote(imageURL, originalImageName, i.getCurrentArchitecture(), config.InstanceType, useCDN, downloadTimeout)
 		if err != nil {
 			return nil, trySpiritlhlFallback("download", fmt.Errorf("下载%s镜像失败: %w", imageTypeStr, err))
 		}
@@ -231,7 +251,11 @@ func (i *IncusProvider) downloadAndImportImage(ctx context.Context, config *prov
 			zap.String("fingerprint", utils.TruncateString(plan.fingerprint, 64)),
 			zap.String("type", config.InstanceType))
 
-		importOutput, importErr := i.sshClient.Execute(i.wrapImageImportWithLock(plan.importCmd, plan.fingerprint, aliasKey))
+		importTimeout := remainingImageImportTimeout()
+		if importTimeout <= 0 {
+			return nil, fmt.Errorf("Incus%s镜像导入阶段等待时间已耗尽", imageTypeStr)
+		}
+		importOutput, importErr := i.sshClient.ExecuteWithTimeout(i.wrapImageImportWithLock(plan.importCmd, plan.fingerprint, aliasKey), importTimeout)
 		if importErr != nil {
 			errText := importOutput
 			if errText == "" {
@@ -746,7 +770,7 @@ func (i *IncusProvider) ensureSpiritlhlRemote() error {
 	return nil
 }
 
-func (i *IncusProvider) copySpiritlhlImageToLocal(imageName, targetAlias, instanceType string) error {
+func (i *IncusProvider) copySpiritlhlImageToLocalWithTimeout(imageName, targetAlias, instanceType string, timeout time.Duration) error {
 	if strings.TrimSpace(targetAlias) == "" {
 		return fmt.Errorf("目标镜像alias为空")
 	}
@@ -760,24 +784,32 @@ func (i *IncusProvider) copySpiritlhlImageToLocal(imageName, targetAlias, instan
 	if err := i.ensureSpiritlhlRemote(); err != nil {
 		return err
 	}
-	if err := i.copySpiritlhlImageCandidates(targetAlias, instanceType, candidates); err == nil {
+	deadline := time.Now().Add(timeout)
+	if err := i.copySpiritlhlImageCandidates(targetAlias, instanceType, candidates, deadline); err == nil {
 		return nil
 	}
 	// remote 可能存在但指向旧地址或协议不对，重建一次再重试。
+	if time.Until(deadline) <= 0 {
+		return fmt.Errorf("镜像导入等待时长已耗尽")
+	}
 	_, _ = i.sshClient.Execute("incus remote remove spiritlhl >/dev/null 2>&1 || true; incus remote add spiritlhl https://incusimages.spiritlhl.net --protocol simplestreams --public")
-	return i.copySpiritlhlImageCandidates(targetAlias, instanceType, candidates)
+	return i.copySpiritlhlImageCandidates(targetAlias, instanceType, candidates, deadline)
 }
 
-func (i *IncusProvider) copySpiritlhlImageCandidates(targetAlias, instanceType string, candidates []string) error {
+func (i *IncusProvider) copySpiritlhlImageCandidates(targetAlias, instanceType string, candidates []string, deadline time.Time) error {
 	var lastErr error
 	for _, candidate := range candidates {
+		attemptTimeout := time.Until(deadline)
+		if attemptTimeout <= 0 {
+			return fmt.Errorf("从 spiritlhl 回退导入镜像超时: %w", lastErr)
+		}
 		source := "spiritlhl:" + candidate
 		vmFlag := ""
 		if instanceType == "vm" {
 			vmFlag = " --vm"
 		}
 		cmd := fmt.Sprintf("incus image alias delete %s >/dev/null 2>&1 || true; incus image copy %s local: --alias %s%s --auto-update=false", shellSingleQuote(targetAlias), shellSingleQuote(source), shellSingleQuote(targetAlias), vmFlag)
-		output, err := i.sshClient.ExecuteWithTimeout(cmd, 1*time.Hour)
+		output, err := i.sshClient.ExecuteWithTimeout(cmd, attemptTimeout)
 		if err == nil && i.imageExists(targetAlias) {
 			global.APP_LOG.Info("已复制spiritlhl Incus镜像到本地", zap.String("source", source), zap.String("alias", utils.TruncateString(targetAlias, 100)), zap.String("type", instanceType))
 			return nil

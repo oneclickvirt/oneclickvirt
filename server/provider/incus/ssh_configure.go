@@ -197,6 +197,10 @@ func incusResolveIOLimits(config provider.InstanceConfig) (string, string) {
 }
 
 func (i *IncusProvider) sshStartInstance(ctx context.Context, id string) error {
+	return i.sshStartInstanceWithBudget(ctx, id, 0)
+}
+
+func (i *IncusProvider) sshStartInstanceWithBudget(ctx context.Context, id string, overrideSeconds int) error {
 	// 先检查实例状态，如果已经在运行则跳过启动
 	if i.sshInstanceRunning(ctx, id) {
 		global.APP_LOG.Debug("Incus 实例已在运行，跳过启动", zap.String("id", id))
@@ -214,7 +218,11 @@ func (i *IncusProvider) sshStartInstance(ctx context.Context, id string) error {
 	maxAttempts := 3
 	repairedCloudInitTemplates := false
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		startOutput, startErr = utils.ExecuteShellCommandContext(ctx, i.sshClient, startCmd)
+		if utils.ValidImageLifecycleTimeout(overrideSeconds) {
+			startOutput, startErr = utils.ExecuteShellCommandTimeoutContext(ctx, i.sshClient, startCmd, time.Duration(overrideSeconds)*time.Second)
+		} else {
+			startOutput, startErr = utils.ExecuteShellCommandContext(ctx, i.sshClient, startCmd)
+		}
 		if startErr == nil {
 			break
 		}
@@ -272,6 +280,12 @@ func (i *IncusProvider) sshStartInstance(ctx context.Context, id string) error {
 			return fmt.Errorf("failed to start instance: %w", startErr)
 		}
 		return fmt.Errorf("failed to start instance: %w; %s", startErr, strings.Join(details, "; "))
+	}
+
+	// The create path now probes exec under the same deadline. Do not
+	// impose the standalone start action's fixed state wait as a second cap.
+	if utils.ValidImageLifecycleTimeout(overrideSeconds) {
+		return nil
 	}
 
 	global.APP_LOG.Debug("已发送启动命令，等待实例启动", zap.String("id", id))

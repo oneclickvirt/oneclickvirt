@@ -41,20 +41,27 @@ func (p *ProxmoxProvider) apiCreateContainer(ctx context.Context, vmid int, conf
 
 	// 获取系统镜像配置
 	systemConfig := &provider.InstanceConfig{
-		Image:        config.Image,
-		InstanceType: config.InstanceType,
-		ImageURL:     config.ImageURL,
-		UseCDN:       config.UseCDN,
+		Image:                      config.Image,
+		InstanceType:               config.InstanceType,
+		ImageURL:                   config.ImageURL,
+		UseCDN:                     config.UseCDN,
+		ImageImportTimeoutSeconds:  config.ImageImportTimeoutSeconds,
+		InstanceInitTimeoutSeconds: config.InstanceInitTimeoutSeconds,
+		GuestBootTimeoutSeconds:    config.GuestBootTimeoutSeconds,
 	}
 
 	err := p.queryAndSetSystemImage(ctx, systemConfig)
 	if err != nil {
 		return fmt.Errorf("获取系统镜像失败: %v", err)
 	}
+	config.ImageImportTimeoutSeconds = systemConfig.ImageImportTimeoutSeconds
+	config.InstanceInitTimeoutSeconds = systemConfig.InstanceInitTimeoutSeconds
+	config.GuestBootTimeoutSeconds = systemConfig.GuestBootTimeoutSeconds
 
 	// 生成本地镜像文件路径
 	fileName := p.generateRemoteFileName(config.Image, systemConfig.ImageURL, p.config.Architecture)
 	localImagePath := filepath.Join("/var/lib/vz/template/cache", fileName)
+	imageImportDeadline := time.Now().Add(proxmoxImageImportTimeout(config, systemConfig.ImageURL))
 
 	// 确保镜像文件存在（通过SSH下载）
 	checkCmd := fmt.Sprintf("[ -f %s ] && echo 'exists' || echo 'missing'", shellSingleQuote(localImagePath))
@@ -72,14 +79,24 @@ func (p *ProxmoxProvider) apiCreateContainer(ctx context.Context, vmid int, conf
 
 		tmpPath := localImagePath + ".tmp"
 		downloadURL := p.getDownloadURL(systemConfig.ImageURL, config.UseCDN)
-		output, err := p.downloadRemoteFileWithFallback(downloadURL, systemConfig.ImageURL, tmpPath, localImagePath, 30*time.Minute)
+		imageImportTimeout, timeoutErr := remainingLifecycleTimeout(imageImportDeadline, "PVE容器镜像导入阶段")
+		if timeoutErr != nil {
+			return timeoutErr
+		}
+		output, err := p.downloadRemoteFileWithFallback(downloadURL, systemConfig.ImageURL, tmpPath, localImagePath, imageImportTimeout)
 		if err != nil {
 			p.sshClient.Execute(fmt.Sprintf("rm -f %s", shellSingleQuote(tmpPath)))
 			return fmt.Errorf("下载镜像失败: %s: %w", utils.TruncateString(output, 300), err)
 		}
 	}
 
-	if err := p.prepareUnprivilegedTemplate(ctx, localImagePath, systemConfig.ImageURL); err != nil {
+	prepareTimeout, timeoutErr := remainingLifecycleTimeout(imageImportDeadline, "PVE容器镜像导入阶段")
+	if timeoutErr != nil {
+		return timeoutErr
+	}
+	if err := withLifecycleTimeout(ctx, prepareTimeout, func(prepareCtx context.Context) error {
+		return p.prepareUnprivilegedTemplate(prepareCtx, localImagePath, systemConfig.ImageURL)
+	}); err != nil {
 		return err
 	}
 
@@ -158,7 +175,8 @@ func (p *ProxmoxProvider) apiCreateContainer(ctx context.Context, vmid int, conf
 		return proxmoxAPICreateRequestError(vmid, fmt.Errorf("执行创建容器API请求失败: %w", err))
 	}
 	if upid != "" {
-		if err := p.waitForProxmoxAPITask(ctx, upid, "创建容器"); err != nil {
+		initTimeout := proxmoxInstanceInitTimeout(config)
+		if err := p.waitForProxmoxAPITask(ctx, upid, "创建容器", initTimeout); err != nil {
 			return proxmoxAPICreateMutationError(vmid, err)
 		}
 	}
@@ -178,18 +196,27 @@ func (p *ProxmoxProvider) apiCreateVM(ctx context.Context, vmid int, config prov
 
 	// 获取系统镜像配置
 	systemConfig := &provider.InstanceConfig{
-		Image:        config.Image,
-		InstanceType: config.InstanceType,
+		Image:                      config.Image,
+		InstanceType:               config.InstanceType,
+		ImageURL:                   config.ImageURL,
+		UseCDN:                     config.UseCDN,
+		ImageImportTimeoutSeconds:  config.ImageImportTimeoutSeconds,
+		InstanceInitTimeoutSeconds: config.InstanceInitTimeoutSeconds,
+		GuestBootTimeoutSeconds:    config.GuestBootTimeoutSeconds,
 	}
 
 	err := p.queryAndSetSystemImage(ctx, systemConfig)
 	if err != nil {
 		return fmt.Errorf("获取系统镜像失败: %v", err)
 	}
+	config.ImageImportTimeoutSeconds = systemConfig.ImageImportTimeoutSeconds
+	config.InstanceInitTimeoutSeconds = systemConfig.InstanceInitTimeoutSeconds
+	config.GuestBootTimeoutSeconds = systemConfig.GuestBootTimeoutSeconds
 
 	// 生成本地镜像文件路径
 	fileName := p.generateRemoteFileName(config.Image, systemConfig.ImageURL, p.config.Architecture)
 	localImagePath := fmt.Sprintf("/root/qcow/%s", fileName)
+	imageImportDeadline := time.Now().Add(proxmoxImageImportTimeout(config, systemConfig.ImageURL))
 
 	// 确保镜像文件存在（通过SSH下载）
 	checkCmd := fmt.Sprintf("[ -f %s ] && echo 'exists' || echo 'missing'", shellSingleQuote(localImagePath))
@@ -207,7 +234,11 @@ func (p *ProxmoxProvider) apiCreateVM(ctx context.Context, vmid int, config prov
 
 		tmpPath := localImagePath + ".tmp"
 		downloadURL := p.getDownloadURL(systemConfig.ImageURL, config.UseCDN)
-		output, err := p.downloadRemoteFileWithFallback(downloadURL, systemConfig.ImageURL, tmpPath, localImagePath, 30*time.Minute)
+		imageImportTimeout, timeoutErr := remainingLifecycleTimeout(imageImportDeadline, "PVE虚拟机镜像导入阶段")
+		if timeoutErr != nil {
+			return timeoutErr
+		}
+		output, err := p.downloadRemoteFileWithFallback(downloadURL, systemConfig.ImageURL, tmpPath, localImagePath, imageImportTimeout)
 		if err != nil {
 			p.sshClient.Execute(fmt.Sprintf("rm -f %s", shellSingleQuote(tmpPath)))
 			return fmt.Errorf("下载镜像失败: %s: %w", utils.TruncateString(output, 300), err)
@@ -330,7 +361,7 @@ func (p *ProxmoxProvider) apiCreateVM(ctx context.Context, vmid int, config prov
 		return proxmoxAPICreateRequestError(vmid, fmt.Errorf("执行创建虚拟机API请求失败: %w", err))
 	}
 	if upid != "" {
-		if err := p.waitForProxmoxAPITask(ctx, upid, "创建虚拟机"); err != nil {
+		if err := p.waitForProxmoxAPITask(ctx, upid, "创建虚拟机", proxmoxInstanceInitTimeout(config)); err != nil {
 			return proxmoxAPICreateMutationError(vmid, err)
 		}
 	}
@@ -346,7 +377,11 @@ func (p *ProxmoxProvider) apiCreateVM(ctx context.Context, vmid int, config prov
 	}
 
 	importCmd := fmt.Sprintf("qm importdisk %d %s %s", vmid, shellSingleQuote(localImagePath), shellSingleQuote(storage))
-	_, err = p.sshClient.Execute(importCmd)
+	importTimeout, timeoutErr := remainingLifecycleTimeout(imageImportDeadline, "PVE虚拟机镜像导入阶段")
+	if timeoutErr != nil {
+		return timeoutErr
+	}
+	_, err = p.sshClient.ExecuteWithTimeout(importCmd, importTimeout)
 	if err != nil {
 		return proxmoxAPICreateMutationError(vmid, fmt.Errorf("导入磁盘失败: %w", err))
 	}

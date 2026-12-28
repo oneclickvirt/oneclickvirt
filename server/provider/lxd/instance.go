@@ -658,70 +658,23 @@ func (l *LXDProvider) configureInstanceSSHPassword(ctx context.Context, config p
 }
 
 // waitForInstanceExecReady 等待实例可以执行命令（容器直接可用，虚拟机需要等待Agent）
-func (l *LXDProvider) waitForInstanceExecReady(instanceName string, timeoutSeconds int) error {
+func (l *LXDProvider) waitForInstanceExecReady(ctx context.Context, instanceName string, timeoutSeconds int) error {
 	global.APP_LOG.Debug("开始等待实例可执行命令",
 		zap.String("instanceName", instanceName),
 		zap.Int("timeout", timeoutSeconds))
 
-	// 防御性检查：SSH 客户端可能因连接丢失而为 nil
-	if l.sshClient == nil {
-		return fmt.Errorf("SSH客户端不可用，无法等待实例就绪: %s", instanceName)
-	}
-
-	initialDelay := 12 * time.Second
-	if timeoutSeconds <= 30 {
-		initialDelay = 3 * time.Second
-	} else if timeoutSeconds <= 90 {
-		initialDelay = 6 * time.Second
-	}
-	time.Sleep(initialDelay)
-	loopCount := 0
-	for elapsed := 0; elapsed < timeoutSeconds; elapsed += 5 {
-		// 每两轮循环（10秒）尝试启动实例，避免实例因故障停止导致一直干等待
-		if loopCount > 0 && loopCount%2 == 0 {
-			startCmd := fmt.Sprintf("lxc start %s", shellSingleQuote(instanceName))
-			startOutput, startErr := l.sshClient.Execute(startCmd)
-			// "already running" 不是错误，而是实例已在运行的正常状态
-			startText := startOutput
-			if startErr != nil {
-				startText += "\n" + startErr.Error()
-			}
-			if startErr == nil || lxdAlreadyRunningMessage(startText) {
-				global.APP_LOG.Debug("实例已启动或正在运行",
-					zap.String("instanceName", instanceName),
-					zap.Int("loopCount", loopCount))
-			} else {
-				global.APP_LOG.Warn("启动实例失败",
-					zap.String("instanceName", instanceName),
-					zap.String("output", startOutput),
-					zap.Error(startErr))
-			}
-		}
-
-		// 尝试执行一个简单的命令来检测VM agent是否就绪
-		cmd := fmt.Sprintf("lxc exec -T %s -- echo 'agent-ready' 2>/dev/null", shellSingleQuote(instanceName))
-		output, err := l.sshClient.Execute(cmd)
-		if err == nil && strings.Contains(output, "agent-ready") {
-			global.APP_LOG.Debug("实例可执行命令",
-				zap.String("instanceName", instanceName),
-				zap.Int("elapsed", elapsed))
-			time.Sleep(12 * time.Second)
-			return nil
-		}
-		global.APP_LOG.Debug("等待实例就绪",
-			zap.String("instanceName", instanceName),
-			zap.Int("elapsed", elapsed),
-			zap.Int("timeout", timeoutSeconds),
-			zap.Error(err))
-		loopCount++
-		time.Sleep(5 * time.Second)
-	}
-	return fmt.Errorf("等待实例可执行命令超时 (%d秒)", timeoutSeconds)
+	l.mu.RLock()
+	client := l.sshClient
+	l.mu.RUnlock()
+	cmd := fmt.Sprintf("lxc exec -T %s -- echo 'agent-ready' 2>/dev/null", shellSingleQuote(instanceName))
+	return utils.WaitForGuestExec(ctx, client, cmd, time.Duration(timeoutSeconds)*time.Second)
 }
 
-func lxdExecReadyTimeout(instanceType string) int {
-	if strings.EqualFold(strings.TrimSpace(instanceType), "vm") {
-		return 1800
+func lxdExecReadyTimeout(instanceType string, overrideSeconds ...int) int {
+	defaults := utils.DefaultImageLifecycleTimeouts("lxd", instanceType)
+	override := 0
+	if len(overrideSeconds) > 0 {
+		override = overrideSeconds[0]
 	}
-	return 30
+	return int(utils.ResolveImageLifecycleTimeout(override, defaults.GuestBoot).Seconds())
 }

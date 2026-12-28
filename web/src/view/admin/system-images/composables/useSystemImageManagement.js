@@ -25,7 +25,9 @@ export function useSystemImageManagement() {
     name: '', providerType: '', instanceType: '', architecture: '',
     url: '', checksum: '', size: null, description: '',
     osType: '', osVersion: '', tags: '',
-    minMemoryMB: null, minDiskMB: null, useCdn: true
+    minMemoryMB: null, minDiskMB: null,
+    imageImportTimeoutSeconds: 0, instanceInitTimeoutSeconds: 0, guestBootTimeoutSeconds: 0,
+    useCdn: true
   })
 
   // Keep server diagnostics separate from the editable image and POST data.
@@ -116,6 +118,9 @@ export function useSystemImageManagement() {
       size: row.size || null, description: row.description || '',
       osType: row.osType || '', osVersion: row.osVersion || '', tags: row.tags || '',
       minMemoryMB: row.minMemoryMB || null, minDiskMB: row.minDiskMB || null,
+      imageImportTimeoutSeconds: row.imageImportTimeoutSeconds || 0,
+      instanceInitTimeoutSeconds: row.instanceInitTimeoutSeconds || 0,
+      guestBootTimeoutSeconds: row.guestBootTimeoutSeconds || 0,
       useCdn: row.useCdn !== undefined ? row.useCdn : true
     })
     dialogVisible.value = true
@@ -178,7 +183,9 @@ export function useSystemImageManagement() {
       name: '', providerType: '', instanceType: '', architecture: '',
       url: '', checksum: '', size: null, description: '',
       osType: '', osVersion: '', tags: '',
-      minMemoryMB: null, minDiskMB: null, useCdn: true
+      minMemoryMB: null, minDiskMB: null,
+      imageImportTimeoutSeconds: 0, instanceInitTimeoutSeconds: 0, guestBootTimeoutSeconds: 0,
+      useCdn: true
     })
   }
 

@@ -118,8 +118,12 @@ func (d *DockerProvider) checkLXCFS() (bool, []string, string, error) {
 }
 
 // ensureContainerRunning 确保容器处于运行状态；若已退出则重启并等待
-func (d *DockerProvider) ensureContainerRunning(ctx context.Context, containerName string) error {
-	return d.sshStartInstance(ctx, containerName)
+func (d *DockerProvider) ensureContainerRunning(ctx context.Context, containerName string, timeoutSeconds ...int) error {
+	timeout := 30 * time.Second
+	if len(timeoutSeconds) > 0 {
+		timeout = utils.ResolveImageLifecycleTimeout(timeoutSeconds[0], timeout)
+	}
+	return d.sshStartInstanceWithTimeout(ctx, containerName, timeout)
 }
 
 // setContainerPasswordWithRetry 使用多种 shell 回退方式设置容器 root 密码，带重试

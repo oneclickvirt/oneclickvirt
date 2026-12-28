@@ -21,6 +21,36 @@ pub(super) struct WsFrameLocal {
 pub(super) struct ExecReqPayload {
     #[serde(rename = "command")]
     pub(super) cmd: String,
+    #[serde(default)]
+    timeout_seconds: Option<u64>,
+}
+
+impl ExecReqPayload {
+    pub(super) fn timeout(&self) -> std::time::Duration {
+        let seconds = self
+            .timeout_seconds
+            .filter(|s| (1..=172_800).contains(s))
+            .unwrap_or(300);
+        std::time::Duration::from_secs(seconds)
+    }
+}
+
+#[test]
+fn exec_timeout_is_optional_and_bounded() {
+    for (value, seconds) in [
+        (None, 300),
+        (Some(0), 300),
+        (Some(900), 900),
+        (Some(172_800), 172_800),
+        (Some(172_801), 300),
+    ] {
+        let mut payload = serde_json::json!({"command": "true"});
+        if let Some(timeout) = value {
+            payload["timeout_seconds"] = serde_json::json!(timeout);
+        }
+        let request: ExecReqPayload = serde_json::from_value(payload).unwrap();
+        assert_eq!(request.timeout().as_secs(), seconds);
+    }
 }
 
 /// Payload sent in `exec_resp` frames.

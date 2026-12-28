@@ -18,6 +18,7 @@ import (
 const (
 	kubeVirtDataVolumeImportTimeout      = 60 * time.Minute
 	kubeVirtDataVolumeImportPollInterval = 3 * time.Second
+	kubeVirtGuestBootTimeout             = 3 * time.Minute
 	kubeVirtDefaultStorageClass          = "local-path"
 )
 
@@ -215,6 +216,17 @@ func (p *KubeVirtProvider) sshCreateInstance(ctx context.Context, config provide
 		zap.String("url", utils.TruncateString(resolvedURL, 200)))
 
 	updateProgress(25, "创建 CDI DataVolume")
+	instanceInitDeadline := time.Now().Add(utils.ResolveImageLifecycleTimeout(
+		config.InstanceInitTimeoutSeconds,
+		utils.DefaultImageLifecycleTimeouts("kubevirt", config.InstanceType).InstanceInit,
+	))
+	runInstanceInit := func(command string) (string, error) {
+		remaining := time.Until(instanceInitDeadline)
+		if remaining <= 0 {
+			return "", context.DeadlineExceeded
+		}
+		return p.sshClient.ExecuteWithTimeout(command, remaining)
+	}
 
 	storageClassName, err := p.resolveDataVolumeStorageClass()
 	if err != nil {
@@ -240,7 +252,7 @@ func (p *KubeVirtProvider) sshCreateInstance(ctx context.Context, config provide
 	p.sshClient.Execute(fmt.Sprintf("kubectl delete datavolume %s -n %s 2>/dev/null || true", shellSingleQuote(dvName), shellSingleQuote(Namespace)))
 
 	dvCmd := fmt.Sprintf("cat << 'DVEOF' | kubectl apply -f - 2>&1\n%s\nDVEOF", dvYAML)
-	output, err := p.sshClient.Execute(dvCmd)
+	output, err := runInstanceInit(dvCmd)
 	if err != nil {
 		p.deleteRoutedKubeVirtNAD(ipv6Plan)
 		global.APP_LOG.Error("DataVolume创建失败",
@@ -257,7 +269,7 @@ func (p *KubeVirtProvider) sshCreateInstance(ctx context.Context, config provide
 	vmYAML := kubeVirtVMYAML(config.Name, cpu, memoryMB, dvName, password, ipv6Plan)
 
 	vmCmd := fmt.Sprintf("cat << 'VMEOF' | kubectl apply -f - 2>&1\n%s\nVMEOF", vmYAML)
-	output, err = p.sshClient.Execute(vmCmd)
+	output, err = runInstanceInit(vmCmd)
 	if err != nil {
 		global.APP_LOG.Error("VirtualMachine创建失败",
 			zap.String("name", config.Name),
@@ -270,7 +282,8 @@ func (p *KubeVirtProvider) sshCreateInstance(ctx context.Context, config provide
 	}
 
 	updateProgress(45, "等待镜像导入完成")
-	if err := p.waitForDataVolumeImport(ctx, config.Name, dvName, updateProgress); err != nil {
+	importTimeout := utils.ResolveImageLifecycleTimeout(config.ImageImportTimeoutSeconds, kubeVirtDataVolumeImportTimeout)
+	if err := p.waitForDataVolumeImport(ctx, config.Name, dvName, importTimeout, updateProgress); err != nil {
 		global.APP_LOG.Warn("KubeVirt DataVolume导入失败，开始清理远端资源",
 			zap.String("name", utils.TruncateString(config.Name, 32)),
 			zap.String("datavolume", utils.TruncateString(dvName, 64)),
@@ -321,16 +334,20 @@ func (p *KubeVirtProvider) sshCreateInstance(ctx context.Context, config provide
 
 	updateProgress(85, "等待虚拟机启动")
 
-	// 等待VM进入Running状态
+	// 等待VM进入Running状态。每镜像可覆写本阶段等待时间，旧记录继续
+	// 使用原有180秒默认值。
+	guestBootTimeout := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, kubeVirtGuestBootTimeout)
+	guestBootDeadline := time.Now().Add(guestBootTimeout)
 	var vmStarted bool
-	for i := 0; i < 60; i++ {
-		statusOutput, err := p.sshClient.Execute(fmt.Sprintf(
-			"kubectl get vmi %s -n %s -o jsonpath='{.status.phase}' 2>/dev/null", shellSingleQuote(config.Name), shellSingleQuote(Namespace)))
+	for time.Now().Before(guestBootDeadline) {
+		pollTimeout := min(time.Until(guestBootDeadline), 10*time.Second)
+		statusOutput, err := p.sshClient.ExecuteWithTimeout(fmt.Sprintf(
+			"kubectl get vmi %s -n %s -o jsonpath='{.status.phase}' 2>/dev/null", shellSingleQuote(config.Name), shellSingleQuote(Namespace)), pollTimeout)
 		if err == nil && strings.TrimSpace(statusOutput) == "Running" {
 			vmStarted = true
 			break
 		}
-		if err := sleepWithContext(ctx, 3*time.Second); err != nil {
+		if err := sleepWithContext(ctx, min(time.Until(guestBootDeadline), 3*time.Second)); err != nil {
 			global.APP_LOG.Warn("KubeVirt虚拟机创建等待启动被取消，开始清理远端资源",
 				zap.String("name", utils.TruncateString(config.Name, 32)),
 				zap.Error(err))
@@ -355,7 +372,7 @@ func (p *KubeVirtProvider) sshCreateInstance(ctx context.Context, config provide
 				zap.Error(cleanupErr))
 		}
 		p.deleteRoutedKubeVirtNAD(ipv6Plan)
-		return fmt.Errorf("VM '%s' did not reach Running state within 180 seconds; diagnostics: %s", config.Name, utils.TruncateString(strings.TrimSpace(diagnostics), 8000))
+		return fmt.Errorf("VM '%s' did not reach Running state within %s; diagnostics: %s", config.Name, guestBootTimeout, utils.TruncateString(strings.TrimSpace(diagnostics), 8000))
 	}
 
 	updateProgress(95, "虚拟机创建完成")
@@ -446,11 +463,21 @@ func (p *KubeVirtProvider) resolveDataVolumeStorageClass() (string, error) {
 	return kubeVirtDefaultStorageClass, nil
 }
 
-func (p *KubeVirtProvider) waitForDataVolumeImport(ctx context.Context, vmName, dvName string, updateProgress func(int, string)) error {
+func (p *KubeVirtProvider) waitForDataVolumeImport(ctx context.Context, vmName, dvName string, timeout time.Duration, updateProgress func(int, string)) error {
+	if timeout <= 0 {
+		timeout = kubeVirtDataVolumeImportTimeout
+	}
 	startedAt := time.Now()
-	deadline := startedAt.Add(kubeVirtDataVolumeImportTimeout)
+	deadline := startedAt.Add(timeout)
+	executePoll := func(command string) (string, error) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return "", context.DeadlineExceeded
+		}
+		return p.sshClient.ExecuteWithTimeout(command, min(remaining, 10*time.Second))
+	}
 	for attempt := 0; time.Now().Before(deadline); attempt++ {
-		phaseOutput, phaseErr := p.sshClient.Execute(fmt.Sprintf(
+		phaseOutput, phaseErr := executePoll(fmt.Sprintf(
 			"kubectl get datavolume %s -n %s -o jsonpath='{.status.phase}' 2>/dev/null", shellSingleQuote(dvName), shellSingleQuote(Namespace)))
 		if phaseErr == nil {
 			phase := strings.TrimSpace(phaseOutput)
@@ -468,15 +495,15 @@ func (p *KubeVirtProvider) waitForDataVolumeImport(ctx context.Context, vmName, 
 
 		if attempt%20 == 0 && attempt > 0 {
 			elapsed := time.Since(startedAt)
-			pct := 45 + int(elapsed*20/kubeVirtDataVolumeImportTimeout)
+			pct := 45 + int(elapsed*20/timeout)
 			if pct > 65 {
 				pct = 65
 			}
-			progressOutput, _ := p.sshClient.Execute(fmt.Sprintf(
+			progressOutput, _ := executePoll(fmt.Sprintf(
 				"kubectl get datavolume %s -n %s -o jsonpath='{.status.progress}' 2>/dev/null", shellSingleQuote(dvName), shellSingleQuote(Namespace)))
 			progress := strings.TrimSpace(progressOutput)
 			if progress == "" || progress == "N/A" {
-				phaseOutput, _ := p.sshClient.Execute(fmt.Sprintf(
+				phaseOutput, _ := executePoll(fmt.Sprintf(
 					"kubectl get datavolume %s -n %s -o jsonpath='{.status.phase}' 2>/dev/null", shellSingleQuote(dvName), shellSingleQuote(Namespace)))
 				progress = strings.TrimSpace(phaseOutput)
 			}
@@ -485,13 +512,17 @@ func (p *KubeVirtProvider) waitForDataVolumeImport(ctx context.Context, vmName, 
 			}
 		}
 
-		if err := sleepWithContext(ctx, kubeVirtDataVolumeImportPollInterval); err != nil {
+		waitFor := min(time.Until(deadline), kubeVirtDataVolumeImportPollInterval)
+		if waitFor <= 0 {
+			break
+		}
+		if err := sleepWithContext(ctx, waitFor); err != nil {
 			return fmt.Errorf("waiting for DataVolume import cancelled: %w", err)
 		}
 	}
 
 	diagnostics := p.collectVMDiagnostics(ctx, vmName)
-	return fmt.Errorf("DataVolume import timed out for '%s' (%s); diagnostics: %s", dvName, kubeVirtDataVolumeImportTimeout, utils.TruncateString(strings.TrimSpace(diagnostics), 8000))
+	return fmt.Errorf("DataVolume import timed out for '%s' (%s); diagnostics: %s", dvName, timeout, utils.TruncateString(strings.TrimSpace(diagnostics), 8000))
 }
 
 // mapKubeVirtStatus 映射KubeVirt状态

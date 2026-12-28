@@ -1,12 +1,15 @@
 package images
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -141,7 +144,7 @@ func TestImageDownloadProgressExtendsIdleTimeout(t *testing.T) {
 	defer server.Close()
 	output := filepath.Join(t.TempDir(), "image")
 	service := &ImageDownloadService{idleTimeout: 180 * time.Millisecond}
-	if err := service.downloadFile(server.URL, output); err != nil {
+	if err := service.downloadFromCandidates([]string{server.URL}, output); err != nil {
 		t.Fatal(err)
 	}
 	stat, err := os.Stat(output)
@@ -150,5 +153,19 @@ func TestImageDownloadProgressExtendsIdleTimeout(t *testing.T) {
 	}
 	if stat.Size() != chunks*4096 {
 		t.Fatalf("downloaded %d bytes, want %d", stat.Size(), chunks*4096)
+	}
+}
+
+func TestImageImportLimitSpansCandidateFallbacks(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	service := &ImageDownloadService{importTimeout: 250 * time.Millisecond}
+	err := service.downloadFromCandidates([]string{server.URL, server.URL + "/backup"}, filepath.Join(t.TempDir(), "image"))
+	if !errors.Is(err, context.DeadlineExceeded) || attempts.Load() != 1 {
+		t.Fatalf("exhausted deadline retried: %v, requests=%d", err, attempts.Load())
 	}
 }

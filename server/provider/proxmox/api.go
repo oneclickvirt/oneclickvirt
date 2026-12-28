@@ -13,6 +13,7 @@ import (
 
 	"oneclickvirt/global"
 	"oneclickvirt/provider"
+	"oneclickvirt/utils"
 
 	"go.uber.org/zap"
 )
@@ -150,7 +151,7 @@ func (p *ProxmoxProvider) apiCreateInstanceWithProgress(ctx context.Context, con
 	// 创建接口已经返回了唯一的 VMID 与实例类型。直接使用它们启动，避免
 	// 刚创建的 LXC/QEMU 因 SSH 列表尚未刷新而被误判为不存在；启动失败也
 	// 不能只记录告警后继续，否则调用方会收到“创建成功”但实例仍是 stopped。
-	if err := p.apiStartKnownInstance(ctx, fmt.Sprintf("%d", vmid), config.InstanceType); err != nil {
+	if err := p.apiStartKnownInstanceWithTimeout(ctx, fmt.Sprintf("%d", vmid), config.InstanceType, config.GuestBootTimeoutSeconds); err != nil {
 		return proxmoxAPICreateMutationError(vmid, fmt.Errorf("启动已创建实例失败: %w", err))
 	}
 
@@ -315,10 +316,18 @@ func (p *ProxmoxProvider) apiStartKnownInstance(ctx context.Context, vmid, insta
 	return p.apiStartKnownInstanceAtNode(ctx, p.nodeName(), vmid, instanceType)
 }
 
+func (p *ProxmoxProvider) apiStartKnownInstanceWithTimeout(ctx context.Context, vmid, instanceType string, guestBootTimeoutSeconds int) error {
+	return p.apiStartKnownInstanceAtNodeWithTimeout(ctx, p.nodeName(), vmid, instanceType, guestBootTimeoutSeconds)
+}
+
 // apiStartKnownInstanceAtNode starts a guest using an explicit PVE node. It
 // is reserved for recovery and create paths where the VMID/type were already
 // established by the caller and must not be rediscovered.
 func (p *ProxmoxProvider) apiStartKnownInstanceAtNode(ctx context.Context, node, vmid, instanceType string) error {
+	return p.apiStartKnownInstanceAtNodeWithTimeout(ctx, node, vmid, instanceType, 0)
+}
+
+func (p *ProxmoxProvider) apiStartKnownInstanceAtNodeWithTimeout(ctx context.Context, node, vmid, instanceType string, guestBootTimeoutSeconds int) error {
 	vmid = strings.TrimSpace(vmid)
 	instanceType = strings.TrimSpace(instanceType)
 	if vmid == "" {
@@ -328,7 +337,11 @@ func (p *ProxmoxProvider) apiStartKnownInstanceAtNode(ctx context.Context, node,
 	if strings.TrimSpace(node) == "" {
 		return fmt.Errorf("启动PVE实例缺少节点")
 	}
-	status, err := p.apiGuestStatusAtNode(ctx, node, instanceType, vmid)
+	guestBootTimeout := utils.ResolveImageLifecycleTimeout(guestBootTimeoutSeconds, proxmoxStartWaitTimeout(instanceType))
+	guestBootDeadline := time.Now().Add(guestBootTimeout)
+	guestBootCtx, cancel := context.WithTimeout(ctx, guestBootTimeout)
+	defer cancel()
+	status, err := p.apiGuestStatusAtNode(guestBootCtx, node, instanceType, vmid)
 	if err != nil {
 		return fmt.Errorf("读取%s %s启动前状态失败: %w", instanceType, vmid, err)
 	}
@@ -340,17 +353,21 @@ func (p *ProxmoxProvider) apiStartKnownInstanceAtNode(ctx context.Context, node,
 	if err != nil {
 		return err
 	}
-	if err := p.submitProxmoxAPITaskAndWaitWithLockRetry(ctx, http.MethodPost, endpoint, nil, "启动"+instanceType); err != nil {
+	if err := p.submitProxmoxAPITaskAndWaitWithLockRetry(guestBootCtx, http.MethodPost, endpoint, nil, "启动"+instanceType); err != nil {
 		// A start task can race a concurrent successful start.  Confirm its final
 		// state before returning an error so a running guest is never reported as
 		// failed solely because PVE rejected the duplicate request.
-		if currentStatus, statusErr := p.apiGuestStatusAtNode(ctx, node, instanceType, vmid); statusErr == nil && currentStatus == "running" {
+		if currentStatus, statusErr := p.apiGuestStatusAtNode(guestBootCtx, node, instanceType, vmid); statusErr == nil && currentStatus == "running" {
 			return nil
 		}
 		return fmt.Errorf("启动%s失败: %w", instanceType, err)
 	}
 
-	if err := p.waitForAPIGuestRunningAtNode(ctx, node, vmid, instanceType); err != nil {
+	remaining := time.Until(guestBootDeadline)
+	if remaining <= 0 {
+		return fmt.Errorf("等待PVE %s启动超时: %w", instanceType, guestBootCtx.Err())
+	}
+	if err := p.waitForAPIGuestRunningAtNodeWithTimeout(guestBootCtx, node, vmid, instanceType, remaining); err != nil {
 		return err
 	}
 	global.APP_LOG.Debug("Proxmox实例已通过API启动",
@@ -407,8 +424,8 @@ func retryableProxmoxStatusReadError(err error) bool {
 		responseError.StatusCode == http.StatusServiceUnavailable || responseError.StatusCode == http.StatusGatewayTimeout)
 }
 
-func (p *ProxmoxProvider) waitForAPIGuestRunningAtNode(ctx context.Context, node, vmid, instanceType string) error {
-	waitCtx, cancel := context.WithTimeout(ctx, proxmoxStartWaitTimeout(instanceType))
+func (p *ProxmoxProvider) waitForAPIGuestRunningAtNodeWithTimeout(ctx context.Context, node, vmid, instanceType string, timeout time.Duration) error {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	for {

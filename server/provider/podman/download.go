@@ -18,8 +18,8 @@ import (
 // the full image-download timeout.
 const sshScriptDownloadTimeout = 2 * time.Minute
 
-// downloadImageToRemote 在远程服务器上下载镜像
-func (p *PodmanProvider) downloadImageToRemote(imageURL, imageName, providerCountry, architecture string, useCDN bool) (string, error) {
+// downloadImageToRemoteWithTimeout 在远程服务器上下载镜像
+func (p *PodmanProvider) downloadImageToRemoteWithTimeout(imageURL, imageName, providerCountry, architecture string, useCDN bool, timeout time.Duration) (string, error) {
 	downloadDir := imageDir
 
 	if _, err := p.sshClient.Execute(fmt.Sprintf("mkdir -p %s", shellSingleQuote(downloadDir))); err != nil {
@@ -42,7 +42,7 @@ func (p *PodmanProvider) downloadImageToRemote(imageURL, imageName, providerCoun
 		zap.String("imageName", imageName),
 		zap.String("downloadURL", downloadURL))
 
-	if err := p.downloadFileToRemote(downloadURL, remotePath); err != nil {
+	if err := p.downloadFileToRemoteWithTimeout(downloadURL, remotePath, timeout); err != nil {
 		p.removeRemoteFile(remotePath)
 		return "", fmt.Errorf("远程下载镜像失败: %w", err)
 	}
@@ -99,11 +99,7 @@ func (p *PodmanProvider) removeRemoteFile(remotePath string) error {
 	return err
 }
 
-// downloadFileToRemote 在远程服务器上下载文件
-func (p *PodmanProvider) downloadFileToRemote(url, remotePath string) error {
-	return p.downloadFileToRemoteWithTimeout(url, remotePath, 30*time.Minute)
-}
-
+// downloadFileToRemoteWithTimeout 在远程服务器上下载文件
 func (p *PodmanProvider) downloadFileToRemoteWithTimeout(url, remotePath string, timeout time.Duration) error {
 	tmpPath := remotePath + ".tmp"
 	script := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(url), tmpPath, remotePath)

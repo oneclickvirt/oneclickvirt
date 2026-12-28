@@ -193,6 +193,11 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 	} else {
 		imageExistsResult := p.imageExists(imageNameWithPrefix)
 		if !imageExistsResult {
+			imageImportTimeout := utils.ResolveImageLifecycleTimeout(
+				config.ImageImportTimeoutSeconds,
+				utils.DefaultImageLifecycleTimeouts("podman", config.InstanceType).ImageImport,
+			)
+			imageImportDeadline := time.Now().Add(imageImportTimeout)
 			if config.ImageURL != "" {
 				imageURL := config.ImageURL
 				imageName := config.Image
@@ -203,13 +208,21 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 					}
 
 					updateProgress(30, "下载镜像到远程服务器...")
-					remotePath, err := p.downloadImageToRemote(imageURL, imageName, p.config.Country, p.config.Architecture, useCDN)
+					remaining, err := utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Podman镜像导入")
+					if err != nil {
+						return nil, err
+					}
+					remotePath, err := p.downloadImageToRemoteWithTimeout(imageURL, imageName, p.config.Country, p.config.Architecture, useCDN, remaining)
 					if err != nil {
 						return nil, fmt.Errorf("下载镜像失败: %w", err)
 					}
 
 					updateProgress(50, "加载镜像到Podman...")
-					if err := p.loadImageToPodman(remotePath, imageNameWithPrefix); err != nil {
+					remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Podman镜像导入")
+					if err != nil {
+						return nil, err
+					}
+					if err := p.loadImageToPodman(remotePath, imageNameWithPrefix, remaining); err != nil {
 						global.APP_LOG.Warn("Podman镜像加载失败，尝试重新下载",
 							zap.String("image", utils.TruncateString(imageNameWithPrefix, 64)),
 							zap.Error(err))
@@ -218,13 +231,21 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 						p.cleanupPodmanImage(imageNameWithPrefix)
 
 						updateProgress(40, "重新下载镜像...")
-						remotePath, err = p.downloadImageToRemote(imageURL, imageName, p.config.Country, p.config.Architecture, useCDN)
+						remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Podman镜像导入")
+						if err != nil {
+							return nil, err
+						}
+						remotePath, err = p.downloadImageToRemoteWithTimeout(imageURL, imageName, p.config.Country, p.config.Architecture, useCDN, remaining)
 						if err != nil {
 							return nil, fmt.Errorf("重新下载镜像失败: %w", err)
 						}
 
 						updateProgress(55, "重新加载镜像到Podman...")
-						if err := p.loadImageToPodman(remotePath, imageNameWithPrefix); err != nil {
+						remaining, err = utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Podman镜像导入")
+						if err != nil {
+							return nil, err
+						}
+						if err := p.loadImageToPodman(remotePath, imageNameWithPrefix, remaining); err != nil {
 							return nil, fmt.Errorf("重新加载镜像失败: %w", err)
 						}
 					}
@@ -243,7 +264,11 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 					zap.String("rawImage", utils.TruncateString(config.Image, 64)),
 					zap.String("targetImage", utils.TruncateString(imageNameWithPrefix, 64)))
 
-				pullErr := p.sshPullImage(ctx, config.Image)
+				pullTimeout, err := utils.RemainingImageLifecycleTimeout(imageImportDeadline, "Podman镜像导入")
+				if err != nil {
+					return err
+				}
+				pullErr := p.sshPullImageWithTimeout(ctx, config.Image, pullTimeout)
 				if pullErr != nil {
 					global.APP_LOG.Error("从 registry 拉取镜像也失败",
 						zap.String("rawImage", utils.TruncateString(config.Image, 64)),
@@ -443,8 +468,15 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 	global.APP_LOG.Debug("开始执行Podman创建命令",
 		zap.String("name", utils.TruncateString(config.Name, 32)))
 
+	instanceInitDeadline := time.Now().Add(utils.ResolveImageLifecycleTimeout(
+		config.InstanceInitTimeoutSeconds,
+		utils.DefaultImageLifecycleTimeouts("podman", config.InstanceType).InstanceInit,
+	))
+	runInstanceInit := func(command string) (string, error) {
+		return utils.ExecuteShellCommandWithLifecycleDeadline(ctx, p.sshClient, command, instanceInitDeadline, "Podman实例创建")
+	}
 	effectiveCmd := cmd
-	output, err := utils.ExecuteShellCommandContext(ctx, p.sshClient, effectiveCmd)
+	output, err := runInstanceInit(effectiveCmd)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -458,7 +490,7 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 				return fmt.Errorf("创建回退前清理失败: %w", cleanupErr)
 			}
 			effectiveCmd = strings.Replace(cmd, gpuOptStr, "", 1)
-			output, err = utils.ExecuteShellCommandContext(ctx, p.sshClient, effectiveCmd)
+			output, err = runInstanceInit(effectiveCmd)
 		}
 	}
 	if ctx.Err() != nil {
@@ -478,7 +510,7 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 			_, _ = utils.ExecuteShellCommandContext(ctx, p.sshClient, fmt.Sprintf("echo 'overlay' > %s", storageDriverFile))
 			// Retry without storage-opt
 			cmdRetry := strings.Replace(effectiveCmd, storageOptStr, "", 1)
-			output, err = utils.ExecuteShellCommandContext(ctx, p.sshClient, cmdRetry)
+			output, err = runInstanceInit(cmdRetry)
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
@@ -509,7 +541,7 @@ func (p *PodmanProvider) sshCreateInstanceWithProgress(ctx context.Context, conf
 	}
 
 	updateProgress(96, "等待容器完全启动...")
-	if err := p.ensureContainerRunning(ctx, config.Name); err != nil {
+	if err := p.ensureContainerRunning(ctx, config.Name, config.GuestBootTimeoutSeconds); err != nil {
 		return fmt.Errorf("新建容器未就绪: %w", err)
 	}
 

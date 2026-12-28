@@ -31,7 +31,11 @@ func (c *ContainerdProvider) rejectInfrastructureContainer(ctx context.Context, 
 
 // sshStartInstance starts without restarting a running guest.
 func (c *ContainerdProvider) sshStartInstance(ctx context.Context, id string) error {
-	if err := utils.EnsureRuntimeContainerRunning(ctx, c.sshClient, cliName, id); err != nil {
+	return c.sshStartInstanceWithTimeout(ctx, id, 30*time.Second)
+}
+
+func (c *ContainerdProvider) sshStartInstanceWithTimeout(ctx context.Context, id string, timeout time.Duration) error {
+	if err := utils.EnsureRuntimeContainerRunningWithTimeout(ctx, c.sshClient, cliName, id, timeout); err != nil {
 		return err
 	}
 	return c.restoreRoutedIPv6AfterStart(id, ctx)

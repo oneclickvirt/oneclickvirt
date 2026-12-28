@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"oneclickvirt/global"
 	"oneclickvirt/provider"
@@ -55,8 +56,12 @@ func parsePodmanImageList(output string) []provider.Image {
 
 // sshPullImage 拉取镜像
 func (p *PodmanProvider) sshPullImage(ctx context.Context, image string) error {
+	return p.sshPullImageWithTimeout(ctx, image, 30*time.Minute)
+}
+
+func (p *PodmanProvider) sshPullImageWithTimeout(ctx context.Context, image string, timeout time.Duration) error {
 	pullCmd := fmt.Sprintf("%s pull %s", cliName, shellSingleQuote(image))
-	output, err := p.sshClient.Execute(pullCmd)
+	output, err := p.sshClient.ExecuteWithTimeout(pullCmd, timeout)
 	if err != nil {
 		global.APP_LOG.Error("Podman镜像拉取失败",
 			zap.String("image", utils.TruncateString(image, 64)),
@@ -80,9 +85,13 @@ func (p *PodmanProvider) sshDeleteImage(ctx context.Context, id string) error {
 
 // loadImageToPodman 加载镜像到Podman
 // Podman 加载本地 tar 后镜像统一存储在 localhost/ 命名空间下
-func (p *PodmanProvider) loadImageToPodman(imagePath, targetImageName string) error {
+func (p *PodmanProvider) loadImageToPodman(imagePath, targetImageName string, timeoutOverride ...time.Duration) error {
 	loadCmd := fmt.Sprintf("%s load -i %s", cliName, shellSingleQuote(imagePath))
-	output, err := p.sshClient.Execute(loadCmd)
+	timeout := 30 * time.Minute
+	if len(timeoutOverride) > 0 && timeoutOverride[0] > 0 {
+		timeout = timeoutOverride[0]
+	}
+	output, err := p.sshClient.ExecuteWithTimeout(loadCmd, timeout)
 	if err != nil {
 		global.APP_LOG.Error("Podman镜像加载失败",
 			zap.String("imagePath", utils.TruncateString(imagePath, 64)),

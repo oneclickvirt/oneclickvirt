@@ -96,7 +96,7 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 	config.ContainerCreateToken = createOwner
 	switch specialImage.Kind {
 	case "windows":
-		err = d.createDockerWindowsRuntime(config, specialImage, networkFlags, updateProgress)
+		err = d.createDockerWindowsRuntime(ctx, config, specialImage, networkFlags, updateProgress)
 	case "android":
 		err = d.createDockerAndroidRuntime(config, specialImage, networkFlags, updateProgress)
 	case "android-emulator":
@@ -113,7 +113,7 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 	}
 	if err == nil {
 		updateProgress(96, "等待特殊运行时容器启动...")
-		err = d.waitContainerRunning(config.Name, 60*time.Second)
+		err = d.waitContainerRunning(ctx, config.Name, dockerSpecialGuestBootTimeout(config))
 	}
 	if err != nil {
 		diagnostics := d.collectCreateDiagnostics(config.Name)
@@ -246,12 +246,12 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 	}
 }
 
-func (d *DockerProvider) createDockerWindowsRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+func (d *DockerProvider) createDockerWindowsRuntime(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	if strings.HasPrefix(strings.ToLower(image.Image), "dockurr/windows:") {
 		return d.createDockurrWindowsRuntime(config, image, networkFlags, updateProgress)
 	}
 	updateProgress(30, "拉取Windows运行时镜像...")
-	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取Windows镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
 
@@ -263,14 +263,17 @@ func (d *DockerProvider) createDockerWindowsRuntime(config provider.InstanceConf
 	cmd := dockerWindowsRuntimeRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort)
 
 	updateProgress(80, "创建Windows运行时容器...")
-	output, err := d.sshClient.ExecuteWithTimeout(cmd, 30*time.Minute)
+	deadline := time.Now().Add(dockerSpecialInstanceInitTimeout(config))
+	output, err := utils.ExecuteShellCommandWithLifecycleDeadline(ctx, d.sshClient, cmd, deadline, "Windows容器创建")
 	if err != nil {
 		return fmt.Errorf("创建Windows容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
 	}
 
-	time.Sleep(3 * time.Second)
+	if err := utils.SleepContext(ctx, min(time.Until(deadline), 3*time.Second)); err != nil {
+		return err
+	}
 	startupCmd := fmt.Sprintf("%s exec %s bash -lc %s", d.runtime.CLI, shellSingleQuote(config.Name), shellSingleQuote("if [ -f /startup.sh ]; then bash /startup.sh; elif [ -f startup.sh ]; then bash startup.sh; fi"))
-	if output, err := d.sshClient.ExecuteWithTimeout(startupCmd, 10*time.Minute); err != nil {
+	if output, err := utils.ExecuteShellCommandWithLifecycleDeadline(ctx, d.sshClient, startupCmd, deadline, "Windows启动脚本"); err != nil {
 		global.APP_LOG.Warn("Windows运行时启动脚本执行失败，容器已创建",
 			zap.String("name", utils.TruncateString(config.Name, 32)),
 			zap.String("output", utils.TruncateString(output, 1000)),
@@ -281,7 +284,7 @@ func (d *DockerProvider) createDockerWindowsRuntime(config provider.InstanceConf
 
 func (d *DockerProvider) createDockurrWindowsRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取 Dockurr Windows 运行时镜像...")
-	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取 Dockurr Windows 镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
 	volumeName := dockurrWindowsDataVolumeName(config.Name)
@@ -302,7 +305,7 @@ func (d *DockerProvider) createDockurrWindowsRuntime(config provider.InstanceCon
 	defer release()
 	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort, webPort, volumeName)
 	updateProgress(75, "启动 Dockurr Windows 与受控浏览器控制台...")
-	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Minute)
+	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 Dockurr Windows 容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
 	}
@@ -362,7 +365,7 @@ func dockerSpecialWindowsEnvFlags(image *dockerSpecialRuntimeImage) string {
 
 func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取Android运行时镜像...")
-	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取Android镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
 
@@ -381,7 +384,7 @@ func (d *DockerProvider) createDockerAndroidRuntime(config provider.InstanceConf
 	networkFlags += " --label oneclickvirt.web-console=redroid -p " + shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8000/tcp", webPort))
 	cmd := d.redroidCommand(config, image, networkFlags, adbPort, binderPath)
 	updateProgress(80, "创建Android运行时容器...")
-	output, err := d.sshClient.ExecuteWithTimeout(cmd, 30*time.Minute)
+	output, err := d.sshClient.ExecuteWithTimeout(cmd, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建Android容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
 	}
@@ -487,7 +490,7 @@ func dockerBinderMountCleanupCommand(instanceName, owner string) string {
 
 func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取 Android KVM 模拟器镜像...")
-	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取 Android 模拟器镜像失败: %w; output: %s", err, utils.TruncateString(output, 1200))
 	}
 
@@ -528,7 +531,7 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(config provider.Inst
 		shellSingleQuote(image.Image),
 	)
 	updateProgress(75, "启动 Android KVM 模拟器与浏览器控制台...")
-	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Minute)
+	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 Android KVM 模拟器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
@@ -578,7 +581,8 @@ func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, 
 	if webImage == "" {
 		webImage = defaultAndroidWebConsoleImage
 	}
-	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(webImage)), 30*time.Minute); err != nil {
+	viewerImageImportTimeout := dockerSpecialImageImportTimeout(config)
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(webImage)), viewerImageImportTimeout); err != nil {
 		return fmt.Errorf("拉取 Web Console 镜像 %s 失败: %w; output: %s", webImage, err, utils.TruncateString(output, 1200))
 	}
 
@@ -597,7 +601,7 @@ func (d *DockerProvider) startAndroidWebConsole(config provider.InstanceConfig, 
 		shellSingleQuote(webImage),
 		shellSingleQuote(redroidViewerEntrypoint),
 	)
-	output, err := d.sshClient.ExecuteWithTimeout(command, 10*time.Minute)
+	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 Android Web Console 容器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
@@ -673,7 +677,7 @@ func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL stri
 
 func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取 iDroid 容器镜像...")
-	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取 iDroid 镜像失败: %w; output: %s", err, utils.TruncateString(output, 1200))
 	}
 
@@ -711,7 +715,7 @@ func (d *DockerProvider) createDockerIOSRuntime(config provider.InstanceConfig, 
 		shellSingleQuote(image.Image),
 	)
 	updateProgress(75, "启动 iDroid 并准备浏览器控制台...")
-	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Minute)
+	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 iDroid 实例失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
@@ -809,7 +813,7 @@ func (d *DockerProvider) createDockerMacOSRuntime(config provider.InstanceConfig
 		return fmt.Errorf("unsupported Dockurr macOS version %q; supported versions are 11, 12, 13, 14, 15, and 26", image.Version)
 	}
 	updateProgress(30, "拉取macOS运行时镜像...")
-	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), 60*time.Minute); err != nil {
+	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取macOS镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
 
@@ -836,7 +840,7 @@ func (d *DockerProvider) createDockerMacOSRuntime(config provider.InstanceConfig
 	}
 	command := dockerMacOSRunCommand(d.runtime.CLI, config, image, networkFlags, webPort, volumeName, nestedVirtualizedHost, invariantTSC, xsaves)
 	updateProgress(80, "启动 macOS 虚拟机和受控浏览器控制台...")
-	output, err := d.sshClient.ExecuteWithTimeout(command, 30*time.Minute)
+	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建macOS容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
 	}
@@ -996,14 +1000,49 @@ func parseDockerPortMapping(mapping string) (int, int, bool) {
 	return hostPort, guestPort, hostErr == nil && guestErr == nil
 }
 
-func (d *DockerProvider) waitContainerRunning(name string, timeout time.Duration) error {
+func (d *DockerProvider) waitContainerRunning(ctx context.Context, name string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = utils.DefaultImageLifecycleTimeouts("docker", "container").GuestBoot
+	}
 	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		statusOutput, err := d.sshClient.Execute(fmt.Sprintf("%s inspect %s --format '{{.State.Status}}'", d.runtime.CLI, shellSingleQuote(name)))
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		statusOutput, err := d.sshClient.ExecuteWithTimeout(
+			fmt.Sprintf("%s inspect %s --format '{{.State.Status}}'", d.runtime.CLI, shellSingleQuote(name)),
+			min(remaining, 10*time.Second),
+		)
 		if err == nil && strings.EqualFold(strings.TrimSpace(statusOutput), "running") {
 			return nil
 		}
-		time.Sleep(5 * time.Second)
+		waitFor := min(time.Until(deadline), 5*time.Second)
+		if waitFor <= 0 {
+			break
+		}
+		timer := time.NewTimer(waitFor)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
 	}
 	return fmt.Errorf("等待容器 %s 进入 running 状态超时", name)
+}
+
+func dockerSpecialImageImportTimeout(config provider.InstanceConfig) time.Duration {
+	defaults := utils.DefaultImageLifecycleTimeouts("docker", config.InstanceType)
+	return utils.ResolveImageLifecycleTimeout(config.ImageImportTimeoutSeconds, defaults.ImageImport)
+}
+
+func dockerSpecialInstanceInitTimeout(config provider.InstanceConfig) time.Duration {
+	defaults := utils.DefaultImageLifecycleTimeouts("docker", config.InstanceType)
+	return utils.ResolveImageLifecycleTimeout(config.InstanceInitTimeoutSeconds, defaults.InstanceInit)
+}
+
+func dockerSpecialGuestBootTimeout(config provider.InstanceConfig) time.Duration {
+	defaults := utils.DefaultImageLifecycleTimeouts("docker", config.InstanceType)
+	return utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, defaults.GuestBoot)
 }

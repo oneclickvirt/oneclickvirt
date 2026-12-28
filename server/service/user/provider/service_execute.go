@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	systemModel "oneclickvirt/model/system"
 	userModel "oneclickvirt/model/user"
 	"oneclickvirt/provider"
+	imageService "oneclickvirt/service/images"
 	ipv6PoolService "oneclickvirt/service/ipv6pool"
 	providerService "oneclickvirt/service/provider"
 	"oneclickvirt/service/resources"
@@ -23,7 +25,6 @@ import (
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // validateProviderIPv6Network rejects configurations that the selected
@@ -208,8 +209,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 	}
 
 	imageName := ""
-	imageURL := ""
-	useCDN := false
+	var systemImage systemModel.SystemImage
 	cpuValue := ""
 	memoryValue := ""
 	diskValue := ""
@@ -282,12 +282,13 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 			}
 			userLevel = user.Level
 		}
-		// 尝试从系统镜像表查匹配记录填充 imageURL/useCDN（管理端直连创建可能未传URL）
-		// 传入架构以精确匹配，避免选中 arm64 镜像用于 amd64 Provider
-		s.populateImageURLFromSystemImage(&imageURL, &useCDN, imageName, localProviderType, instance.InstanceType, dbProvider.Architecture, task.ID)
+		var matchErr error
+		systemImage, matchErr = imageService.ResolveCreateImage(global.GetDB(), localProviderType, dbProvider.Architecture, instance.InstanceType, imageName)
+		if matchErr != nil && !errors.Is(matchErr, gorm.ErrRecordNotFound) {
+			return fmt.Errorf("查询系统镜像失败: %w", matchErr)
+		}
 	} else {
 		// 获取镜像名称
-		var systemImage systemModel.SystemImage
 		if err := global.GetDB().Where("id = ?", taskReq.ImageId).First(&systemImage).Error; err != nil {
 			err := fmt.Errorf("获取镜像信息失败: %v", err)
 			global.APP_LOG.Error("获取镜像信息失败", zap.Uint("taskId", task.ID), zap.Uint("imageId", taskReq.ImageId), zap.Error(err))
@@ -332,8 +333,6 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 		}
 
 		imageName = systemImage.Name
-		imageURL = systemImage.URL
-		useCDN = systemImage.UseCDN
 		cpuValue = fmt.Sprintf("%d", cpuSpec.Cores)
 		memoryValue = fmt.Sprintf("%dm", memorySpec.SizeMB)
 		diskValue = fmt.Sprintf("%dm", diskSpec.SizeMB)
@@ -351,15 +350,18 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 
 	// 构建实例配置，使用实际数值而非ID
 	instanceConfig := provider.InstanceConfig{
-		Name:                 instance.Name,
-		ContainerCreateToken: instance.ContainerCreateToken,
-		Image:                imageName,
-		CPU:                  cpuValue,
-		Memory:               memoryValue,
-		Disk:                 diskValue,
-		InstanceType:         instance.InstanceType,
-		ImageURL:             imageURL, // 镜像URL用于下载
-		UseCDN:               useCDN,   // 传递CDN加速配置（仅GitHub链接启用）
+		Name:                       instance.Name,
+		ContainerCreateToken:       instance.ContainerCreateToken,
+		Image:                      imageName,
+		CPU:                        cpuValue,
+		Memory:                     memoryValue,
+		Disk:                       diskValue,
+		InstanceType:               instance.InstanceType,
+		ImageURL:                   systemImage.URL,    // 镜像URL用于下载
+		UseCDN:                     systemImage.UseCDN, // 传递CDN加速配置（仅GitHub链接启用）
+		ImageImportTimeoutSeconds:  systemImage.ImageImportTimeoutSeconds,
+		InstanceInitTimeoutSeconds: systemImage.InstanceInitTimeoutSeconds,
+		GuestBootTimeoutSeconds:    systemImage.GuestBootTimeoutSeconds,
 		Metadata: map[string]string{
 			"user_level":               fmt.Sprintf("%d", userLevel),          // 用户等级，用于带宽限制配置
 			"bandwidth_spec":           fmt.Sprintf("%d", bandwidthSpeedMbps), // 用户选择的带宽规格
@@ -934,123 +936,4 @@ func parseCopySizeToMB(raw string) int64 {
 		return 0
 	}
 	return int64(math.Ceil(number * multiplier))
-}
-
-// populateImageURLFromSystemImage 从系统镜像表查找匹配记录，填充 ImageURL/UseCDN。
-// 用于 admin 直连创建（directCreate）场景：此时 ImageURL 未由用户传入，
-// 尝试按镜像名+provider类型+实例类型+架构匹配系统镜像，若匹配成功则自动填充下载信息。
-// 匹配策略（按优先级依次回退）：
-//  1. 精确匹配 name
-//  2. osType 精确 + osVersion 前缀 + architecture 匹配
-//  3. osType 精确 + osVersion 前缀（忽略架构）
-//  4. osType 精确 + architecture 匹配
-//  5. osType 精确（忽略架构和版本）
-//  6. 模糊匹配（name 或 osType 包含镜像名片段）
-func (s *Service) populateImageURLFromSystemImage(imageURL *string, useCDN *bool, imageName, providerType, instanceType, architecture string, taskID uint) {
-	// 如果已有 imageURL，不覆盖
-	if *imageURL != "" {
-		return
-	}
-	if imageName == "" {
-		return
-	}
-
-	imageLower := strings.ToLower(imageName)
-
-	// 从镜像名中提取 OS 名称和版本（如 "debian:12" → osName="debian", osVer="12"）
-	osName := imageLower
-	osVer := ""
-	if idx := strings.IndexAny(imageLower, ":/"); idx > 0 {
-		osName = imageLower[:idx]
-		osVer = strings.TrimLeft(imageLower[idx+1:], "vV") // trim "v" prefix from version
-	}
-
-	var sysImg systemModel.SystemImage
-	imageProviderTypes := utils.SystemImageProviderTypeCandidates(providerType)
-	if len(imageProviderTypes) == 0 {
-		return
-	}
-	newImageQuery := func(withArch bool) *gorm.DB {
-		query := global.GetDB().Model(&systemModel.SystemImage{}).
-			Where("provider_type IN ? AND instance_type = ? AND status = ?", imageProviderTypes, instanceType, "active")
-		if withArch && architecture != "" {
-			query = query.Where("architecture = ?", architecture)
-		}
-		return query.Order(clause.Expr{SQL: "CASE WHEN provider_type = ? THEN 0 ELSE 1 END", Vars: []interface{}{imageProviderTypes[0]}})
-	}
-
-	// 策略 1: 按 name 精确匹配，优先约束架构，避免多架构同名镜像串用。
-	err := gorm.ErrRecordNotFound
-	if architecture != "" {
-		err = newImageQuery(true).Where("LOWER(name) = ?", imageLower).Order("created_at DESC").First(&sysImg).Error
-	}
-	if err != nil {
-		err = newImageQuery(false).Where("LOWER(name) = ?", imageLower).Order("created_at DESC").First(&sysImg).Error
-	}
-	if err != nil {
-		// 策略 2: 按 osType 精确 + osVersion 前缀 + architecture 匹配
-		if osVer != "" && architecture != "" {
-			err = newImageQuery(true).
-				Where("LOWER(os_type) = ? AND LOWER(os_version) LIKE ?", osName, osVer+"%").
-				Order("created_at DESC").
-				First(&sysImg).Error
-		}
-		// 策略 2b: 按 osType 精确 + osVersion 前缀（忽略架构）
-		if err != nil && osVer != "" {
-			err = newImageQuery(false).
-				Where("LOWER(os_type) = ? AND LOWER(os_version) LIKE ?", osName, osVer+"%").
-				Order("created_at DESC").
-				First(&sysImg).Error
-		}
-		// 策略 3: 按 osType 精确 + architecture 匹配
-		if err != nil && architecture != "" {
-			err = newImageQuery(true).
-				Where("LOWER(os_type) = ?", osName).
-				Order("created_at DESC").
-				First(&sysImg).Error
-		}
-		// 策略 3b: 按 osType 精确（忽略架构和版本）
-		if err != nil {
-			err = newImageQuery(false).
-				Where("LOWER(os_type) = ?", osName).
-				Order("created_at DESC").
-				First(&sysImg).Error
-		}
-		// 策略 4: 模糊匹配（name 或 osType 包含镜像名片段）+ architecture
-		if err != nil && architecture != "" {
-			err = newImageQuery(true).
-				Where("LOWER(name) LIKE ? OR LOWER(os_type) LIKE ?", "%"+osName+"%", "%"+osName+"%").
-				Order("created_at DESC").
-				First(&sysImg).Error
-		}
-		// 策略 4b: 模糊匹配（忽略架构）
-		if err != nil {
-			err = newImageQuery(false).
-				Where("LOWER(name) LIKE ? OR LOWER(os_type) LIKE ?", "%"+osName+"%", "%"+osName+"%").
-				Order("created_at DESC").
-				First(&sysImg).Error
-		}
-	}
-	if err != nil {
-		global.APP_LOG.Debug("未找到匹配的系统镜像用于填充 URL，将依赖 Provider 侧回退",
-			zap.Uint("taskId", taskID),
-			zap.String("imageName", imageName),
-			zap.String("osName", osName),
-			zap.String("osVer", osVer),
-			zap.String("providerType", providerType),
-			zap.String("instanceType", instanceType),
-			zap.String("architecture", architecture))
-		return
-	}
-
-	if sysImg.URL != "" {
-		*imageURL = sysImg.URL
-		*useCDN = sysImg.UseCDN
-		global.APP_LOG.Debug("从系统镜像表填充 ImageURL",
-			zap.Uint("taskId", taskID),
-			zap.String("imageName", sysImg.Name),
-			zap.String("osType", sysImg.OSType),
-			zap.String("imageURL", utils.TruncateString(sysImg.URL, 100)),
-			zap.Bool("useCDN", sysImg.UseCDN))
-	}
 }

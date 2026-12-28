@@ -59,13 +59,29 @@ func (l *LXDProvider) createWindowsInstallerVM(ctx context.Context, config provi
 	}
 
 	updateProgress(18, "下载Windows安装镜像...")
-	isoPath, err := l.downloadImageToRemote(config.ImageURL, config.Image, l.config.Country, l.getCurrentArchitecture(), config.InstanceType, config.UseCDN)
+	imageImportTimeout := utils.ResolveImageLifecycleTimeout(config.ImageImportTimeoutSeconds, utils.DefaultImageLifecycleTimeouts("lxd", config.InstanceType).ImageImport)
+	imageImportDeadline := time.Now().Add(imageImportTimeout)
+	downloadTimeout := 30 * time.Minute
+	if utils.ValidImageLifecycleTimeout(config.ImageImportTimeoutSeconds) {
+		downloadTimeout = time.Until(imageImportDeadline)
+	}
+	if remaining := time.Until(imageImportDeadline); remaining < downloadTimeout {
+		downloadTimeout = remaining
+	}
+	if downloadTimeout <= 0 {
+		return fmt.Errorf("导入 Windows ISO 镜像等待时间已耗尽")
+	}
+	isoPath, err := l.downloadImageToRemote(config.ImageURL, config.Image, l.config.Country, l.getCurrentArchitecture(), config.InstanceType, config.UseCDN, downloadTimeout)
 	if err != nil {
 		return fmt.Errorf("下载Windows ISO失败: %w", err)
 	}
 
 	updateProgress(28, "修补Windows安装镜像...")
-	repackedISO, err := l.repackWindowsInstallerISO(isoPath)
+	repackTimeout := time.Until(imageImportDeadline)
+	if repackTimeout <= 0 {
+		return fmt.Errorf("导入 Windows ISO 镜像等待时间已耗尽")
+	}
+	repackedISO, err := l.repackWindowsInstallerISO(isoPath, repackTimeout)
 	if err != nil {
 		return err
 	}
@@ -82,7 +98,7 @@ func (l *LXDProvider) createWindowsInstallerVM(ctx context.Context, config provi
 	for _, param := range configParams {
 		cmd += fmt.Sprintf(" -c %s", shellSingleQuote(param))
 	}
-	if output, err := l.executeCreateCommand(cmd, config.InstanceType); err != nil {
+	if output, err := l.executeCreateCommand(ctx, cmd, config); err != nil {
 		return fmt.Errorf("创建Windows空白虚拟机失败: %s: %w", utils.TruncateString(output, 500), err)
 	}
 
@@ -102,10 +118,17 @@ func (l *LXDProvider) createWindowsInstallerVM(ctx context.Context, config provi
 	}
 
 	updateProgress(68, "启动Windows安装型虚拟机...")
-	if err := l.sshStartInstance(ctx, config.Name); err != nil {
+	bootCtx := ctx
+	guestBootTimeout := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, 60*time.Second)
+	if utils.ValidImageLifecycleTimeout(config.GuestBootTimeoutSeconds) {
+		var cancelBoot context.CancelFunc
+		bootCtx, cancelBoot = context.WithTimeout(ctx, guestBootTimeout)
+		defer cancelBoot()
+	}
+	if err := l.sshStartInstanceWithBudget(bootCtx, config.Name, config.GuestBootTimeoutSeconds); err != nil {
 		return fmt.Errorf("启动Windows安装型虚拟机失败: %w", err)
 	}
-	if err := l.waitForWindowsInstallerState(config.Name, "RUNNING", 60); err != nil {
+	if err := utils.WaitForGuestProbe(bootCtx, l.sshClient, lxdInstanceStatusCommand(config.Name), "running", guestBootTimeout); err != nil {
 		global.APP_LOG.Warn("等待Windows安装型虚拟机启动超时，但继续完成任务",
 			zap.String("instance", config.Name),
 			zap.Error(err))
@@ -115,7 +138,7 @@ func (l *LXDProvider) createWindowsInstallerVM(ctx context.Context, config provi
 	return nil
 }
 
-func (l *LXDProvider) repackWindowsInstallerISO(isoPath string) (string, error) {
+func (l *LXDProvider) repackWindowsInstallerISO(isoPath string, timeout time.Duration) (string, error) {
 	repackedPath := strings.TrimSuffix(isoPath, ".iso") + ".lxd.iso"
 	if l.isRemoteFileValid(repackedPath) {
 		return repackedPath, nil
@@ -132,21 +155,9 @@ rm -f "$tmp"
 distrobuilder repack-windows "$src" "$tmp"
 mv "$tmp" "$dst"
 `, shellSingleQuote(isoPath), shellSingleQuote(repackedPath))
-	output, err := l.sshClient.ExecuteViaTempScript(script, nil, 6*time.Hour)
+	output, err := l.sshClient.ExecuteViaTempScript(script, nil, timeout)
 	if err != nil {
 		return "", fmt.Errorf("修补Windows安装镜像失败: %s: %w", utils.TruncateString(output, 500), err)
 	}
 	return repackedPath, nil
-}
-
-func (l *LXDProvider) waitForWindowsInstallerState(name, expectedState string, timeoutSeconds int) error {
-	for elapsed := 0; elapsed < timeoutSeconds; elapsed += 3 {
-		cmd := lxdInstanceStatusCommand(name)
-		output, err := l.sshClient.Execute(cmd)
-		if err == nil && strings.EqualFold(strings.TrimSpace(output), expectedState) {
-			return nil
-		}
-		time.Sleep(3 * time.Second)
-	}
-	return fmt.Errorf("等待实例状态超时: %s", expectedState)
 }

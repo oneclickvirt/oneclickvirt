@@ -21,7 +21,7 @@ import (
 const sshScriptDownloadTimeout = 2 * time.Minute
 
 // downloadImageToRemote 在远程服务器上下载LXD镜像
-func (l *LXDProvider) downloadImageToRemote(imageURL, imageName, providerCountry, architecture, instanceType string, useCDN bool) (string, error) {
+func (l *LXDProvider) downloadImageToRemote(imageURL, imageName, providerCountry, architecture, instanceType string, useCDN bool, timeoutOverride ...time.Duration) (string, error) {
 	// 根据实例类型确定远程下载目录
 	var downloadDir string
 	if instanceType == "vm" {
@@ -61,7 +61,11 @@ func (l *LXDProvider) downloadImageToRemote(imageURL, imageName, providerCountry
 		zap.Bool("useCDN", useCDN))
 
 	// 在远程服务器上下载文件
-	if err := l.downloadFileToRemote(downloadURL, remotePath); err != nil {
+	downloadTimeout := 30 * time.Minute
+	if len(timeoutOverride) > 0 && timeoutOverride[0] > 0 {
+		downloadTimeout = timeoutOverride[0]
+	}
+	if err := l.downloadFileToRemoteWithTimeout(downloadURL, remotePath, downloadTimeout); err != nil {
 		// 下载失败，删除不完整的文件
 		l.removeRemoteFile(remotePath)
 		return "", fmt.Errorf("远程下载LXD镜像失败: %w", err)
@@ -135,12 +139,8 @@ func (l *LXDProvider) removeRemoteFile(remotePath string) error {
 	return err
 }
 
-// downloadFileToRemote 在远程服务器上下载文件
-// downloadFileToRemote 在远程服务器上下载文件
-func (l *LXDProvider) downloadFileToRemote(url, remotePath string) error {
-	return l.downloadFileToRemoteWithTimeout(url, remotePath, 30*time.Minute)
-}
-
+// downloadFileToRemoteWithTimeout 在远程服务器上下载文件
+// downloadFileToRemoteWithTimeout 在远程服务器上下载文件
 func (l *LXDProvider) downloadFileToRemoteWithTimeout(url, remotePath string, timeout time.Duration) error {
 	tmpPath := remotePath + ".tmp"
 	script := utils.BuildRemoteDownloadScriptWithFallback(utils.ImageDownloadCandidates(url), tmpPath, remotePath)

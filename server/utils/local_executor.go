@@ -31,8 +31,12 @@ func (e *LocalShellExecutor) ExecuteContext(parent context.Context, command stri
 	if parent == nil {
 		parent = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parent, e.defaultTimeout)
-	defer cancel()
+	ctx := parent
+	if !HasCommandDeadline(parent) {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, e.defaultTimeout)
+		defer cancel()
+	}
 	cmd := exec.CommandContext(ctx, "bash", "-lc", command)
 	output, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {

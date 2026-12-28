@@ -76,7 +76,11 @@ func (d *DockerProvider) restoreGuestServices(ctx context.Context, id string) er
 
 // sshStartInstance starts without restarting a running guest.
 func (d *DockerProvider) sshStartInstance(ctx context.Context, id string) error {
-	if err := utils.EnsureRuntimeContainerRunning(ctx, d.sshClient, d.runtime.CLI, id); err != nil {
+	return d.sshStartInstanceWithTimeout(ctx, id, 30*time.Second)
+}
+
+func (d *DockerProvider) sshStartInstanceWithTimeout(ctx context.Context, id string, timeout time.Duration) error {
+	if err := utils.EnsureRuntimeContainerRunningWithTimeout(ctx, d.sshClient, d.runtime.CLI, id, timeout); err != nil {
 		return err
 	}
 	return d.restoreGuestServices(ctx, id)

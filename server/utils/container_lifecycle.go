@@ -40,10 +40,17 @@ func runtimeStopped(state string) bool {
 }
 
 func waitRuntimeContainerState(ctx context.Context, exec ShellExecutor, cli, id string, running bool) error {
+	return waitRuntimeContainerStateWithTimeout(ctx, exec, cli, id, running, 30*time.Second)
+}
+
+func waitRuntimeContainerStateWithTimeout(ctx context.Context, exec ShellExecutor, cli, id string, running bool, timeout time.Duration) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
 		state, err := RuntimeContainerState(waitCtx, exec, cli, id)
@@ -61,6 +68,20 @@ func waitRuntimeContainerState(ctx context.Context, exec ShellExecutor, cli, id 
 
 // EnsureRuntimeContainerRunning never restarts a running or transitioning guest.
 func EnsureRuntimeContainerRunning(ctx context.Context, exec ShellExecutor, cli, id string) error {
+	return EnsureRuntimeContainerRunningWithTimeout(ctx, exec, cli, id, 30*time.Second)
+}
+
+// EnsureRuntimeContainerRunningWithTimeout waits for the requested runtime
+// state using the caller's per-image guest boot budget.
+func EnsureRuntimeContainerRunningWithTimeout(ctx context.Context, exec ShellExecutor, cli, id string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	state, err := RuntimeContainerState(ctx, exec, cli, id)
 	if err != nil {
 		return err
@@ -73,11 +94,11 @@ func EnsureRuntimeContainerRunning(ctx context.Context, exec ShellExecutor, cli,
 	case state == "paused":
 		action = "unpause"
 	case state == "restarting":
-		return waitRuntimeContainerState(ctx, exec, cli, id, true)
+		return waitRuntimeContainerStateWithTimeout(ctx, exec, cli, id, true, timeout)
 	case !runtimeStopped(state):
 		return fmt.Errorf("cannot start container %s in state %s", id, state)
 	}
-	output, commandErr := ExecuteShellCommandContext(ctx, exec, fmt.Sprintf("%s %s %s", cli, action, runtimeQuote(id)))
+	output, commandErr := ExecuteShellCommandTimeoutContext(ctx, exec, fmt.Sprintf("%s %s %s", cli, action, runtimeQuote(id)), timeout)
 	if ctx != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -88,7 +109,7 @@ func EnsureRuntimeContainerRunning(ctx context.Context, exec ShellExecutor, cli,
 		}
 		return nil
 	}
-	return waitRuntimeContainerState(ctx, exec, cli, id, true)
+	return waitRuntimeContainerStateWithTimeout(ctx, exec, cli, id, true, timeout)
 }
 
 // StopRuntimeContainer reports success only after the guest is confirmed stopped.

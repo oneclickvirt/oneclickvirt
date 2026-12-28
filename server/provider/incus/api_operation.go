@@ -21,7 +21,7 @@ func (i *IncusProvider) apiEndpoint(path string) string {
 
 // waitForAPIMutation consumes an Incus response and waits for its asynchronous
 // operation before another mutation is sent to the same instance.
-func (i *IncusProvider) waitForAPIMutation(ctx context.Context, resp *http.Response, operation string) error {
+func (i *IncusProvider) waitForAPIMutation(ctx context.Context, resp *http.Response, operation string, timeout ...time.Duration) error {
 	if resp == nil {
 		return fmt.Errorf("当前 Incus %s 响应为空", operation)
 	}
@@ -44,8 +44,12 @@ func (i *IncusProvider) waitForAPIMutation(ctx context.Context, resp *http.Respo
 	if baseURL == "" {
 		return fmt.Errorf("当前 Incus %s 无法构造 API 基址", operation)
 	}
+	limit := incusAPIOperationWaitTimeout
+	if len(timeout) > 0 && timeout[0] > 0 {
+		limit = timeout[0]
+	}
 	if err := utils.WaitForAsyncOperation(ctx, i.apiClient, parsed.Operation, baseURL, utils.AsyncOperationWaitOptions{
-		Timeout:      incusAPIOperationWaitTimeout,
+		Timeout:      limit,
 		PollInterval: incusAPIOperationPollInterval,
 	}); err != nil {
 		return fmt.Errorf("等待Incus %s完成失败: %w", operation, err)

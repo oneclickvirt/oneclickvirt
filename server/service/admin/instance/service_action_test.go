@@ -54,20 +54,28 @@ func TestInstanceActionWithTaskReturnsStableIdentity(t *testing.T) {
 				_ = sqlDB.Close()
 			})
 			for _, query := range []string{
-				"CREATE TABLE instances (id INTEGER PRIMARY KEY, user_id INTEGER, provider_id INTEGER, status TEXT, deleted_at DATETIME)",
+				"CREATE TABLE instances (id INTEGER PRIMARY KEY, user_id INTEGER, provider_id INTEGER, status TEXT, instance_type TEXT, image TEXT, deleted_at DATETIME)",
+				"CREATE TABLE providers (id INTEGER PRIMARY KEY, type TEXT, architecture TEXT)",
+				"CREATE TABLE system_images (id INTEGER PRIMARY KEY, name TEXT, provider_type TEXT, instance_type TEXT, architecture TEXT, os_type TEXT, url TEXT, image_import_timeout_seconds INTEGER, instance_init_timeout_seconds INTEGER, guest_boot_timeout_seconds INTEGER, created_at DATETIME, deleted_at DATETIME)",
 				"CREATE TABLE tasks (id INTEGER PRIMARY KEY, instance_id INTEGER, task_type TEXT, status TEXT, deleted_at DATETIME)",
 			} {
 				if err := db.Exec(query).Error; err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := db.Exec("INSERT INTO instances (id, user_id, provider_id, status) VALUES (3, 9, 2, ?)", tc.status).Error; err != nil {
+			if err := db.Exec("INSERT INTO providers (id, type, architecture) VALUES (2, 'lxd', 'amd64')").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Exec("INSERT INTO system_images (id, name, provider_type, instance_type, architecture, os_type, url, image_import_timeout_seconds, instance_init_timeout_seconds, guest_boot_timeout_seconds, created_at) VALUES (1, 'debian:12', 'lxd', 'container', 'amd64', 'linux', 'https://images.example/debian-12.tar.zst', 7200, 1200, 0, CURRENT_TIMESTAMP)").Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Exec("INSERT INTO instances (id, user_id, provider_id, status, instance_type, image) VALUES (3, 9, 2, ?, 'container', 'debian:12')", tc.status).Error; err != nil {
 				t.Fatal(err)
 			}
 			calls := 0
 			creator := &instanceActionTaskFixture{create: func(userID uint, providerID, instanceID *uint, taskType, taskData string, timeout int) (*adminModel.Task, error) {
 				calls++
-				if userID != 9 || *providerID != 2 || *instanceID != 3 || taskType != "rebuild" || timeout != 1800 {
+				if userID != 9 || *providerID != 2 || *instanceID != 3 || taskType != "rebuild" || timeout != 12960 {
 					t.Fatal("task submission lost the original operation identity")
 				}
 				var data map[string]interface{}

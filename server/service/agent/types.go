@@ -86,7 +86,8 @@ type wsMessage struct {
 }
 
 type execRequestPayload struct {
-	Command string `json:"command"`
+	Command        string `json:"command"`
+	TimeoutSeconds int    `json:"timeout_seconds,omitempty"`
 }
 
 type execResponsePayload struct {

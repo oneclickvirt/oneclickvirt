@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	"oneclickvirt/global"
 	"oneclickvirt/provider"
@@ -57,12 +58,16 @@ func parseDockerImageList(output string) []provider.Image {
 
 // sshPullImage 拉取镜像
 func (d *DockerProvider) sshPullImage(ctx context.Context, image string) error {
+	return d.sshPullImageWithTimeout(ctx, image, 30*time.Minute)
+}
+
+func (d *DockerProvider) sshPullImageWithTimeout(ctx context.Context, image string, timeout time.Duration) error {
 	pullCmd := fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image))
 	global.APP_LOG.Info("开始拉取Docker镜像",
 		zap.String("image", utils.TruncateString(image, 64)),
 		zap.String("command", pullCmd))
 
-	output, err := d.sshClient.Execute(pullCmd)
+	output, err := d.sshClient.ExecuteWithTimeout(pullCmd, timeout)
 	if err != nil {
 		global.APP_LOG.Error("Docker镜像拉取失败",
 			zap.String("image", utils.TruncateString(image, 64)),
@@ -88,15 +93,19 @@ func (d *DockerProvider) sshDeleteImage(ctx context.Context, id string) error {
 }
 
 // loadImageToDocker 加载镜像到Docker
-func (d *DockerProvider) loadImageToDocker(imagePath, targetImageName string) error {
+func (d *DockerProvider) loadImageToDocker(imagePath, targetImageName string, timeoutOverride ...time.Duration) error {
 	loadCmd := fmt.Sprintf("%s load -i %s", d.runtime.CLI, shellSingleQuote(imagePath))
+	timeout := 30 * time.Minute
+	if len(timeoutOverride) > 0 && timeoutOverride[0] > 0 {
+		timeout = timeoutOverride[0]
+	}
 
 	global.APP_LOG.Debug("开始加载Docker镜像",
 		zap.String("imagePath", utils.TruncateString(imagePath, 64)),
 		zap.String("targetImageName", utils.TruncateString(targetImageName, 64)),
 		zap.String("command", utils.TruncateString(loadCmd, 200)))
 
-	output, err := d.sshClient.Execute(loadCmd)
+	output, err := d.sshClient.ExecuteWithTimeout(loadCmd, timeout)
 	if err != nil {
 		global.APP_LOG.Error("Docker镜像加载失败",
 			zap.String("imagePath", utils.TruncateString(imagePath, 64)),

@@ -19,6 +19,7 @@ import (
 	userModel "oneclickvirt/model/user"
 	traffic_monitor "oneclickvirt/service/admin/traffic_monitor"
 	domainService "oneclickvirt/service/domain"
+	imageService "oneclickvirt/service/images"
 	ipv6PoolService "oneclickvirt/service/ipv6pool"
 	provider2 "oneclickvirt/service/provider"
 	"oneclickvirt/service/resources"
@@ -391,19 +392,13 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 		}
 
 		// 3. 查询系统镜像（使用用户选择的镜像或当前实例的镜像）
-		imageProviderTypes := utils.SystemImageProviderTypeCandidates(resetCtx.Provider.Type)
-		if len(imageProviderTypes) == 0 {
-			return fmt.Errorf("Provider类型无效，无法查询系统镜像")
+		image, imageErr := imageService.ResolveResetImage(global.GetDB(), resetCtx.Provider.Type, resetCtx.Provider.Architecture, resetCtx.Instance.InstanceType, resetImageName)
+		if imageErr != nil {
+			return fmt.Errorf("获取系统镜像信息失败: %w", imageErr)
 		}
-		if err := global.GetDB().Where("name = ? AND provider_type IN ? AND instance_type = ? AND architecture = ?",
-			resetImageName, imageProviderTypes, resetCtx.Instance.InstanceType, resetCtx.Provider.Architecture).
-			Order(clause.Expr{SQL: "CASE WHEN provider_type = ? THEN 0 ELSE 1 END", Vars: []interface{}{imageProviderTypes[0]}}).
-			First(&resetCtx.SystemImage).Error; err != nil {
-			return fmt.Errorf("获取系统镜像信息失败: %v", err)
-		}
+		resetCtx.SystemImage = image
 
 		// Check the replacement before removing a working guest.
-		image := resetCtx.SystemImage
 		if profile, ok := utils.GuestProfileForImage(image.OSType, image.InstanceType, image.Name, image.URL); ok {
 			var caps utils.HostCapabilities
 			if raw := resetCtx.Provider.Capabilities; raw != "" && json.Unmarshal([]byte(raw), &caps) != nil {
@@ -861,33 +856,17 @@ func (s *TaskService) resetTask_CreateNewInstance(ctx context.Context, task *adm
 		return fmt.Errorf("provider 创建实例失败: %v", err)
 	}
 
-	// 等待实例启动：QEMU/KubeVirt虚拟机启动慢，需要更长等待
-	instanceStartWait := 15 * time.Second
-	switch resetCtx.Provider.Type {
-	case "qemu", "vmware", "virtualbox", "multipass", "vagrant":
-		instanceStartWait = 120 * time.Second
-	case "proxmox":
-		instanceStartWait = 60 * time.Second
-	}
-	if err := waitTaskContext(ctx, instanceStartWait); err != nil {
-		return err
-	}
-
-	// 确保实例运行
+	// Readiness is an upper bound, never an unconditional sleep. Providers
+	// normally start the replacement themselves. Retry start at most once and
+	// only after a confirmed stopped state, never during a boot transition.
 	if prov, _, err := providerApiService.GetProviderByID(resetCtx.Provider.ID); err == nil {
-		if instance, err := prov.GetInstance(ctx, resetCtx.NewProviderInstanceID); err == nil {
-			if instance.Status != "running" {
-				global.APP_LOG.Debug("实例未运行，尝试启动",
-					zap.String("instanceName", resetCtx.NewProviderInstanceID),
-					zap.String("status", instance.Status))
-				if err := prov.StartInstance(ctx, resetCtx.NewProviderInstanceID); err != nil {
-					global.APP_LOG.Warn("启动实例失败", zap.Error(err))
-				} else {
-					if err := waitTaskContext(ctx, 10*time.Second); err != nil {
-						return err
-					}
-				}
+		limit := resetBootTimeout(resetCtx.Provider.Type, resetCtx.SystemImage.GuestBootTimeoutSeconds)
+		if err := waitForResetBoot(ctx, prov, resetCtx.NewProviderInstanceID, limit, 2*time.Second); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
+			// Preserve the password/exec fallback if state probing is unavailable.
+			global.APP_LOG.Warn("重装实例启动状态未就绪，继续尝试实例内配置", zap.Error(err))
 		}
 	}
 

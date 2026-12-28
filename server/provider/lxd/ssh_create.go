@@ -160,7 +160,7 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 
 		// 创建实例
 		global.APP_LOG.Debug("执行LXD实例创建命令", zap.String("command", cmd))
-		output, err := l.executeCreateCommand(cmd, config.InstanceType)
+		output, err := l.executeCreateCommand(ctx, cmd, config)
 		if err != nil {
 			createErrText := strings.ToLower(output + "\n" + err.Error())
 			if provider.RuntimeImageNotFound(createErrText) {
@@ -172,9 +172,9 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 					global.APP_LOG.Warn("LXD创建时镜像不存在，尝试spiritlhl远程源兜底并重试",
 						zap.String("image", utils.TruncateString(config.Image, 100)),
 						zap.String("fallbackAlias", utils.TruncateString(fallbackAlias, 100)))
-					if copyErr := l.copySpiritlhlImageToLocal(config.Image, fallbackAlias, config.InstanceType); copyErr == nil {
+					if copyErr := l.copySpiritlhlImageToLocalWithTimeout(config.Image, fallbackAlias, config.InstanceType, utils.ResolveImageLifecycleTimeout(config.ImageImportTimeoutSeconds, time.Hour)); copyErr == nil {
 						retryCmd := strings.Replace(cmd, shellSingleQuote(config.Image), shellSingleQuote(fallbackAlias), 1)
-						output2, retryErr := l.executeCreateCommand(retryCmd, config.InstanceType)
+						output2, retryErr := l.executeCreateCommand(ctx, retryCmd, config)
 						if retryErr == nil {
 							global.APP_LOG.Info("LXD使用spiritlhl本地缓存镜像重试创建成功",
 								zap.String("instance", config.Name),
@@ -242,22 +242,26 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 
 	updateProgress(55, "启动实例...")
 	// 启动实例
-	err = l.sshStartInstance(ctx, config.Name)
+	bootCtx := ctx
+	if utils.ValidImageLifecycleTimeout(config.GuestBootTimeoutSeconds) {
+		var cancelBoot context.CancelFunc
+		bootCtx, cancelBoot = context.WithTimeout(ctx, time.Duration(config.GuestBootTimeoutSeconds)*time.Second)
+		defer cancelBoot()
+	}
+	err = l.sshStartInstanceWithBudget(bootCtx, config.Name, config.GuestBootTimeoutSeconds)
 	if err != nil {
 		return fmt.Errorf("failed to start instance [%s]: %w", l.formatImageContext(config, ""), err)
 	}
 
-	updateProgress(60, "等待实例就绪...")
-	// 等待实例就绪
-	if err := l.waitForInstanceReady(ctx, config.Name); err != nil {
-		global.APP_LOG.Warn("等待实例就绪失败，但继续", zap.Error(err))
-	}
-
+	updateProgress(60, "等待实例可执行命令...")
+	// The exec-ready check below also detects a running guest. A separate
+	// fixed 50-second state wait here would ignore a shorter per-image boot
+	// budget and could consume time before the configurable wait even starts.
 	// 验证实例可以执行命令（容器和虚拟机都需要）
 	if config.InstanceType == "vm" {
-		waitTimeout := lxdExecReadyTimeout(config.InstanceType)
+		waitTimeout := lxdExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)
 		updateProgress(63, fmt.Sprintf("等待虚拟机Agent启动（最多%d秒）...", waitTimeout))
-		if err := l.waitForInstanceExecReady(config.Name, waitTimeout); err != nil {
+		if err := l.waitForInstanceExecReady(bootCtx, config.Name, waitTimeout); err != nil {
 			global.APP_LOG.Error("等待虚拟机Agent启动超时",
 				zap.String("instanceName", config.Name),
 				zap.Int("timeoutSeconds", waitTimeout),
@@ -268,9 +272,9 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 				zap.String("instanceName", config.Name))
 		}
 	} else {
-		waitTimeout := lxdExecReadyTimeout(config.InstanceType)
+		waitTimeout := lxdExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)
 		updateProgress(63, fmt.Sprintf("等待容器启动（最多%d秒）...", waitTimeout))
-		if err := l.waitForInstanceExecReady(config.Name, waitTimeout); err != nil {
+		if err := l.waitForInstanceExecReady(bootCtx, config.Name, waitTimeout); err != nil {
 			global.APP_LOG.Warn("等待容器启动超时",
 				zap.String("instanceName", config.Name),
 				zap.Int("timeoutSeconds", waitTimeout),
@@ -295,13 +299,16 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 		return fmt.Errorf("配置实例系统失败: %w", err)
 	}
 
-	waitTimeout := lxdExecReadyTimeout(config.InstanceType)
-	updateProgress(75, fmt.Sprintf("等待实例完全启动（最多%d秒）...", waitTimeout))
-	if err := l.waitForInstanceExecReady(config.Name, waitTimeout); err != nil {
-		global.APP_LOG.Warn("等待实例完全启动超时，继续后续流程",
+	recheckTimeout := lxdExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)
+	if recheckTimeout > 60 {
+		recheckTimeout = 60
+	}
+	updateProgress(75, fmt.Sprintf("确认实例启动状态（最多%d秒）...", recheckTimeout))
+	if err := l.waitForInstanceExecReady(bootCtx, config.Name, recheckTimeout); err != nil {
+		global.APP_LOG.Warn("实例就绪复查超时，继续后续流程",
 			zap.String("instanceName", config.Name),
 			zap.String("instanceType", config.InstanceType),
-			zap.Int("timeoutSeconds", waitTimeout),
+			zap.Int("timeoutSeconds", recheckTimeout),
 			zap.Error(err))
 	} else {
 		global.APP_LOG.Debug("实例已启动",
@@ -418,10 +425,11 @@ func (l *LXDProvider) sshCreateInstanceWithProgress(ctx context.Context, config 
 	return nil
 }
 
-func (l *LXDProvider) executeCreateCommand(cmd, instanceType string) (string, error) {
-	timeout := 5 * time.Minute
-	if strings.EqualFold(strings.TrimSpace(instanceType), "vm") {
-		timeout = 15 * time.Minute
-	}
-	return l.sshClient.ExecuteWithTimeout(cmd, timeout)
+func (l *LXDProvider) executeCreateCommand(ctx context.Context, cmd string, config provider.InstanceConfig) (string, error) {
+	return utils.ExecuteShellCommandTimeoutContext(ctx, l.sshClient, cmd, lxdCreateCommandTimeout(config))
+}
+
+func lxdCreateCommandTimeout(config provider.InstanceConfig) time.Duration {
+	defaults := utils.DefaultImageLifecycleTimeouts("lxd", config.InstanceType)
+	return utils.ResolveImageLifecycleTimeout(config.InstanceInitTimeoutSeconds, defaults.InstanceInit)
 }

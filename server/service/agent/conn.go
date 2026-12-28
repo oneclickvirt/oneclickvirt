@@ -219,7 +219,7 @@ func (a *AgentConn) ExecuteWithTimeout(cmd string, timeout time.Duration) (strin
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	output, err := a.ExecuteContext(ctx, cmd)
+	output, err := a.executeContext(ctx, cmd, true)
 	if errors.Is(err, context.DeadlineExceeded) {
 		return output, fmt.Errorf("执行命令超时（%s）: %w", timeout, err)
 	}
@@ -230,6 +230,10 @@ func (a *AgentConn) ExecuteWithTimeout(cmd string, timeout time.Duration) (strin
 // response before returning, so task cleanup does not race a still-running
 // command on the node.
 func (a *AgentConn) ExecuteContext(ctx context.Context, cmd string) (string, error) {
+	return a.executeContext(ctx, cmd, ctx != nil && utils.HasCommandDeadline(ctx))
+}
+
+func (a *AgentConn) executeContext(ctx context.Context, cmd string, explicitTimeout bool) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -251,7 +255,16 @@ func (a *AgentConn) ExecuteContext(ctx context.Context, cmd string) (string, err
 		a.mu.Unlock()
 	}()
 
-	payload, _ := json.Marshal(execRequestPayload{Command: cmd})
+	request := execRequestPayload{Command: cmd}
+	if deadline, ok := ctx.Deadline(); explicitTimeout && ok {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return "", context.DeadlineExceeded
+		}
+		// Round up on the wire. The controller still cancels at its exact deadline.
+		request.TimeoutSeconds = min(utils.MaxImageLifecycleTimeoutSeconds, int((remaining-1)/time.Second)+1)
+	}
+	payload, _ := json.Marshal(request)
 	msg := wsMessage{Type: msgTypeExecRequest, ID: reqID, Payload: payload}
 	raw, _ := json.Marshal(msg)
 

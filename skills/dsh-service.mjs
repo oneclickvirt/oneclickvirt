@@ -31,7 +31,7 @@ const identity = data => {
 }
 
 // Image URLs may include download credentials. Keep only selection fields.
-const imageFields = new Set(['id', 'name', 'displayName', 'providerType', 'instanceType', 'osType', 'osVersion', 'version', 'architecture', 'status', 'isActive', 'minMemoryMB', 'minDiskMB', 'bootWarning'])
+const imageFields = new Set(['id', 'name', 'displayName', 'providerType', 'instanceType', 'osType', 'osVersion', 'version', 'architecture', 'status', 'isActive', 'minMemoryMB', 'minDiskMB', 'bootWarning', 'imageImportTimeoutSeconds', 'instanceInitTimeoutSeconds', 'guestBootTimeoutSeconds'])
 const catalogImage = image => Object.fromEntries(Object.entries(image).filter(([key]) => imageFields.has(key)))
 
 export class OneClickVirtService {

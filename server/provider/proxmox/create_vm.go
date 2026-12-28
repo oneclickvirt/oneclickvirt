@@ -20,16 +20,22 @@ func (p *ProxmoxProvider) createVM(ctx context.Context, vmid int, config provide
 
 	// 获取系统镜像 - 从数据库驱动
 	systemConfig := &provider.InstanceConfig{
-		Image:        config.Image,
-		InstanceType: config.InstanceType,
-		ImageURL:     config.ImageURL,
-		UseCDN:       config.UseCDN,
+		Image:                      config.Image,
+		InstanceType:               config.InstanceType,
+		ImageURL:                   config.ImageURL,
+		UseCDN:                     config.UseCDN,
+		ImageImportTimeoutSeconds:  config.ImageImportTimeoutSeconds,
+		InstanceInitTimeoutSeconds: config.InstanceInitTimeoutSeconds,
+		GuestBootTimeoutSeconds:    config.GuestBootTimeoutSeconds,
 	}
 
 	err := p.queryAndSetSystemImage(ctx, systemConfig)
 	if err != nil {
 		return fmt.Errorf("获取系统镜像失败: %v", err)
 	}
+	config.ImageImportTimeoutSeconds = systemConfig.ImageImportTimeoutSeconds
+	config.InstanceInitTimeoutSeconds = systemConfig.InstanceInitTimeoutSeconds
+	config.GuestBootTimeoutSeconds = systemConfig.GuestBootTimeoutSeconds
 	if isProxmoxInstallerImageURL(systemConfig.ImageURL) {
 		return p.createInstallerVM(ctx, vmid, config, systemConfig.ImageURL, systemConfig.UseCDN, updateProgress)
 	}
@@ -37,6 +43,7 @@ func (p *ProxmoxProvider) createVM(ctx context.Context, vmid int, config provide
 	// 生成本地镜像文件路径
 	fileName := p.generateRemoteFileName(config.Image, systemConfig.ImageURL, p.config.Architecture)
 	localImagePath := fmt.Sprintf("/root/qcow/%s", fileName)
+	imageImportDeadline := time.Now().Add(proxmoxImageImportTimeout(config, systemConfig.ImageURL))
 
 	// 检查镜像是否已存在，不存在则下载（用 singleflight 防止并发重复下载）
 	checkCmd2 := fmt.Sprintf("[ -f %s ] && echo 'exists' || echo 'missing'", shellSingleQuote(localImagePath))
@@ -68,7 +75,11 @@ func (p *ProxmoxProvider) createVM(ctx context.Context, vmid int, config provide
 
 			// 下载镜像文件（先下载到临时文件，再 mv，避免并发写冲突）
 			tmpPath := localImagePath + ".tmp"
-			output, err := p.downloadRemoteFileWithFallback(downloadURL, systemConfig.ImageURL, tmpPath, localImagePath, 30*time.Minute)
+			downloadTimeout, timeoutErr := remainingLifecycleTimeout(imageImportDeadline, "PVE虚拟机镜像导入阶段")
+			if timeoutErr != nil {
+				return nil, timeoutErr
+			}
+			output, err := p.downloadRemoteFileWithFallback(downloadURL, systemConfig.ImageURL, tmpPath, localImagePath, downloadTimeout)
 			if err != nil {
 				p.sshClient.Execute(fmt.Sprintf("rm -f %s", shellSingleQuote(tmpPath)))
 				return nil, fmt.Errorf("下载镜像失败: %s: %w", utils.TruncateString(output, 300), err)
@@ -233,7 +244,15 @@ func (p *ProxmoxProvider) createVM(ctx context.Context, vmid int, config provide
 		}
 	}
 
-	_, err = p.sshClient.Execute(createCmd)
+	instanceInitDeadline := time.Now().Add(proxmoxInstanceInitTimeout(config))
+	runInstanceInit := func(command string) (string, error) {
+		remaining, timeoutErr := remainingLifecycleTimeout(instanceInitDeadline, "PVE虚拟机初始化")
+		if timeoutErr != nil {
+			return "", timeoutErr
+		}
+		return p.sshClient.ExecuteWithTimeout(command, remaining)
+	}
+	_, err = runInstanceInit(createCmd)
 	if err != nil && useRateLimit {
 		// 带rate参数创建失败，尝试不带rate重试
 		global.APP_LOG.Warn("虚拟机创建（带rate）失败，尝试不带rate的创建",
@@ -252,7 +271,7 @@ func (p *ProxmoxProvider) createVM(ctx context.Context, vmid int, config provide
 				vmid, shellSingleQuote(agentParam), shellSingleQuote(cpuFormatted), shellSingleQuote(cpuType), shellSingleQuote(net0Config), kvmFlag,
 			)
 		}
-		_, err = p.sshClient.Execute(createCmd)
+		_, err = runInstanceInit(createCmd)
 	}
 
 	if err != nil {
@@ -275,7 +294,11 @@ func (p *ProxmoxProvider) createVM(ctx context.Context, vmid int, config provide
 		importCmd = fmt.Sprintf("qm importdisk %d %s %s", vmid, shellSingleQuote(localImagePath), shellSingleQuote(storage))
 	}
 
-	_, err = p.sshClient.Execute(importCmd)
+	importTimeout, timeoutErr := remainingLifecycleTimeout(imageImportDeadline, "PVE虚拟机镜像导入阶段")
+	if timeoutErr != nil {
+		return timeoutErr
+	}
+	_, err = p.sshClient.ExecuteWithTimeout(importCmd, importTimeout)
 	if err != nil {
 		return fmt.Errorf("导入磁盘镜像失败: %v", err)
 	}

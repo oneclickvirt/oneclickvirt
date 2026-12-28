@@ -29,7 +29,7 @@ export async function fixture() {
       if (route === '/admin/providers' || route === '/user/providers/available') return send({ list: [{ id: 3, name: 'Lab', type: 'incus', status: 'active', sshPassword: 'provider-password' }, { id: 4, name: 'Mobile', type: 'docker', architecture: 'arm64', status: 'active' }], total: 2 })
       if (route === '/admin/system-images' && req.method === 'GET') {
         if (url.searchParams.get('search') !== 'test&more' || url.searchParams.get('providerType') !== 'proxmox' || url.searchParams.get('osType') !== 'centos' || url.searchParams.get('architecture') !== 'amd64') return send(null, 400)
-        return send({ total: 1, list: [{ id: 10, name: 'centos-20170504', status: 'inactive', bootWarning: 'requires_cgroup_v1', url: 'signed-secret', description: 'admin-only' }] })
+        return send({ total: 1, list: [{ id: 10, name: 'centos-20170504', status: 'inactive', imageImportTimeoutSeconds: 1800, instanceInitTimeoutSeconds: 360, guestBootTimeoutSeconds: 900, bootWarning: 'requires_cgroup_v1', url: 'signed-secret', description: 'admin-only' }] })
       }
       if (route === '/user/images/filtered') {
         const type = url.searchParams.get('instance_type')

@@ -675,7 +675,10 @@ func (l *LXDProvider) apiCreateInstanceWithProgress(ctx context.Context, config 
 
 	// 发送创建请求
 	url := l.apiEndpoint("/1.0/instances")
-	req, err := http.NewRequestWithContext(ctx, "POST", url, strings.NewReader(string(jsonData)))
+	initTimeout := utils.ResolveImageLifecycleTimeout(config.InstanceInitTimeoutSeconds, lxdAPIOperationWaitTimeout)
+	initCtx, cancelInit := context.WithTimeout(ctx, initTimeout)
+	defer cancelInit()
+	req, err := http.NewRequestWithContext(initCtx, "POST", url, strings.NewReader(string(jsonData)))
 	if err != nil {
 		return fmt.Errorf("create request failed: %w", err)
 	}
@@ -687,7 +690,7 @@ func (l *LXDProvider) apiCreateInstanceWithProgress(ctx context.Context, config 
 		// as ambiguous and block SSH fallback to avoid duplicate containers.
 		return &apiCreateCommittedError{err: fmt.Errorf("execute API request failed: %w", err)}
 	}
-	if err := l.waitForAPIMutation(ctx, resp, "创建实例"); err != nil {
+	if err := l.waitForAPIMutation(initCtx, resp, "创建实例", initTimeout); err != nil {
 		if resp.StatusCode >= http.StatusBadRequest && resp.StatusCode < http.StatusInternalServerError {
 			return fmt.Errorf("failed to create instance via API [%s]: %w", l.formatImageContext(config, ""), err)
 		}
@@ -696,7 +699,10 @@ func (l *LXDProvider) apiCreateInstanceWithProgress(ctx context.Context, config 
 
 	updateProgress(70, "启动实例...")
 	// 启动实例
-	if err := l.apiStartInstance(ctx, config.Name); err != nil {
+	bootTimeout := utils.ResolveImageLifecycleTimeout(config.GuestBootTimeoutSeconds, lxdAPIOperationWaitTimeout)
+	bootCtx, cancelBoot := context.WithTimeout(ctx, bootTimeout)
+	defer cancelBoot()
+	if err := l.apiStartInstanceWithTimeout(bootCtx, config.Name, bootTimeout); err != nil {
 		return &apiCreateCommittedError{err: fmt.Errorf("failed to start instance [%s]: %w", l.formatImageContext(config, ""), err)}
 	}
 
@@ -704,7 +710,7 @@ func (l *LXDProvider) apiCreateInstanceWithProgress(ctx context.Context, config 
 	// 等待实例启动并设置密码. API-only providers have no SSH executor, so
 	// waiting through the CLI would always time out and delay every create.
 	if l.shouldUseSSH() {
-		if err := l.waitForInstanceReady(ctx, config.Name); err != nil {
+		if err := l.waitForInstanceExecReady(bootCtx, config.Name, lxdExecReadyTimeout(config.InstanceType, config.GuestBootTimeoutSeconds)); err != nil {
 			global.APP_LOG.Warn("等待实例启动超时，尝试直接设置SSH密码",
 				zap.String("instanceName", config.Name),
 				zap.Error(err))
@@ -730,6 +736,10 @@ func (l *LXDProvider) apiCreateInstanceWithProgress(ctx context.Context, config 
 }
 
 func (l *LXDProvider) apiStartInstance(ctx context.Context, id string) error {
+	return l.apiStartInstanceWithTimeout(ctx, id, lxdAPIOperationWaitTimeout)
+}
+
+func (l *LXDProvider) apiStartInstanceWithTimeout(ctx context.Context, id string, timeout time.Duration) error {
 	url := l.apiEndpoint("/1.0/instances/" + neturl.PathEscape(id) + "/state")
 	payload := map[string]interface{}{
 		"action": "start",
@@ -746,7 +756,7 @@ func (l *LXDProvider) apiStartInstance(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return l.waitForAPIMutation(ctx, resp, "启动实例")
+	return l.waitForAPIMutation(ctx, resp, "启动实例", timeout)
 }
 
 func (l *LXDProvider) apiStopInstance(ctx context.Context, id string) error {

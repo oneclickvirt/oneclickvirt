@@ -31,7 +31,11 @@ func (p *PodmanProvider) rejectInfrastructureContainer(ctx context.Context, id s
 
 // sshStartInstance starts without restarting a running guest.
 func (p *PodmanProvider) sshStartInstance(ctx context.Context, id string) error {
-	if err := utils.EnsureRuntimeContainerRunning(ctx, p.sshClient, cliName, id); err != nil {
+	return p.sshStartInstanceWithTimeout(ctx, id, 30*time.Second)
+}
+
+func (p *PodmanProvider) sshStartInstanceWithTimeout(ctx context.Context, id string, timeout time.Duration) error {
+	if err := utils.EnsureRuntimeContainerRunningWithTimeout(ctx, p.sshClient, cliName, id, timeout); err != nil {
 		return err
 	}
 	if err := p.restoreIPv6AfterStart(id, ctx); err != nil {

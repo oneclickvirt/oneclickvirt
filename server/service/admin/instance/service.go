@@ -8,6 +8,7 @@ import (
 	"net"
 	"oneclickvirt/constant"
 	"oneclickvirt/service/database"
+	imageService "oneclickvirt/service/images"
 	"oneclickvirt/service/interfaces"
 	"oneclickvirt/service/resources"
 	"oneclickvirt/service/traffic"
@@ -499,7 +500,10 @@ func (s *Service) CreateInstance(req adminModel.CreateInstanceRequest, ownerAdmi
 	if err != nil {
 		return nil, fmt.Errorf("序列化创建任务失败: %w", err)
 	}
-	createTimeout := utils.GetCreateTaskTimeout(provider.Type, req.InstanceType)
+	createTimeout, err := imageService.CreateTaskTimeoutForImageName(global.GetDB(), provider.Type, provider.Architecture, req.InstanceType, req.Image, 0)
+	if err != nil {
+		return nil, fmt.Errorf("获取镜像等待时长失败: %w", err)
+	}
 	task, err := s.taskService.CreateTask(req.UserID, &provider.ID, nil, "create", string(taskData), createTimeout)
 	if err != nil {
 		return nil, err
@@ -693,6 +697,17 @@ func (s *Service) InstanceActionWithTask(instanceID uint, req adminModel.Instanc
 	}
 
 	timeout := 1800
+	if req.Action == "reset" || req.Action == "rebuild" {
+		imageName := strings.TrimSpace(req.Image)
+		if imageName == "" {
+			imageName = instance.Image
+		}
+		timeout, err = imageService.CreateTaskTimeoutForProviderImage(global.GetDB(), instance.ProviderID,
+			instance.InstanceType, imageName, 1800)
+		if err != nil {
+			return 0, fmt.Errorf("计算实例重置任务等待时长失败: %w", err)
+		}
+	}
 	if req.Action == "delete" {
 		timeout = 0
 	}

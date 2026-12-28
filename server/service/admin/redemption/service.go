@@ -207,6 +207,22 @@ func (s *Service) BatchCreate(req adminModel.BatchCreateRedemptionCodesRequest, 
 		req.SourceContainer = ""
 	}
 
+	createTaskTimeout := utils.GetDefaultTaskTimeout("create_redemption_instance")
+	if createTaskTimeout <= 0 {
+		createTaskTimeout = 2400
+	}
+	if req.CreationMode == "standard" {
+		var systemImage systemModel.SystemImage
+		if err := global.GetDB().Where("id = ?", req.ImageId).First(&systemImage).Error; err != nil {
+			return fmt.Errorf("获取系统镜像失败: %w", err)
+		}
+		imageCreateTimeout := utils.GetCreateTaskTimeoutForImageWithOverrides(provider.Type, systemImage.InstanceType, systemImage.OSType, systemImage.URL,
+			systemImage.ImageImportTimeoutSeconds, systemImage.InstanceInitTimeoutSeconds, systemImage.GuestBootTimeoutSeconds)
+		if imageCreateTimeout > createTaskTimeout {
+			createTaskTimeout = imageCreateTimeout
+		}
+	}
+
 	// GPU 直通支持 LXD/Incus 原生设备配置，Docker 家族使用 best-effort run 参数
 	isContainerTarget := req.InstanceType == "container" || req.CreationMode == "copy"
 	if req.GpuEnabled && (!utils.SupportsContainerGPUProvider(provider.Type, "container") || !isContainerTarget) {
@@ -385,10 +401,6 @@ func (s *Service) BatchCreate(req adminModel.BatchCreateRedemptionCodesRequest, 
 			}
 
 			providerID := req.ProviderID
-			timeoutDuration := utils.GetDefaultTaskTimeout("create_redemption_instance")
-			if timeoutDuration <= 0 {
-				timeoutDuration = 2400
-			}
 			estimatedDuration := 300
 			if req.InstanceType == "vm" {
 				estimatedDuration = 600
@@ -399,7 +411,7 @@ func (s *Service) BatchCreate(req adminModel.BatchCreateRedemptionCodesRequest, 
 				TaskType:              "create_redemption_instance",
 				TaskData:              string(taskDataJSON),
 				Status:                "pending",
-				TimeoutDuration:       timeoutDuration,
+				TimeoutDuration:       createTaskTimeout,
 				IsForceStoppable:      true,
 				EstimatedDuration:     estimatedDuration,
 				PreallocatedCPU:       reserveCPU,

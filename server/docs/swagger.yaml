@@ -2809,14 +2809,23 @@ definitions:
       gpuEnabled:
         description: GPU直通配置（LXD/Incus 原生支持，Docker/Podman/Containerd/Orbstack 尽力通过运行参数附加）
         type: boolean
+      guest_boot_timeout_seconds:
+        type: integer
       image:
         type: string
+      image_import_timeout_seconds:
+        description: |-
+          Per-image lifecycle stage overrides in seconds. Zero selects the
+          provider-specific default for that stage.
+        type: integer
       image_path:
         description: 镜像文件路径
         type: string
       image_url:
         description: 镜像下载URL
         type: string
+      instance_init_timeout_seconds:
+        type: integer
       instance_type:
         description: container 或 vm
         type: string
@@ -3294,6 +3303,22 @@ definitions:
         type: string
       description:
         type: string
+      guestBootTimeoutSeconds:
+        description: Guest boot and SSH readiness wait in seconds. 0 uses provider
+          default.
+        maximum: 172800
+        minimum: 0
+        type: integer
+      imageImportTimeoutSeconds:
+        description: Image download/import wait in seconds. 0 uses provider default.
+        maximum: 172800
+        minimum: 0
+        type: integer
+      instanceInitTimeoutSeconds:
+        description: Provider instance creation wait in seconds. 0 uses provider default.
+        maximum: 172800
+        minimum: 0
+        type: integer
       instanceType:
         enum:
         - vm
@@ -3456,6 +3481,81 @@ definitions:
         $ref: '#/definitions/system.RuntimeStats'
       timestamp:
         type: string
+    type: object
+  system.UpdateSystemImageRequest:
+    properties:
+      architecture:
+        enum:
+        - amd64
+        - arm64
+        - s390x
+        type: string
+      checksum:
+        type: string
+      description:
+        type: string
+      guestBootTimeoutSeconds:
+        description: Guest boot and SSH readiness wait in seconds. 0 uses provider
+          default.
+        maximum: 172800
+        minimum: 0
+        type: integer
+      imageImportTimeoutSeconds:
+        description: Image download/import wait in seconds. 0 uses provider default.
+        maximum: 172800
+        minimum: 0
+        type: integer
+      instanceInitTimeoutSeconds:
+        description: Provider instance creation wait in seconds. 0 uses provider default.
+        maximum: 172800
+        minimum: 0
+        type: integer
+      instanceType:
+        enum:
+        - vm
+        - container
+        type: string
+      minDiskMB:
+        minimum: 1
+        type: integer
+      minMemoryMB:
+        minimum: 1
+        type: integer
+      name:
+        type: string
+      osType:
+        type: string
+      osVersion:
+        type: string
+      providerType:
+        enum:
+        - proxmox
+        - lxd
+        - incus
+        - docker
+        - podman
+        - containerd
+        - orbstack
+        - qemu
+        - kubevirt
+        - vmware
+        - virtualbox
+        - multipass
+        - vagrant
+        type: string
+      size:
+        type: integer
+      status:
+        enum:
+        - active
+        - inactive
+        type: string
+      tags:
+        type: string
+      url:
+        type: string
+      useCdn:
+        type: boolean
     type: object
   traffic.BatchManageTrafficLimitRequest:
     properties:
@@ -3826,10 +3926,16 @@ definitions:
         type: string
       displayName:
         type: string
+      guestBootTimeoutSeconds:
+        type: integer
       id:
+        type: integer
+      imageImportTimeoutSeconds:
         type: integer
       imageUrl:
         type: string
+      instanceInitTimeoutSeconds:
+        type: integer
       instanceType:
         type: string
       isActive:
@@ -10574,6 +10680,18 @@ paths:
       consumes:
       - application/json
       description: 更新更新System 镜像
+      parameters:
+      - description: 系统镜像ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 更新系统镜像请求参数
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/system.UpdateSystemImageRequest'
       produces:
       - application/json
       responses:

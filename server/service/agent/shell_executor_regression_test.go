@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"oneclickvirt/utils"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -247,6 +249,43 @@ func shellDataFrame(t *testing.T, id, output string) wsMessage {
 		t.Fatalf("encode shell response: %v", err)
 	}
 	return wsMessage{Type: msgTypeShellData, ID: id, Payload: payload}
+}
+
+func TestAgentExecCarriesOnlyExplicitCommandTimeouts(t *testing.T) {
+	control, peer, cleanup := newAgentWebSocketPair(t)
+	defer cleanup()
+	ac := newAgentConn(7, control, "test")
+	executor := utils.NewSafeShellExecutor(NewAgentShellExecutor(7, &AgentHub{conns: map[uint]*AgentConn{7: ac}}))
+	startControlRouter(t, control, ac)
+	requests := make(chan wsMessage, 1)
+	startAgentSimulator(t, peer, func(msg wsMessage) { requests <- msg })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	for _, seconds := range []int{900, 0} {
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			if seconds > 0 {
+				_, err = utils.ExecuteShellCommandTimeoutContext(ctx, executor, "init", time.Duration(seconds)*time.Second)
+			} else {
+				_, err = utils.ExecuteShellCommandContext(ctx, executor, "status")
+			}
+			done <- err
+		}()
+		select {
+		case msg := <-requests:
+			var payload execRequestPayload
+			if err := json.Unmarshal(msg.Payload, &payload); err != nil || payload.TimeoutSeconds != seconds {
+				t.Fatalf("got command timeout %d, want %d, err %v", payload.TimeoutSeconds, seconds, err)
+			}
+			sendAgentFrame(t, peer, execResponseFrame(t, msg.ID, "ok"))
+		case <-time.After(3 * time.Second):
+			t.Fatal("no exec request")
+		}
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestAgentCommandTimeoutDoesNotCloseSharedConnection(t *testing.T) {

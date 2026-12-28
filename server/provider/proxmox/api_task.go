@@ -189,12 +189,16 @@ func (p *ProxmoxProvider) getProxmoxAPITaskStatus(ctx context.Context, upid stri
 
 // waitForProxmoxAPITask prevents a follow-up mutation from racing the PVE
 // worker which owns the guest configuration lock until its UPID is terminal.
-func (p *ProxmoxProvider) waitForProxmoxAPITask(ctx context.Context, upid, operation string) error {
+func (p *ProxmoxProvider) waitForProxmoxAPITask(ctx context.Context, upid, operation string, timeoutOverride ...time.Duration) error {
 	if strings.TrimSpace(upid) == "" {
 		return fmt.Errorf("等待PVE %s任务时缺少UPID", operation)
 	}
 
-	waitCtx, cancel := context.WithTimeout(ctx, proxmoxAPITaskWaitTimeout)
+	timeout := proxmoxAPITaskWaitTimeout
+	if len(timeoutOverride) > 0 && timeoutOverride[0] > 0 {
+		timeout = timeoutOverride[0]
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	for {

@@ -122,12 +122,14 @@ func (i *IncusProvider) buildCreateCommand(config provider.InstanceConfig) (stri
 }
 
 // executeCreateCommand 执行创建命令，自动处理镜像大小超过磁盘大小的重试
-func (i *IncusProvider) executeCreateCommand(cmd string) error {
+func (i *IncusProvider) executeCreateCommand(ctx context.Context, cmd string, config provider.InstanceConfig) error {
 	// 输出完整的创建命令用于调试
 	global.APP_LOG.Debug("准备执行实例创建命令",
 		zap.String("full_command", cmd))
 
-	output, err := i.sshClient.ExecuteWithTimeout(cmd, incusCreateCommandTimeout(cmd))
+	timeout := incusResolvedCreateCommandTimeout(cmd, config.InstanceInitTimeoutSeconds)
+	deadline := time.Now().Add(timeout)
+	output, err := utils.ExecuteShellCommandTimeoutContext(ctx, i.sshClient, cmd, timeout)
 	if err != nil {
 		// 尝试获取更详细的错误信息
 		instanceName := ""
@@ -162,7 +164,11 @@ func (i *IncusProvider) executeCreateCommand(cmd string) error {
 				global.APP_LOG.Debug("重试实例创建命令（调整磁盘大小）",
 					zap.String("adjustedCommand", adjustedCmd))
 
-				output2, retryErr := i.sshClient.ExecuteWithTimeout(adjustedCmd, incusCreateCommandTimeout(adjustedCmd))
+				remaining, timeoutErr := utils.RemainingImageLifecycleTimeout(deadline, "Incus实例创建")
+				if timeoutErr != nil {
+					return timeoutErr
+				}
+				output2, retryErr := utils.ExecuteShellCommandTimeoutContext(ctx, i.sshClient, adjustedCmd, remaining)
 				if retryErr == nil {
 					global.APP_LOG.Info("调整磁盘大小后实例创建成功",
 						zap.String("instanceName", instanceName),
@@ -203,6 +209,10 @@ func incusCreateCommandTimeout(cmd string) time.Duration {
 	return 5 * time.Minute
 }
 
+func incusResolvedCreateCommandTimeout(cmd string, overrideSeconds int) time.Duration {
+	return utils.ResolveImageLifecycleTimeout(overrideSeconds, incusCreateCommandTimeout(cmd))
+}
+
 // extractSizeFromError 从错误输出中提取数值大小（如 "Source image size (4294967296)"）
 func extractSizeFromError(output, prefix string) int64 {
 	lower := strings.ToLower(output)
@@ -227,39 +237,6 @@ func extractSizeFromError(output, prefix string) int64 {
 		return 0
 	}
 	return size
-}
-
-// waitForInstanceState 等待实例达到指定状态
-func (i *IncusProvider) waitForInstanceState(name, expectedState string, timeoutSeconds int) error {
-	for elapsed := 0; elapsed < timeoutSeconds; elapsed += 3 {
-		cmd := incusInstanceStatusCommand(name)
-		output, err := i.sshClient.Execute(cmd)
-		if err != nil {
-			global.APP_LOG.Debug("获取实例状态失败",
-				zap.String("name", name),
-				zap.Error(err))
-			time.Sleep(3 * time.Second)
-			continue
-		}
-
-		currentState := strings.TrimSpace(output)
-		if currentState == expectedState {
-			global.APP_LOG.Debug("实例达到期望状态",
-				zap.String("name", name),
-				zap.String("state", expectedState))
-			return nil
-		}
-
-		global.APP_LOG.Debug("等待实例状态变化",
-			zap.String("name", name),
-			zap.String("currentState", currentState),
-			zap.String("expectedState", expectedState),
-			zap.Int("elapsed", elapsed))
-
-		time.Sleep(3 * time.Second)
-	}
-
-	return fmt.Errorf("等待实例状态超时: %s", expectedState)
 }
 
 // checkVMSupport 检查Incus是否支持虚拟机
@@ -438,70 +415,23 @@ func (i *IncusProvider) configureInstanceSSHPassword(ctx context.Context, config
 }
 
 // waitForInstanceExecReady 等待实例可以执行命令（容器直接可用，虚拟机需要等待Agent）
-func (i *IncusProvider) waitForInstanceExecReady(instanceName string, timeoutSeconds int) error {
+func (i *IncusProvider) waitForInstanceExecReady(ctx context.Context, instanceName string, timeoutSeconds int) error {
 	global.APP_LOG.Debug("开始等待实例可执行命令",
 		zap.String("instanceName", instanceName),
 		zap.Int("timeout", timeoutSeconds))
 
-	// 防御性检查：SSH 客户端可能因连接丢失而为 nil
-	if i.sshClient == nil {
-		return fmt.Errorf("SSH客户端不可用，无法等待实例就绪: %s", instanceName)
-	}
-
-	initialDelay := 12 * time.Second
-	if timeoutSeconds <= 30 {
-		initialDelay = 3 * time.Second
-	} else if timeoutSeconds <= 90 {
-		initialDelay = 6 * time.Second
-	}
-	time.Sleep(initialDelay)
-	loopCount := 0
-	for elapsed := 0; elapsed < timeoutSeconds; elapsed += 5 {
-		// 每两轮循环（10秒）尝试启动实例，避免实例因故障停止导致一直干等待
-		if loopCount > 0 && loopCount%2 == 0 {
-			startCmd := fmt.Sprintf("incus start %s", shellSingleQuote(instanceName))
-			startOutput, startErr := i.sshClient.Execute(startCmd)
-			// "already running" 不是错误，而是实例已在运行的正常状态
-			startText := startOutput
-			if startErr != nil {
-				startText += "\n" + startErr.Error()
-			}
-			if startErr == nil || incusAlreadyRunningMessage(startText) {
-				global.APP_LOG.Debug("实例已启动或正在运行",
-					zap.String("instanceName", instanceName),
-					zap.Int("loopCount", loopCount))
-			} else {
-				global.APP_LOG.Warn("启动实例失败",
-					zap.String("instanceName", instanceName),
-					zap.String("output", startOutput),
-					zap.Error(startErr))
-			}
-		}
-
-		// 尝试执行一个简单的命令来检测VM agent是否就绪
-		cmd := fmt.Sprintf("incus exec %s -- echo 'agent-ready' 2>/dev/null", shellSingleQuote(instanceName))
-		output, err := i.sshClient.Execute(cmd)
-		if err == nil && strings.Contains(output, "agent-ready") {
-			global.APP_LOG.Debug("实例可执行命令",
-				zap.String("instanceName", instanceName),
-				zap.Int("elapsed", elapsed))
-			time.Sleep(12 * time.Second)
-			return nil
-		}
-		global.APP_LOG.Debug("等待实例就绪",
-			zap.String("instanceName", instanceName),
-			zap.Int("elapsed", elapsed),
-			zap.Int("timeout", timeoutSeconds),
-			zap.Error(err))
-		loopCount++
-		time.Sleep(5 * time.Second)
-	}
-	return fmt.Errorf("等待实例可执行命令超时 (%d秒)", timeoutSeconds)
+	i.mu.RLock()
+	client := i.sshClient
+	i.mu.RUnlock()
+	cmd := fmt.Sprintf("incus exec -T %s -- echo 'agent-ready' 2>/dev/null", shellSingleQuote(instanceName))
+	return utils.WaitForGuestExec(ctx, client, cmd, time.Duration(timeoutSeconds)*time.Second)
 }
 
-func incusExecReadyTimeout(instanceType string) int {
-	if strings.EqualFold(strings.TrimSpace(instanceType), "vm") {
-		return 1800
+func incusExecReadyTimeout(instanceType string, overrideSeconds ...int) int {
+	defaults := utils.DefaultImageLifecycleTimeouts("incus", instanceType)
+	override := 0
+	if len(overrideSeconds) > 0 {
+		override = overrideSeconds[0]
 	}
-	return 30
+	return int(utils.ResolveImageLifecycleTimeout(override, defaults.GuestBoot).Seconds())
 }

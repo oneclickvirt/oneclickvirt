@@ -82,8 +82,12 @@ func (c *ContainerdProvider) checkLXCFS() (bool, []string, string, error) {
 }
 
 // ensureContainerRunning 确保容器处于运行状态
-func (c *ContainerdProvider) ensureContainerRunning(ctx context.Context, containerName string) error {
-	return c.sshStartInstance(ctx, containerName)
+func (c *ContainerdProvider) ensureContainerRunning(ctx context.Context, containerName string, timeoutSeconds ...int) error {
+	timeout := 30 * time.Second
+	if len(timeoutSeconds) > 0 {
+		timeout = utils.ResolveImageLifecycleTimeout(timeoutSeconds[0], timeout)
+	}
+	return c.sshStartInstanceWithTimeout(ctx, containerName, timeout)
 }
 
 // setContainerPasswordWithRetry 使用多种 shell 回退方式设置容器 root 密码

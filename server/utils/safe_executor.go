@@ -71,6 +71,11 @@ func (s *SafeShellExecutor) ExecuteContext(ctx context.Context, command string) 
 	if exec == nil {
 		return "", fmt.Errorf("SSH client not initialized: provider may be disconnected")
 	}
+	if ctx != nil && HasCommandDeadline(ctx) {
+		if deadline, ok := ctx.Deadline(); ok {
+			return ExecuteShellCommandTimeoutContext(ctx, exec, command, time.Until(deadline))
+		}
+	}
 	return ExecuteShellCommandContext(ctx, exec, command)
 }
 

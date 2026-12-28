@@ -14,6 +14,7 @@ import (
 	"oneclickvirt/service/auth"
 	"oneclickvirt/service/cache"
 	consoleService "oneclickvirt/service/console"
+	imageService "oneclickvirt/service/images"
 	trafficService "oneclickvirt/service/traffic"
 
 	"gorm.io/gorm"
@@ -205,7 +206,11 @@ func (s *Service) InstanceAction(userID uint, req userModel.InstanceActionReques
 			resetImage = req.Image
 		}
 		taskData := fmt.Sprintf(`{"instanceId":%d,"providerId":%d,"originalStatus":"%s","resetImage":"%s"}`, instance.ID, instance.ProviderID, originalStatus, resetImage)
-		_, err := taskService.CreateTask(userID, &instance.ProviderID, &instance.ID, "reset", taskData, 1800)
+		timeout, err := imageService.CreateTaskTimeoutForProviderImage(global.GetDB(), instance.ProviderID, instance.InstanceType, resetImage, 1800)
+		if err != nil {
+			return fmt.Errorf("计算实例重置任务等待时长失败: %w", err)
+		}
+		_, err = taskService.CreateTask(userID, &instance.ProviderID, &instance.ID, "reset", taskData, timeout)
 		if err != nil {
 			return fmt.Errorf("创建重置任务失败: %v", err)
 		}
