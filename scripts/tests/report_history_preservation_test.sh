@@ -16,7 +16,8 @@ done
 write_result docker
 
 "${BASH:-bash}" "${ROOT_DIR}/action_tests/report/generate_report.sh" \
-    "${REPORT_DIR}/docker-results.jsonl" "${REPORT_DIR}/docker-report.html" docker
+    "${REPORT_DIR}/docker-results.jsonl" "${REPORT_DIR}/docker-report.html" docker \
+    "" "v20261228-175739" "0.4.8" "0.4.0"
 
 [[ -s "${REPORT_DIR}/docker-results.jsonl" ]] || {
     echo "Current results JSONL was removed during report generation" >&2
@@ -28,6 +29,14 @@ write_result docker
 }
 [[ -s "${REPORT_DIR}/docker-report.html" ]] || {
     echo "Current HTML report was not generated" >&2
+    exit 1
+}
+grep -Fq '<span>Agent 0.4.8</span>' "${REPORT_DIR}/docker-report.html" || {
+    echo "Report does not show the shipped Agent version" >&2
+    exit 1
+}
+grep -Fq '<span>Agent minimum compatible 0.4.0</span>' "${REPORT_DIR}/docker-report.html" || {
+    echo "Report does not show the compatible Agent minimum" >&2
     exit 1
 }
 
