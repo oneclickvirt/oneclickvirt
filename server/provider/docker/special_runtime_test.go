@@ -13,6 +13,18 @@ import (
 	"oneclickvirt/provider"
 )
 
+func TestAndroidEmulatorSettingsPreserveDataAndCustomDevice(t *testing.T) {
+	config := provider.InstanceConfig{CPU: "8", Memory: "12g"}
+	device, args := androidEmulatorSettings(config)
+	if device != "Nexus 4" || args != "-cores 8 -memory 8192 -no-snapshot" {
+		t.Fatalf("unexpected Android defaults: %q %q", device, args)
+	}
+	config.Metadata = map[string]string{"android_emulator_device": "Samsung Galaxy S10"}
+	if device, _ := androidEmulatorSettings(config); device != "Samsung Galaxy S10" {
+		t.Fatalf("unexpected custom device: %q", device)
+	}
+}
+
 func TestAndroidEmulatorGuestMemoryMB(t *testing.T) {
 	for _, tc := range []struct {
 		value string

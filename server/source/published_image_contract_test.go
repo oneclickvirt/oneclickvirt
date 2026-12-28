@@ -645,3 +645,70 @@ func checkUneditedVirtIOAndOracleSeeds(t *testing.T, db *gorm.DB) {
 		}
 	}
 }
+
+func TestUpgradeEmulatorSeedsPreservesOverrides(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "emulators.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	var urls []string
+	for _, raw := range getDefaultImageURLs() {
+		if strings.HasPrefix(raw, "docker://budtmo/docker-android:") {
+			urls = append(urls, raw)
+		}
+	}
+	if len(urls) == 0 {
+		t.Fatal("no built-in emulator URLs")
+	}
+	seeds := buildDesiredSystemImages(urls)
+	rows := append([]system.SystemImage(nil), seeds...)
+	for i := range rows {
+		rows[i].MinMemoryMB, rows[i].MinDiskMB = 4096, 16384
+		if i%2 == 1 {
+			rows[i].Status = "inactive"
+		}
+		rows[i].Description = "preserved"
+		rows[i].GuestBootTimeoutSeconds = 1982
+	}
+	uid := uint(17)
+	for _, change := range []func(*system.SystemImage){
+		func(r *system.SystemImage) { r.CreatedBy = &uid },
+		func(r *system.SystemImage) { r.Name += "-manual" },
+		func(r *system.SystemImage) { r.MinMemoryMB = 6144 },
+		func(r *system.SystemImage) { r.MinDiskMB = 20480 },
+		func(r *system.SystemImage) { r.URL = strings.ToUpper(r.URL) },
+		func(r *system.SystemImage) { r.Architecture = "arm64" },
+		func(r *system.SystemImage) { r.CreatedAt = time.Now().Add(-time.Hour); r.UpdatedAt = time.Now() },
+	} {
+		other := rows[0]
+		change(&other)
+		rows = append(rows, other)
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	for pass := 0; pass < 2; pass++ {
+		if err := repairMobileRuntimeDefaults(db, seeds); err != nil {
+			t.Fatal(err)
+		}
+		var after []system.SystemImage
+		if err := db.Order("id").Find(&after).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != len(after) {
+			t.Fatal("image count changed")
+		}
+		for i, old := range rows {
+			got := after[i]
+			if i < len(seeds) {
+				old.MinMemoryMB, old.MinDiskMB = seeds[i].MinMemoryMB, seeds[i].MinDiskMB
+			}
+			if got.MinMemoryMB != old.MinMemoryMB || got.MinDiskMB != old.MinDiskMB || got.Status != old.Status || !got.UpdatedAt.Equal(old.UpdatedAt) || got.Description != old.Description || got.GuestBootTimeoutSeconds != old.GuestBootTimeoutSeconds {
+				t.Errorf("pass %d unexpected change for %+v: %+v", pass, old, got)
+			}
+		}
+	}
+}

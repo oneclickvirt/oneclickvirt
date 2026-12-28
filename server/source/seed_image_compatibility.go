@@ -167,24 +167,51 @@ const oldOpenCoreImageURL = "https://github.com/oneclickvirt/macos/raw/refs/head
 // Correct only untouched, system-created records matching the original seed
 // identity and old defaults. An explicit admin edit must survive every sync.
 func repairMobileRuntimeDefaults(tx *gorm.DB, desired []system.SystemImage) error {
+	const emulator = "docker://budtmo/docker-android:"
+	const idroid = "docker://ghcr.io/tiann/idroid:latest"
+	builtins := map[string]bool{idroid: true}
+	for _, u := range getDefaultImageURLs() {
+		if strings.HasPrefix(u, emulator) {
+			builtins[u] = true
+		}
+	}
+	type key struct{ provider, url string }
+	seeds := make(map[key]system.SystemImage)
 	for _, seed := range desired {
-		var oldMemory, oldDisk int
+		if builtins[seed.URL] && seed.InstanceType == "container" && (seed.ProviderType == "docker" || seed.ProviderType == "orbstack") {
+			seeds[key{seed.ProviderType, seed.URL}] = seed
+		}
+	}
+	if len(seeds) == 0 {
+		return nil
+	}
+	var rows []system.SystemImage
+	if err := tx.Where("created_by IS NULL AND created_at = updated_at AND instance_type = ?", "container").
+		Where("(url = ? OR url LIKE ?)", idroid, emulator+"%").Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		// Compare byte-for-byte even when the database collation ignores case.
+		seed, ok := seeds[key{row.ProviderType, row.URL}]
+		if !ok || row.Architecture != seed.Architecture || row.OSType != seed.OSType ||
+			row.OSVersion != seed.OSVersion || row.Name != seed.Name {
+			continue
+		}
 		change := map[string]any{}
-		switch seed.URL {
-		case "docker://ghcr.io/tiann/idroid:latest":
-			oldMemory, oldDisk = 8192, 40960
+		switch {
+		case row.URL == idroid && row.Status == "inactive" && row.MinMemoryMB == 8192 && row.MinDiskMB == 40960:
 			change["status"] = seed.Status
-		case "docker://budtmo/docker-android:emulator_14.0":
-			oldMemory, oldDisk = 2048, 15360
+		case row.URL == emulator+"emulator_14.0" && row.Status == "inactive" && row.MinMemoryMB == 2048 && row.MinDiskMB == 15360,
+			strings.HasPrefix(row.URL, emulator) && row.MinMemoryMB == 4096 && row.MinDiskMB == 16384:
 			change["min_memory_mb"], change["min_disk_mb"] = seed.MinMemoryMB, seed.MinDiskMB
 		default:
 			continue
 		}
+		// Keep the seed eligible for later upgrades, but skip concurrent edits.
 		if err := tx.Model(&system.SystemImage{}).
-			Where("created_by IS NULL AND created_at = updated_at AND status = ? AND instance_type = ?", "inactive", "container").
-			Where("provider_type = ? AND architecture = ? AND os_type = ? AND os_version = ?", seed.ProviderType, seed.Architecture, seed.OSType, seed.OSVersion).
-			Where("name = ? AND url = ? AND min_memory_mb = ? AND min_disk_mb = ?", seed.Name, seed.URL, oldMemory, oldDisk).
-			Updates(change).Error; err != nil {
+			Where("id = ? AND created_by IS NULL AND created_at = updated_at AND status = ?", row.ID, row.Status).
+			Where("name = ? AND url = ? AND min_memory_mb = ? AND min_disk_mb = ?", row.Name, row.URL, row.MinMemoryMB, row.MinDiskMB).
+			UpdateColumns(change).Error; err != nil {
 			return err
 		}
 	}

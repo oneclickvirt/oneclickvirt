@@ -79,7 +79,7 @@ type SyncSystemImagesRequest struct {
 
 // GetSystemImageList 获取系统镜像列表
 // @Summary 获取系统镜像列表
-// @Description 获取系统镜像列表，支持分页和过滤条件。bootWarning 为可选只读字段，requires_cgroup_v1 表示该归档无法在纯 cgroup v2 宿主机启动。
+// @Description 获取系统镜像列表，支持分页和过滤条件。bootWarning 为可选只读字段，requires_cgroup_v1 表示该归档无法在纯 cgroup v2 宿主机启动，idroid_display_unavailable 表示该标签在 ARM64 测试中未显示画面。
 // @Tags 系统镜像管理
 // @Accept json
 // @Produce json

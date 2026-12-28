@@ -223,6 +223,11 @@ test('only the original failing archive displays a read-only boot note in the im
   await ui.handleSubmit()
   assert.equal(submitted.description, 'edited')
   assert(!Object.hasOwn(submitted, 'bootWarning'))
+  ui.handleEdit({ ...row, url: 'docker://ghcr.io/tiann/idroid:v0.7.1', providerType: 'docker', architecture: 'arm64', bootWarning: 'idroid_display_unavailable' })
+  assert.equal(ui.editBootWarning.value, 'idroid_display_unavailable')
+  assert.equal(ui.form.description, 'manual')
+  ui.form.url = 'docker://ghcr.io/tiann/idroid:v0.8'
+  assert.equal(ui.editBootWarning.value, '')
   ui.handleEdit({ ...row, bootWarning: undefined })
   assert.equal(ui.editBootWarning.value, '')
   ui.handleEdit(row)

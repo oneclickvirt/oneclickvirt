@@ -34,7 +34,7 @@ export async function fixture() {
       if (route === '/user/images/filtered') {
         const type = url.searchParams.get('instance_type')
         if (url.searchParams.get('provider_id') === '4') {
-          return send(type === 'container' ? [{ id: 11, name: 'idroid-arm64', displayName: 'iDroid ARM64', architecture: 'arm64', osType: 'ios', instanceType: type, minMemoryMB: 8192, minDiskMB: 40960 }] : [])
+          return send(type === 'container' ? [{ id: 11, name: 'idroid-arm64', displayName: 'iDroid ARM64', architecture: 'arm64', osType: 'ios', instanceType: type, minMemoryMB: 8192, minDiskMB: 40960 }, { id: 12, name: 'idroid-v0.7.1', architecture: 'arm64', osType: 'ios', instanceType: type, minMemoryMB: 8192, minDiskMB: 40960, bootWarning: 'idroid_display_unavailable' }] : [])
         }
         if (url.searchParams.get('provider_id') !== '3' || !['container', 'vm'].includes(type)) return send(null, 400)
         const images = [{ id: 9, name: 'debian-12', architecture: 'amd64', instanceType: type, imageUrl: 'signed-secret', minMemoryMB: 512 }]

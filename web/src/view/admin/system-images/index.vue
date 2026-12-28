@@ -202,8 +202,8 @@
               {{ row.name }}
             </div>
             <el-tooltip
-              v-if="row.bootWarning === 'requires_cgroup_v1'"
-              :content="$t('admin.systemImages.cgroupV1Note')"
+              v-if="bootWarningKey(row.bootWarning)"
+              :content="$t(bootWarningKey(row.bootWarning) + 'Note')"
               placement="top"
             >
               <el-tag
@@ -211,7 +211,7 @@
                 size="small"
                 tabindex="0"
               >
-                {{ $t('admin.systemImages.cgroupV1Tag') }}
+                {{ $t(bootWarningKey(row.bootWarning) + 'Tag') }}
               </el-tag>
             </el-tooltip>
           </template>
@@ -597,14 +597,14 @@
           />
         </el-form-item>
         <el-form-item
-          v-if="editBootWarning === 'requires_cgroup_v1'"
+          v-if="bootWarningKey(editBootWarning)"
           :label="$t('admin.systemImages.bootNote')"
         >
           <el-alert
             type="warning"
             :closable="false"
             show-icon
-            :title="$t('admin.systemImages.cgroupV1Note')"
+            :title="$t(bootWarningKey(editBootWarning) + 'Note')"
           />
         </el-form-item>
         <el-form-item :label="$t('common.description')">
@@ -639,6 +639,12 @@ import { Search } from '@element-plus/icons-vue'
 import OsIcon from '@/components/OsIcon.vue'
 import { useSystemImageManagement } from './composables/useSystemImageManagement'
 import { PROVIDER_TYPE_OPTIONS } from '@/utils/providerTypes'
+
+const bootWarningKey = (code) => {
+  if (code === 'requires_cgroup_v1') return 'admin.systemImages.cgroupV1'
+  if (code === 'idroid_display_unavailable') return 'admin.systemImages.idroidDisplay'
+  return ''
+}
 
 const {
   loading, submitting, syncing, dialogVisible, selectedRows, tableData,

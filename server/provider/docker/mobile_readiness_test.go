@@ -1,9 +1,51 @@
 package docker
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
+
+	"oneclickvirt/utils"
 )
+
+type consoleSequence struct {
+	utils.ShellExecutor
+	signals []string
+	calls   int
+}
+
+func (c *consoleSequence) ExecuteWithTimeout(_ string, _ time.Duration) (string, error) {
+	c.calls++
+	return c.signals[min(c.calls, len(c.signals))-1], nil
+}
+
+func TestMobileConsoleReadinessLifecycle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probe := func(ctx context.Context, signals ...string) (int, error) {
+			client := &consoleSequence{signals: signals}
+			err := waitMobileConsole(ctx, client, "docker", "guest", idroidConsole, time.Minute)
+			return client.calls, err
+		}
+		ctx := context.Background()
+		if n, err := probe(ctx, "viewer-ready", "waiting", "viewer-ready", "viewer-ready"); n != 4 || err != nil {
+			t.Errorf("need two consecutive good probes: %d %v", n, err)
+		}
+		if n, err := probe(ctx, "viewer-ready", "guest-stopped"); n != 2 || err == nil || !strings.Contains(err.Error(), "容器已退出") {
+			t.Errorf("guest exit should stop polling: %d %v", n, err)
+		}
+		if _, err := probe(ctx, "waiting"); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("timeout: %v", err)
+		}
+		cancelled, cancel := context.WithCancel(ctx)
+		cancel()
+		if n, err := probe(cancelled, "viewer-ready"); n != 0 || !errors.Is(err, context.Canceled) {
+			t.Errorf("cancelled: %d %v", n, err)
+		}
+	})
+}
 
 func TestMobileReadinessSignals(t *testing.T) {
 	for _, tc := range []struct {

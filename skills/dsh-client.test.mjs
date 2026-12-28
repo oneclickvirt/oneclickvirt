@@ -18,9 +18,12 @@ test('native page keeps mounted state across navigation; both roles can create a
   window.HTMLElement.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, width: 1200, height: 900 })
   // The bridge constructs Node Requests; use its AbortSignal realm as well.
   window.AbortController = globalThis.AbortController; window.AbortSignal = globalThis.AbortSignal
+  const { version: installed } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  const [major, minor, patch] = installed.split('.').map(Number)
+  const available = [major, minor, patch + 1].join('.')
   const pending = new Set()
   window.fetch = async (url, options) => {
-    if (String(url).startsWith('https://registry.npmjs.org/')) return Response.json({ name: 'dsh-plugin-oneclickvirt', version: '20261228.73047.0' })
+    if (String(url).startsWith('https://registry.npmjs.org/')) return Response.json({ name: 'dsh-plugin-oneclickvirt', version: available })
     const request = endpoint(new Request('http://dsh.local/api/oneclickvirt.plugin', options)); pending.add(request)
     try { return await request } finally { pending.delete(request) }
   }
@@ -57,7 +60,7 @@ test('native page keeps mounted state across navigation; both roles can create a
   assert.equal(about.querySelector('a[href="https://www.spiritlhl.net/guide/oneclickvirt/oneclickvirt_advanced_install.html"]')?.textContent, 'Advanced installation')
   assert.equal(about.querySelector('a[href="https://github.com/oneclickvirt/oneclickvirt"]')?.textContent, 'GitHub repository')
   assert.equal(about.querySelector('a[href="https://cnb.cool/oneclickvirt/oneclickvirt"]')?.textContent, 'CNB mirror')
-  assert.match(window.document.querySelector('[data-plugin-update]').textContent, /20261228\.73046\.0.*20261228\.73047\.0/)
+  assert(window.document.querySelector('[data-plugin-update]').textContent.includes(`Current version ${installed}, latest version ${available}.`))
   click('View update in DSH Plugin Manager')
   assert.deepEqual(openBundles, ['dsh-plugin-oneclickvirt'])
   for (const role of ['admin', 'user']) {
@@ -103,7 +106,11 @@ test('native page keeps mounted state across navigation; both roles can create a
     assert.equal(named('Instance type').value, 'container')
     for (let attempt = 0; attempt < 30 && named('Image').disabled; attempt++) await settle()
     assert([...named('Image').options].some(option => option.value === '11'), named('Image').outerHTML)
+    assert.match(named('Image').querySelector('option[value="12"]').textContent, /No display in tests/)
+    await settle(() => change(named('Image'), '12'))
+    assert.match(window.document.querySelector('.ocv [role="note"]').textContent, /iDroid v0\.8 or later/)
     await settle(() => change(named('Image'), '11'))
+    assert.doesNotMatch(window.document.querySelector('.ocv form').textContent, /produced no display/)
     assert.match(window.document.body.textContent, /8192 MB.*40960 MB/)
     const createButton = () => [...window.document.querySelectorAll('.ocv form button[type="submit"]')].at(-1)
     assert.equal(createButton().disabled, true, 'iDroid must not submit below its resource minimum')

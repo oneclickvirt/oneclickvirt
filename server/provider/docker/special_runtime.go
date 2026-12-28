@@ -541,24 +541,7 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 		return err
 	}
 	defer release()
-	device := strings.TrimSpace(config.Metadata["android_emulator_device"])
-	if device == "" {
-		device = "Samsung Galaxy S10"
-		if memoryMB := androidEmulatorGuestMemoryMB(config.Memory); memoryMB > 0 && memoryMB <= 4096 {
-			device = "Nexus 4"
-		}
-	}
-	emulatorArgs := make([]string, 0, 2)
-	if cores := androidEmulatorGuestCoreCount(config.CPU); cores > 0 {
-		emulatorArgs = append(emulatorArgs, fmt.Sprintf("-cores %d", cores))
-	}
-	if memoryMB := androidEmulatorGuestMemoryMB(config.Memory); memoryMB > 0 {
-		emulatorArgs = append(emulatorArgs, fmt.Sprintf("-memory %d", androidEmulatorGuestMemoryLimitMB(memoryMB)))
-	}
-	extraFlags := ""
-	if len(emulatorArgs) > 0 {
-		extraFlags = " -e " + shellSingleQuote("EMULATOR_ADDITIONAL_ARGS="+strings.Join(emulatorArgs, " "))
-	}
+	device, emulatorArgs := androidEmulatorSettings(config)
 	command := fmt.Sprintf(
 		"%s run -d --name %s%s --restart unless-stopped --device=/dev/kvm --user 0:0 --entrypoint /usr/bin/python3 --label %s%s -e %s -e HOME=/home/androidusr -e USER=androidusr -e LOGNAME=androidusr -e WEB_VNC=true -p %s -v %s:/home/androidusr %s -c %s",
 		d.runtime.CLI,
@@ -566,7 +549,7 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 		networkFlags,
 		shellSingleQuote("oneclickvirt.web-console=android-emulator"),
 		dockerSpecialResourceFlags(config),
-		shellSingleQuote("EMULATOR_DEVICE="+device)+extraFlags,
+		shellSingleQuote("EMULATOR_DEVICE="+device)+" -e "+shellSingleQuote("EMULATOR_ADDITIONAL_ARGS="+emulatorArgs),
 		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:6080/tcp", webPort)),
 		shellSingleQuote(volumeName),
 		shellSingleQuote(image.Image),
@@ -590,6 +573,23 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 		zap.Int("webPort", webPort),
 		zap.String("dataVolume", utils.TruncateString(volumeName, 96)))
 	return nil
+}
+
+func androidEmulatorSettings(config provider.InstanceConfig) (string, string) {
+	device := strings.TrimSpace(config.Metadata["android_emulator_device"])
+	if device == "" {
+		device = "Nexus 4"
+	}
+	args := make([]string, 0, 3)
+	if cores := androidEmulatorGuestCoreCount(config.CPU); cores > 0 {
+		args = append(args, fmt.Sprintf("-cores %d", cores))
+	}
+	if memoryMB := androidEmulatorGuestMemoryMB(config.Memory); memoryMB > 0 {
+		args = append(args, fmt.Sprintf("-memory %d", androidEmulatorGuestMemoryLimitMB(memoryMB)))
+	}
+	// Cold boot avoids restoring a partial Quick Boot snapshot after a
+	// container restart. Android userdata remains on its persistent volume.
+	return device, strings.Join(append(args, "-no-snapshot"), " ")
 }
 
 // The upstream image removes the root passwd entry after its first /dev/kvm

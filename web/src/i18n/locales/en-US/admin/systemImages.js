@@ -10,6 +10,8 @@ export default {
   syncFailed: "Sync failed",
   editImage: "Edit Image",
   bootNote: "Boot note",
+  idroidDisplayTag: "No display in tests",
+  idroidDisplayNote: "This tag produced no display in ARM64 boot tests. Choose iDroid v0.8 or later.",
   cgroupV1Tag: "Requires cgroup v1",
   cgroupV1Note: "This archive uses an older systemd that fails to boot on cgroup v2-only hosts. Choose a host with cgroup v1 support or a newer image.",
   imageName: "Image Name",

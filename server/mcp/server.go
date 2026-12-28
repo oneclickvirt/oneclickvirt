@@ -255,7 +255,7 @@ func (s *MCPServer) registerTools() {
 		},
 		{
 			Name:        "list_images",
-			Description: "Read the global image catalog including inactive images (super administrator only). Use catalog for node-specific choices. A bootWarning of requires_cgroup_v1 identifies an archive that fails to boot on cgroup v2-only hosts.",
+			Description: "Read the global image catalog including inactive images (super administrator only). Use catalog for node-specific choices. A bootWarning of requires_cgroup_v1 identifies an archive that fails to boot on cgroup v2-only hosts. idroid_display_unavailable identifies an iDroid tag that produced no display in ARM64 tests. Prefer v0.8 or newer.",
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]interface{}{

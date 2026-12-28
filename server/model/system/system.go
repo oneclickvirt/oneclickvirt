@@ -96,7 +96,18 @@ func (s SystemImage) BootWarning() string {
 		return ""
 	}
 	u, err := url.Parse(strings.TrimSpace(s.URL))
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	if u.Scheme == "docker" && u.Host == "ghcr.io" && u.User == nil && u.Fragment == "" &&
+		(s.ProviderType == "docker" || s.ProviderType == "orbstack") &&
+		(s.Architecture == "arm64" || s.Architecture == "aarch64" || s.Architecture == "arm64-v8a") {
+		switch u.EscapedPath() {
+		case "/tiann/idroid:v0.5", "/tiann/idroid:v0.6", "/tiann/idroid:v0.7", "/tiann/idroid:v0.7.1":
+			return "idroid_display_unavailable"
+		}
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
 		return ""
 	}
 	if s.requiresLegacyCgroup(path.Base(u.Path)) {

@@ -227,6 +227,30 @@ func TestPVEGzipRootfs(t *testing.T) {
 	}
 }
 
+func TestIDroidWarningFollowsExactViewerTag(t *testing.T) {
+	img := systemModel.SystemImage{ProviderType: "docker", InstanceType: "container", Architecture: "arm64", Name: "custom", Description: "manual note", URL: "docker://ghcr.io/tiann/idroid:v0.7.1?source=local"}
+	resp := systemImageResponse(img)
+	if resp.BootWarning != "idroid_display_unavailable" || resp.Description != "manual note" {
+		t.Fatalf("expected derived display warning: %+v", resp)
+	}
+	for _, change := range []func(*systemModel.SystemImage){
+		func(s *systemModel.SystemImage) { s.Architecture = "amd64" },
+		func(s *systemModel.SystemImage) { s.ProviderType = "lxd" },
+		func(s *systemModel.SystemImage) { s.InstanceType = "vm" },
+		func(s *systemModel.SystemImage) { s.URL = "docker://ghcr.io/tiann/idroid:v0.7.10" },
+		func(s *systemModel.SystemImage) { s.URL = "docker://example.org/tiann/idroid:v0.7.1" },
+		func(s *systemModel.SystemImage) { s.URL = "docker://ghcr.io/other/tiann/idroid:v0.7.1" },
+		func(s *systemModel.SystemImage) { s.URL = "docker://ghcr.io/tiann/idroid:v0.8" },
+		func(s *systemModel.SystemImage) { s.URL = "https://ghcr.io/tiann/idroid:v0.7.1" },
+	} {
+		other := img
+		change(&other)
+		if warning := other.BootWarning(); warning != "" {
+			t.Errorf("unexpected warning %s for %+v", warning, other)
+		}
+	}
+}
+
 func TestBootWarningTracksTheArchiveAndPreservesDescription(t *testing.T) {
 	sample := systemModel.SystemImage{Description: "manual note", Architecture: "amd64", InstanceType: "container", ProviderType: "proxmox"}
 	const base = "https://github.com/oneclickvirt/pve_lxc_images/releases/download/images/"

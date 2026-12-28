@@ -124,7 +124,7 @@ func TestIDroidLegacyBootFailuresAreNotedOnlyOnAffectedTags(t *testing.T) {
 			t.Fatalf("iDroid tag %s should have Docker and OrbStack rows, got %#v", tag, images)
 		}
 		for _, image := range images {
-			if !strings.Contains(image.Description, "未取得可用画面") {
+			if image.BootWarning() != "idroid_display_unavailable" || strings.Contains(image.Description, "未取得可用画面") {
 				t.Fatalf("known unready iDroid tag %s must carry its tested limitation, got %#v", tag, images)
 			}
 		}
@@ -135,7 +135,7 @@ func TestIDroidLegacyBootFailuresAreNotedOnlyOnAffectedTags(t *testing.T) {
 			t.Fatalf("iDroid tag %s should have Docker and OrbStack rows, got %#v", tag, images)
 		}
 		for _, image := range images {
-			if strings.Contains(image.Description, "未取得可用画面") {
+			if image.BootWarning() != "" || strings.Contains(image.Description, "未取得可用画面") {
 				t.Fatalf("iDroid tag %s must not carry an unsupported limitation, got %#v", tag, images)
 			}
 		}

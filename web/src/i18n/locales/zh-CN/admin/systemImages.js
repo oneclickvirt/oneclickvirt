@@ -10,6 +10,8 @@ export default {
   syncFailed: "同步失败",
   editImage: "编辑镜像",
   bootNote: "启动备注",
+  idroidDisplayTag: "未显示画面",
+  idroidDisplayNote: "此标签在 ARM64 启动测试中未显示画面，建议选择 iDroid v0.8 或更高版本。",
   cgroupV1Tag: "需 cgroup v1",
   cgroupV1Note: "此归档的旧版 systemd 在纯 cgroup v2 宿主机上无法启动。请选用支持 cgroup v1 的节点，或改用较新的镜像。",
   imageName: "镜像名称",
