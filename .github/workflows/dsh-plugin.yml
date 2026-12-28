@@ -28,7 +28,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-latest]
+        # The shared macOS arm64 pool can cancel unassigned jobs before
+        # any steps run. Keep native macOS and arm64 coverage on separate pools.
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
