@@ -342,18 +342,15 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 			continue
 		}
 
-		if isImageBlacklisted(imageInfo.ProviderType, imageInfo.InstanceType, imageInfo.Architecture, imageInfo.OSType, imageInfo.OSVersion) {
-			global.APP_LOG.Warn("跳过黑名单镜像",
-				zap.String("name", imageInfo.Name),
-				zap.String("provider", imageInfo.ProviderType),
-				zap.String("type", imageInfo.InstanceType),
-				zap.String("arch", imageInfo.Architecture),
-				zap.String("os", imageInfo.OSType),
-				zap.String("version", imageInfo.OSVersion))
-			continue
-		}
-
 		imageStatus := defaultSystemImageStatus(imageInfo.ProviderType, imageInfo.InstanceType, imageInfo.OSType)
+		// These archives were previously omitted entirely, including their
+		// QEMU/LXC copies. Expose them for administrator selection without
+		// enabling them on existing installations during catalogue sync.
+		if imageInfo.ProviderType == "proxmox" && imageInfo.InstanceType == "container" &&
+			imageInfo.Architecture == "amd64" && imageInfo.OSType == "debian" &&
+			(imageInfo.OSVersion == "12" || imageInfo.OSVersion == "13") {
+			imageStatus = "inactive"
+		}
 		minMemoryMB, minDiskMB := getMinHardwareRequirements(imageInfo.OSType, imageInfo.InstanceType)
 		if profile, ok := utils.GuestProfileForImage(imageInfo.OSType, imageInfo.InstanceType, imageInfo.Name, imageInfo.URL); ok {
 			minMemoryMB = max(minMemoryMB, int(profile.MinMemoryMB))

@@ -13,7 +13,7 @@ metadata:
 
 This skill helps an AI assistant operate a OneClickVirt deployment through the built-in MCP server. It is useful for routine instance management, provider inspection, platform health checks, and guided troubleshooting.
 
-Before creation, super administrators can use `list_images` to check image status and boot notes. An archive marked `bootWarning=requires_cgroup_v1` fails to boot on cgroup v2-only hosts. Select a compatible host or a newer image. A missing warning does not guarantee compatibility. Filter with `os_type` and `architecture`. In MCP and DSH, use `catalog` with `provider_id` and `instance_type` to check node-specific choices. For Android, iOS (iDroid) and macOS, use the exact returned name and check `minMemoryMB` and `minDiskMB`. The admin create API takes memory in MB and disk in GB. Open supported web consoles from the panel and keep session tickets private.
+Before creation, super administrators can use `list_images` to check image status and boot notes. An archive marked `bootWarning=requires_cgroup_v1` fails to boot on cgroup v2-only hosts. Select a compatible host or a newer image. Check the selected archive, provider and architecture individually. Do not infer a warning from the OS version. A missing warning does not guarantee compatibility. Filter with `os_type` and `architecture`. In MCP and DSH, use `catalog` with `provider_id` and `instance_type` to check node-specific choices. For Android, iOS (iDroid) and macOS, use the exact returned name and check `minMemoryMB` and `minDiskMB`. The admin create API takes memory in MB and disk in GB. Open supported web consoles from the panel and keep session tickets private.
 
 What this skill can do:
 

@@ -490,3 +490,45 @@ func TestBlissRefreshKeepsLegacyNamesAndRespectsManualChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestRestoredDebianLXCIsVisibleWithoutAutomaticActivation(t *testing.T) {
+	const base = "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/debian/"
+	for _, file := range []string{"debian_12_bookworm_x86_64_cloud.tar.xz", "debian_13_trixie_x86_64_cloud.tar.xz"} {
+		fallback := strings.Replace(file, "_cloud.", "_default.", 1)
+		images := buildDesiredSystemImages([]string{base + fallback, base + file})
+		providers := map[string]bool{"proxmox": true, "qemu": true}
+		for _, image := range images {
+			if !providers[image.ProviderType] || image.URL != base+file || image.Status != "inactive" || image.BootWarning() != "" {
+				t.Fatalf("unexpected Debian catalogue entry: %+v", image)
+			}
+			delete(providers, image.ProviderType)
+		}
+		if len(providers) != 0 {
+			t.Fatalf("missing %s on %v", file, providers)
+		}
+	}
+}
+
+func TestContainerBootNoticesSurviveCatalogueSelection(t *testing.T) {
+	for _, tc := range []struct {
+		repo, tag, file string
+		expected        int
+	}{
+		{"incus_images", "centos", "centos_7_7_x86_64_cloud.zip", 1},
+		{"lxc_amd64_images", "centos", "centos_7_7_x86_64_cloud.tar.xz", 2},
+		{"lxc_arm_images", "centos", "centos_7_7_arm64_cloud.tar.xz", 2},
+		{"lxd_images", "oracle", "oracle_7_7_amd64_default.zip", 1},
+	} {
+		base := "https://github.com/oneclickvirt/" + tc.repo + "/releases/download/" + tc.tag + "/"
+		url := base + tc.file
+		images := buildDesiredSystemImages([]string{strings.Replace(url, "_cloud.", "_default.", 1), url})
+		if len(images) != tc.expected {
+			t.Fatalf("unexpected entry count for %s: %d", tc.file, len(images))
+		}
+		for _, image := range images {
+			if image.URL != url || image.BootWarning() != "requires_cgroup_v1" {
+				t.Errorf("missing selected archive or warning: %+v", image)
+			}
+		}
+	}
+}

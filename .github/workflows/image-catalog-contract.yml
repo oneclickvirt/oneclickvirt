@@ -2,13 +2,17 @@ name: Published image catalogue contract
 on:
   push:
     paths:
-      - server/source/seed_image*.go
+      - server/model/system/system.go
+      - server/api/v1/system/system_image*.go
+      - server/source/seed*.go
       - server/source/published_image_contract_test.go
       - server/source/default.go
       - .github/workflows/image-catalog-contract.yml
   pull_request:
     paths:
-      - server/source/seed_image*.go
+      - server/model/system/system.go
+      - server/api/v1/system/system_image*.go
+      - server/source/seed*.go
       - server/source/published_image_contract_test.go
       - server/source/default.go
       - .github/workflows/image-catalog-contract.yml
@@ -55,4 +59,6 @@ jobs:
         env:
           ONECLICKVIRT_IMAGE_CATALOG_FILE: ${{ runner.temp }}/published-images.txt
           GOPROXY: https://proxy.golang.org|direct
-        run: go test ./source -run TestPublishedImageCatalogContract -count=1 -v
+        run: |
+          go test ./source -run '^Test(PublishedImageCatalogContract|RestoredDebianLXCIsVisibleWithoutAutomaticActivation|ContainerBootNoticesSurviveCatalogueSelection)$' -count=1 -v
+          go test ./api/v1/system -run '^TestBootWarning' -count=1 -v

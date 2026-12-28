@@ -2,7 +2,6 @@ package source
 
 import (
 	"context"
-	"strings"
 
 	"oneclickvirt/global"
 	"oneclickvirt/model/auth"
@@ -163,51 +162,3 @@ func getMinHardwareRequirements(osType string, instanceType string) (int, int) {
 		return 128, 1024
 	}
 }
-
-// imageBlacklist 黑名单配置 - 禁用特定镜像
-// 硬编码黑名单，用于暂时禁用有问题的镜像
-type ImageBlacklistEntry struct {
-	ProviderType string
-	InstanceType string
-	Architecture string
-	OSType       string
-	OSVersion    string
-}
-
-// isImageBlacklisted 检查镜像是否在黑名单中
-func isImageBlacklisted(providerType, instanceType, architecture, osType, osVersion string) bool {
-	// 硬编码黑名单：Debian 12 和 Debian 13 的 Proxmox VE AMD64 容器镜像，暂时不可用
-	blacklist := []ImageBlacklistEntry{
-		{
-			ProviderType: "proxmox",
-			InstanceType: "container",
-			Architecture: "amd64",
-			OSType:       "debian",
-			OSVersion:    "12",
-		},
-		{
-			ProviderType: "proxmox",
-			InstanceType: "container",
-			Architecture: "amd64",
-			OSType:       "debian",
-			OSVersion:    "13",
-		},
-	}
-
-	osTypeLower := strings.ToLower(osType)
-	osVersionLower := strings.ToLower(osVersion)
-
-	for _, entry := range blacklist {
-		if strings.EqualFold(entry.ProviderType, providerType) &&
-			strings.EqualFold(entry.InstanceType, instanceType) &&
-			strings.EqualFold(entry.Architecture, architecture) &&
-			strings.EqualFold(entry.OSType, osTypeLower) &&
-			strings.EqualFold(entry.OSVersion, osVersionLower) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// SeedSystemImages 从远程URL获取镜像列表并添加到数据库

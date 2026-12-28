@@ -85,17 +85,39 @@ type SystemImage struct {
 // BootWarning is derived from the selected archive, never from its display
 // name or OS family. Do not persist it in the administrator's description.
 func (s SystemImage) BootWarning() string {
-	if s.InstanceType != "container" || (s.ProviderType != "proxmox" && s.ProviderType != "qemu") ||
-		(s.Architecture != "amd64" && s.Architecture != "x86_64") {
+	if s.InstanceType != "container" {
 		return ""
 	}
 	u, err := url.Parse(strings.TrimSpace(s.URL))
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return ""
 	}
-	// Historical releases are also distributed under CDN and mirror URLs.
-	switch path.Base(u.Path) {
-	case "centos-7-default_20170504_amd64.tar.zst",
+	if s.requiresLegacyCgroup(path.Base(u.Path)) {
+		return "requires_cgroup_v1"
+	}
+	return ""
+}
+
+// Match the exact archive on the tested provider and architecture. Mirrors
+// may change the host and directory, and VMs can share the same OS version.
+func (s SystemImage) requiresLegacyCgroup(archive string) bool {
+	arch := strings.ToLower(strings.TrimSpace(s.Architecture))
+	amd64 := arch == "amd64" || arch == "x86_64" || arch == "x86-64"
+	arm64 := arch == "arm64" || arch == "aarch64" || arch == "arm64-v8a"
+	switch archive {
+	case "centos_7_7_x86_64_cloud.zip", "centos_7_7_x86_64_default.zip":
+		return s.ProviderType == "incus" && amd64
+	case "oracle_7_7_amd64_default.zip":
+		return s.ProviderType == "lxd" && amd64
+	}
+	if s.ProviderType != "proxmox" && s.ProviderType != "qemu" {
+		return false
+	}
+	switch archive {
+	case "centos_7_7_arm64_cloud.tar.xz", "centos_7_7_arm64_default.tar.xz":
+		return arm64
+	case "centos_7_7_x86_64_cloud.tar.xz", "centos_7_7_x86_64_default.tar.xz",
+		"centos-7-default_20170504_amd64.tar.zst",
 		"centos-7-default_20171212_amd64.tar.zst",
 		"centos-7-default_20190926_amd64.tar.zst",
 		"fedora-24-default_20161207_amd64.tar.xz",
@@ -103,9 +125,9 @@ func (s SystemImage) BootWarning() string {
 		"opensuse-42.3-default_20171214_amd64.tar.zst",
 		"ubuntu-16.04-standard_16.04-1_amd64.tar.zst",
 		"ubuntu-16.04-standard_16.04.5-1_amd64.tar.zst":
-		return "requires_cgroup_v1"
+		return amd64
 	}
-	return ""
+	return false
 }
 
 func (s *SystemImage) BeforeCreate(tx *gorm.DB) error {

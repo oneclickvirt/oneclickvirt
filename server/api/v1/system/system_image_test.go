@@ -110,3 +110,60 @@ func TestBootWarningTracksTheArchiveAndPreservesDescription(t *testing.T) {
 		}
 	}
 }
+
+func TestBootWarningMatchesOnlyTestedContainerArchives(t *testing.T) {
+	const base = "https://cache.example.test/releases/"
+	for _, tc := range []struct{ provider, arch, file string }{
+		{"proxmox", "amd64", "centos_7_7_x86_64_cloud.tar.xz"},
+		{"qemu", "x86_64", "centos_7_7_x86_64_default.tar.xz"},
+		{"proxmox", "aarch64", "centos_7_7_arm64_default.tar.xz"},
+		{"qemu", "arm64", "centos_7_7_arm64_cloud.tar.xz"},
+		{"incus", "x86_64", "centos_7_7_x86_64_cloud.zip"},
+		{"incus", "amd64", "centos_7_7_x86_64_default.zip"},
+		{"lxd", "amd64", "oracle_7_7_amd64_default.zip"},
+	} {
+		img := systemModel.SystemImage{ProviderType: tc.provider, InstanceType: "container", Architecture: tc.arch,
+			Description: "operator note", URL: base + tc.file + "?download=1#fragment"}
+		got := systemImageResponse(img)
+		if got.BootWarning != "requires_cgroup_v1" || got.Description != img.Description {
+			t.Errorf("%s: %+v", tc.file, got)
+		}
+		for _, change := range []func(*systemModel.SystemImage){
+			func(s *systemModel.SystemImage) { s.InstanceType = "vm" },
+			func(s *systemModel.SystemImage) { s.Architecture = "s390x" },
+			func(s *systemModel.SystemImage) {
+				s.Architecture = "arm64"
+				if strings.Contains(tc.file, "arm64") {
+					s.Architecture = "amd64"
+				}
+			},
+			func(s *systemModel.SystemImage) {
+				s.ProviderType = "incus"
+				if tc.provider == "incus" {
+					s.ProviderType = "lxd"
+				}
+			},
+			func(s *systemModel.SystemImage) { s.URL = base + tc.file + ".old" },
+			func(s *systemModel.SystemImage) { s.URL = base + "download?file=" + tc.file },
+			func(s *systemModel.SystemImage) { s.URL = "file:///" + tc.file },
+		} {
+			other := img
+			change(&other)
+			if systemImageResponse(other).BootWarning != "" {
+				t.Errorf("warning leaked to an unrelated archive: %+v", other)
+			}
+		}
+	}
+	for _, tc := range []struct{ provider, arch, file string }{
+		{"proxmox", "arm64", "opensuse_15.6_15.6_arm64_cloud.tar.xz"},
+		{"incus", "amd64", "fedora_40_40_x86_64_cloud.zip"},
+		{"incus", "arm64", "centos_7_7_arm64_default.zip"},
+		{"lxd", "amd64", "oracle_7_7_amd64_cloud.zip"},
+		{"lxd", "arm64", "oracle_8_8_arm64_default.zip"},
+	} {
+		img := systemModel.SystemImage{ProviderType: tc.provider, InstanceType: "container", Architecture: tc.arch, URL: base + tc.file}
+		if img.BootWarning() != "" {
+			t.Errorf("unexpected warning for %s", tc.file)
+		}
+	}
+}

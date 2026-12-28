@@ -358,14 +358,14 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
     lines.append(t(
         "Before creation, super administrators can use `list_images` to check image status and boot notes. "
         "An archive marked `bootWarning=requires_cgroup_v1` fails to boot on cgroup v2-only hosts. "
-        "Select a compatible host or a newer image. A missing warning does not guarantee compatibility. "
+        "Select a compatible host or a newer image. Check the selected archive, provider and architecture individually. Do not infer a warning from the OS version. A missing warning does not guarantee compatibility. "
         "Filter with `os_type` and `architecture`. "
         "In MCP and DSH, use `catalog` with `provider_id` and `instance_type` to check node-specific choices. "
         "For Android, iOS (iDroid) and macOS, use the exact returned name and check `minMemoryMB` and `minDiskMB`. "
         "The admin create API takes memory in MB and disk in GB. Open supported web consoles from the panel and keep session tickets private.",
         "创建前，超级管理员可用 `list_images` 核对镜像状态和启动备注。"
         "带有 `bootWarning=requires_cgroup_v1` 的归档在纯 cgroup v2 宿主机上无法启动，请选择兼容节点或较新的镜像。"
-        "没有备注也不能保证兼容。可用 `os_type` 和 `architecture` 筛选。"
+        "逐个核对归档、节点类型和架构，勿按系统版本推断其他镜像也有同样限制。没有备注也不能保证兼容。可用 `os_type` 和 `architecture` 筛选。"
         "在 MCP 或 DSH 中，用 `provider_id` 和 `instance_type` 调用 `catalog`，只从该节点返回的可用镜像中选择。"
         "查询 Android、iOS（iDroid）或 macOS 时，核对完整镜像名称、`minMemoryMB` 和 `minDiskMB`。"
         "管理员创建接口的内存单位为 MB，磁盘单位为 GB。支持网页控制台的实例请从面板打开，勿分享会话票据。"
