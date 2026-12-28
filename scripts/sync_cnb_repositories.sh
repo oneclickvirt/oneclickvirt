@@ -17,6 +17,22 @@ is_snapshot_tree() {
         [[ -z "$(git cat-file -p "$commit" | sed -n '/^parent /p')" ]]
 }
 
+# A successful push alone cannot confirm that both public refs are readable.
+# Allow for replication lag without pushing a second time over a newer writer.
+verify_cnb_heads() {
+    local destination=$1 expected=$2 refs delay
+    for delay in 0 2 5 10; do
+        if (( delay )); then sleep "$delay"; fi
+        if refs=$(cnb_git ls-remote --heads "$destination" refs/heads/main refs/heads/master) &&
+            grep -Fqx "$expected"$'\trefs/heads/main' <<< "$refs" &&
+            grep -Fqx "$expected"$'\trefs/heads/master' <<< "$refs"; then
+            return 0
+        fi
+    done
+    printf 'CNB verification failed for %s: expected main and master at %s\n' "$destination" "$expected" >&2
+    return 1
+}
+
 sync_cnb_snapshot() (
     local source_dir=$1 destination=$2
     cd "$source_dir"
@@ -63,6 +79,7 @@ sync_cnb_snapshot() (
         "$destination" \
         "$candidate:refs/heads/main" \
         "$candidate:refs/heads/master" || return
+    verify_cnb_heads "$destination" "$candidate" || return
     printf 'Synchronized: %s (%s)\n' "$destination" "$(git rev-parse HEAD)"
 )
 

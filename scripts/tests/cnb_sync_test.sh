@@ -42,4 +42,36 @@ git -C "$fixture/source" commit -qam update
 sync_cnb_snapshot "$fixture/source" "$fixture/destination.git"
 [[ "$(git --git-dir="$fixture/destination.git" rev-parse main)" == "$(git --git-dir="$fixture/destination.git" rev-parse master)" ]] || fail 'snapshot branches diverged'
 [[ "$(git --git-dir="$fixture/destination.git" show main:source.txt)" == "$(cat "$fixture/source/source.txt")" ]] || fail 'updated content was not synchronized'
+
+# Simulate a successful transport that leaves both refs on the old snapshot.
+printf 'release version\n' >> "$fixture/source/source.txt"
+git -C "$fixture/source" commit -qam release
+(
+    sleep() { :; }
+    cnb_git() {
+        if [[ "$1" == push ]]; then return 0; fi
+        git "$@"
+    }
+    if sync_cnb_snapshot "$fixture/source" "$fixture/destination.git" 2>"$fixture/error"; then
+        fail 'a stale mirror passed post-push verification'
+    fi
+    grep -q 'CNB verification failed' "$fixture/error" || fail 'missing read-back failure'
+)
+
+# A lagging replica can temporarily return just main. Retry reads only.
+(
+    sleep() { :; }
+    cnb_git() {
+        if [[ "$1" == push ]]; then
+            printf 'push\n' >> "$fixture/pushes"
+        elif [[ "$1" == ls-remote && -f "$fixture/pushes" && ! -f "$fixture/lag" ]]; then
+            touch "$fixture/lag"
+            git "$@" | grep 'refs/heads/main$'
+            return
+        fi
+        git "$@"
+    }
+    sync_cnb_snapshot "$fixture/source" "$fixture/destination.git"
+    [[ -f "$fixture/lag" && "$(cat "$fixture/pushes")" == push ]] || fail 'replication lag should only retry reads'
+)
 echo 'CNB sync tests passed'

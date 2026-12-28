@@ -22,6 +22,19 @@ from verify_release_consistency import (
 
 
 class ReleaseConsistencyTests(unittest.TestCase):
+    def test_cnb_follows_successful_release_on_public_main(self):
+        root = Path(__file__).resolve().parents[2] / '.github/workflows'
+        name = (root / 'build.yml').read_text().splitlines()[0].removeprefix('name: ')
+        workflow = (root / 'sync-cnb.yml').read_text()
+        self.assertIn(f"workflow_run:\n    workflows: ['{name}']\n    types: [completed]", workflow)
+        self.assertIn("github.repository == 'oneclickvirt/oneclickvirt'", workflow)
+        self.assertIn("github.ref == 'refs/heads/main'", workflow)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", workflow)
+        self.assertIn("ref: refs/heads/main", workflow)
+        self.assertIn("schedule:", workflow)
+        self.assertIn("workflow_dispatch:", workflow)
+
     def test_automatic_publication_is_bound_to_the_successful_release(self):
         root = Path(__file__).resolve().parents[2] / '.github/workflows'
         build = (root / 'build.yml').read_text()

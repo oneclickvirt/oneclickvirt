@@ -7,6 +7,11 @@ on:
   push:
     branches:
       - main
+  # The release job writes the version commit with GITHUB_TOKEN. Its push
+  # does not trigger another workflow. Re-read public main after publishing.
+  workflow_run:
+    workflows: ['Build and Release oneclickvirt']
+    types: [completed]
   workflow_dispatch:
   schedule:
     - cron: '17 * * * *'
@@ -20,7 +25,11 @@ concurrency:
 
 jobs:
   sync-source:
-    if: github.repository == 'oneclickvirt/oneclickvirt' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'oneclickvirt/oneclickvirt' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -28,6 +37,7 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/heads/main
           fetch-depth: 1
           persist-credentials: false
 
