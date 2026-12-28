@@ -10,7 +10,8 @@ EXPECTED_ARCH="${EXPECTED_ARCH:-arm64}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-240}"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NO_DB_CONFIG_PREPARER="${ROOT_DIR}/scripts/tests/prepare_no_db_lifecycle_config.sh"
-EXPECTED_AGENT_VERSION="$(sed -n 's/^version = "\([^"]*\)"$/\1/p' "${ROOT_DIR}/server/agent/Cargo.toml" | head -1)"
+EXPECTED_CURRENT_AGENT_VERSION="$(sed -n 's/^const CurrentAgentVersion = "\([^"]*\)"$/\1/p' "${ROOT_DIR}/server/constant/version.go")"
+EXPECTED_COMPATIBLE_AGENT_VERSION="$(sed -n 's/^const CompatibleAgentVersion = "\([^"]*\)"$/\1/p' "${ROOT_DIR}/server/constant/version.go")"
 
 RUN_ID="${GITHUB_RUN_ID:-local}-$$"
 RUN_ID="${RUN_ID//[^a-zA-Z0-9_.-]/-}"
@@ -107,15 +108,21 @@ wait_database() {
     fail "external MariaDB did not become ready within ${WAIT_TIMEOUT}s"
 }
 
-assert_agent_compatibility_version() {
-    local container="$1" response actual port
+assert_agent_versions() {
+    local container="$1" response current compatible port
     port="$(published_port "${container}")"
     response="$(curl --noproxy '*' -fsS --max-time 15 "http://127.0.0.1:${port}/api/v1/public/version")" \
         || fail "${container} version endpoint is unavailable"
-    actual="$(printf '%s' "${response}" | jq -er '.data.compatible_agent_version')" \
-        || fail "${container} did not report the Agent compatibility version"
-    [[ "${actual}" == "${EXPECTED_AGENT_VERSION}" ]] \
-        || fail "${container} Agent compatibility version was rewritten by the image build: ${actual}, expected ${EXPECTED_AGENT_VERSION}"
+    current="$(printf '%s' "${response}" | jq -er '.data.current_agent_version')" \
+        || fail "${container} did not report the shipped Agent version"
+    compatible="$(printf '%s' "${response}" | jq -er '.data.compatible_agent_version')" \
+        || fail "${container} did not report the minimum compatible Agent version"
+    [[ "${current}" == "${EXPECTED_CURRENT_AGENT_VERSION}" ]] \
+        || fail "${container} shipped Agent version is ${current}, expected ${EXPECTED_CURRENT_AGENT_VERSION}"
+    [[ "${compatible}" == "${EXPECTED_COMPATIBLE_AGENT_VERSION}" ]] \
+        || fail "${container} minimum compatible Agent version is ${compatible}, expected ${EXPECTED_COMPATIBLE_AGENT_VERSION}"
+    printf '%s: shipped Agent %s, minimum compatible Agent %s\n' \
+        "${container}" "${current}" "${compatible}"
 }
 
 assert_persisted_no_db_connection() {
@@ -202,7 +209,7 @@ test_no_db_restart_and_upgrade() {
     start_no_db_container "${NO_DB_IMAGE}" literal-quotes
     wait_http "${NO_DB_CONTAINER}" /api/v1/health
     assert_persisted_no_db_connection
-    assert_agent_compatibility_version "${NO_DB_CONTAINER}"
+assert_agent_versions "${NO_DB_CONTAINER}"
 }
 
 start_allinone_container() {
@@ -247,14 +254,15 @@ test_allinone_restart_and_upgrade() {
     start_allinone_container "${ALLINONE_IMAGE}"
     wait_http "${ALLINONE_CONTAINER}" /api/v1/health
     assert_allinone_marker
-    assert_agent_compatibility_version "${ALLINONE_CONTAINER}"
+assert_agent_versions "${ALLINONE_CONTAINER}"
 }
 
 command -v docker >/dev/null 2>&1 || fail "docker is required"
 command -v curl >/dev/null 2>&1 || fail "curl is required"
 command -v jq >/dev/null 2>&1 || fail "jq is required"
 [[ -s "${NO_DB_CONFIG_PREPARER}" ]] || fail "no-db lifecycle config preparer is missing"
-[[ -n "${EXPECTED_AGENT_VERSION}" ]] || fail "source Agent compatibility version is missing"
+[[ -n "${EXPECTED_CURRENT_AGENT_VERSION}" ]] || fail "source Agent release version is missing"
+[[ -n "${EXPECTED_COMPATIBLE_AGENT_VERSION}" ]] || fail "minimum compatible Agent version is missing"
 for image in "${ALLINONE_IMAGE}" "${NO_DB_IMAGE}" "${ALLINONE_BASE_IMAGE}" "${NO_DB_BASE_IMAGE}"; do
     if ! docker image inspect "${image}" >/dev/null 2>&1; then
         echo "Requires prepared ARM lifecycle image '${image}' (the workflow builds it first); skipping local run." >&2

@@ -22,6 +22,22 @@ from verify_release_consistency import (
 
 
 class ReleaseConsistencyTests(unittest.TestCase):
+    def test_agent_release_and_minimum_compatibility_are_distinct(self):
+        root = Path(__file__).resolve().parents[2]
+        lifecycle = (root / 'scripts/tests/docker_arm_lifecycle_test.sh').read_text()
+        self.assertIn(".data.current_agent_version", lifecycle)
+        self.assertIn(".data.compatible_agent_version", lifecycle)
+        self.assertIn('EXPECTED_CURRENT_AGENT_VERSION', lifecycle)
+        self.assertIn('EXPECTED_COMPATIBLE_AGENT_VERSION', lifecycle)
+        version = (root / 'server/constant/version.go').read_text()
+        self.assertIn('const CurrentAgentVersion = "0.4.8"', version)
+        self.assertIn('const CompatibleAgentVersion = "0.4.0"', version)
+        framework = (root / 'action_tests/common/test_framework.sh').read_text()
+        self.assertIn('.data.current_agent_version', framework)
+        self.assertIn('.data.compatible_agent_version', framework)
+        report = (root / 'action_tests/report/generate_report.sh').read_text()
+        self.assertIn('Agent minimum compatible ${MIN_COMPATIBLE_AGENT_VERSION}', report)
+
     def test_cnb_follows_successful_release_on_public_main(self):
         root = Path(__file__).resolve().parents[2] / '.github/workflows'
         name = (root / 'build.yml').read_text().splitlines()[0].removeprefix('name: ')

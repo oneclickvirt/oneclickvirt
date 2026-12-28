@@ -2071,13 +2071,14 @@ generate_html_report() {
     # Fetch version info from the running server
     local ver_resp; ver_resp=$(curl -s --max-time 10 "${SERVER_URL}/api/v1/public/version" 2>/dev/null) || true
     local server_ver; server_ver=$(safe_jq "$ver_resp" '-r .data.server_version // "unknown"' 'unknown')
-    local agent_ver; agent_ver=$(safe_jq "$ver_resp" '-r .data.compatible_agent_version // "unknown"' 'unknown')
+    local agent_ver; agent_ver=$(safe_jq "$ver_resp" '-r .data.current_agent_version // "unknown"' 'unknown')
+    local compatible_agent_ver; compatible_agent_ver=$(safe_jq "$ver_resp" '-r .data.compatible_agent_version // "unknown"' 'unknown')
 
     # Fetch service error logs for inclusion in report
     fetch_full_service_logs "$service_log_file" || true
 
     if [[ -f "$report_script" && -n "$RESULTS_FILE" ]]; then
-        "${BASH:-bash}" "$report_script" "$RESULTS_FILE" "$output_file" "$env_name" "$service_log_file" "$server_ver" "$agent_ver" || {
+        "${BASH:-bash}" "$report_script" "$RESULTS_FILE" "$output_file" "$env_name" "$service_log_file" "$server_ver" "$agent_ver" "$compatible_agent_ver" || {
             log_warning "Report generator failed, creating fallback report"
             local fallback_results
             fallback_results=$(cat "$RESULTS_FILE" 2>/dev/null || true)

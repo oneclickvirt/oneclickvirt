@@ -2,7 +2,7 @@
 # HTML Test Report Generator
 # Reads JSON Lines results file and generates a comprehensive HTML report
 # Features: Bilingual (zh-CN/en-US), Light/Dark theme, version info, last 3 reports history, search/filter
-# Usage: bash generate_report.sh <results_file> <output_html> [env_name] [service_log_file] [server_version] [agent_version]
+# Usage: bash generate_report.sh <results_file> <output_html> [env_name] [service_log_file] [server_version] [agent_version] [minimum_compatible_agent_version]
 set -uo pipefail
 
 RESULTS_FILE="${1:-}"
@@ -11,6 +11,7 @@ ENV_NAME="${3:-unknown}"
 SERVICE_LOG_FILE="${4:-}"
 SERVER_VERSION="${5:-unknown}"
 AGENT_VERSION="${6:-unknown}"
+MIN_COMPATIBLE_AGENT_VERSION="${7:-unknown}"
 
 if [[ -z "$RESULTS_FILE" || -z "$OUTPUT_HTML" ]]; then
     echo "Usage: $0 <results.jsonl> <output.html> [env_name] [service_log_file]"
@@ -238,7 +239,7 @@ cat >> "$OUTPUT_HTML" << HEADER
 <header>
 <div class="header-left">
 <h1><span class="zh">OneClickVirt 集成测试报告</span><span class="en">OneClickVirt Integration Test Report</span></h1>
-<div class="version-info"><span>Server ${SERVER_VERSION}</span><span>Agent ${AGENT_VERSION}</span><span>Ref ${GIT_REF}</span><span>SHA ${GIT_SHA}</span><span>Run ${RUN_ID}.${RUN_ATTEMPT}</span></div>
+<div class="version-info"><span>Server ${SERVER_VERSION}</span><span>Agent ${AGENT_VERSION}</span><span>Agent minimum compatible ${MIN_COMPATIBLE_AGENT_VERSION}</span><span>Ref ${GIT_REF}</span><span>SHA ${GIT_SHA}</span><span>Run ${RUN_ID}.${RUN_ATTEMPT}</span></div>
 <p class="meta"><span class="zh">环境: <strong>${ENV_NAME}</strong> | 工作流: ${WORKFLOW_NAME} | 生成时间: ${TS} | 快捷键: <kbd>/</kbd> 搜索 <kbd>1-4</kbd> 筛选 <kbd>T</kbd> 主题 <kbd>L</kbd> 语言</span><span class="en">Env: <strong>${ENV_NAME}</strong> | Workflow: ${WORKFLOW_NAME} | Generated: ${TS} | Keys: <kbd>/</kbd> search <kbd>1-4</kbd> filter <kbd>T</kbd> theme <kbd>L</kbd> lang</span></p>
 </div>
 <div class="header-btns">
