@@ -70,6 +70,8 @@ export default {
     rollbackTab: 'Rollback',
     commandsTab: 'Commands',
     selectVersion: 'Select target version',
+    manualCommandVersion: 'Manual command target version',
+    manualCommandVersionHint: 'Choose the release to pull or build. After pulling a Docker image, recreate the container with its original configuration.',
     selectRollbackVersion: 'Select a rollback release or local backup',
     assetUnavailable: 'Assets unavailable',
     localBackup: 'Local backup',

@@ -33,7 +33,7 @@ function setup(overrides = {}) {
     getUpdateInfo: async () => ({ data: {} }), getRollbackVersions: async () => ({ data: {} }),
     ...overrides
   }
-  vm.runInNewContext(source + '\nglobalThis.api = { loadInfo, startPolling, stopPolling, invalidateDialog, submitUpdate, submitRollback, submitRestart, resolvedCommand, selectedUpdateVersion, selectedRollback, info, loading, actionLoading, operation, reconnecting }', scope)
+  vm.runInNewContext(source + '\nglobalThis.api = { loadInfo, startPolling, stopPolling, invalidateDialog, submitUpdate, submitRollback, submitRestart, resolvedCommand, hasUnresolvedVersion, selectedUpdateVersion, manualCommandVersion, selectedRollback, info, loading, actionLoading, operation, reconnecting }', scope)
   return { ...scope.api, timers, props, messages, successes, unmount: () => unmount() }
 }
 
@@ -131,22 +131,54 @@ test('rollback sends the confirmed backup identity even when the selection chang
   ui.unmount()
 })
 
-test('manual commands use the selected update or rollback release', () => {
+test('manual commands use their selected target or the selected rollback release', () => {
   const ui = setup()
   ui.selectedUpdateVersion.value = 'v20261229-132130'
+  ui.manualCommandVersion.value = 'v20261229-163845'
   ui.selectedRollback.value = { version: 'v20261228-092000' }
 
   assert.equal(
     ui.resolvedCommand({ key: 'docker-pull-full', command: "docker pull 'oneclickvirt/oneclickvirt:<版本号>'" }),
-    "docker pull 'oneclickvirt/oneclickvirt:v20261229-132130'"
+    "docker pull 'oneclickvirt/oneclickvirt:v20261229-163845'"
   )
   assert.equal(
     ui.resolvedCommand({ key: 'docker-pull-no-db', command: "docker pull 'oneclickvirt/oneclickvirt:no-db-<版本号>'" }),
-    "docker pull 'oneclickvirt/oneclickvirt:no-db-v20261229-132130'"
+    "docker pull 'oneclickvirt/oneclickvirt:no-db-v20261229-163845'"
   )
   assert.equal(
     ui.resolvedCommand({ key: 'script-rollback', command: "INSTALL_VERSION='<版本号>'" }),
     "INSTALL_VERSION='v20261228-092000'"
+  )
+  ui.unmount()
+})
+
+test('manual command target defaults to the latest release even when it is not a panel update', async () => {
+  const ui = setup({
+    getUpdateInfo: async () => ({ data: {
+      currentVersion: 'v20261229-163845',
+      latestVersion: 'v20261229-163845',
+      capability: { canUpdate: false, commands: [] },
+      releases: [{ tag: 'v20261229-163845', canUpdate: false }]
+    } })
+  })
+  await ui.loadInfo()
+  assert.equal(ui.manualCommandVersion.value, 'v20261229-163845')
+  assert.equal(
+    ui.resolvedCommand({ key: 'docker-pull-full', command: "docker pull 'oneclickvirt/oneclickvirt:<版本号>'" }),
+    "docker pull 'oneclickvirt/oneclickvirt:v20261229-163845'"
+  )
+  ui.unmount()
+})
+
+test('unresolved commands cannot be copied and release tags stay inside shell quotes', () => {
+  const ui = setup()
+  const command = { key: 'docker-pull-full', command: "docker pull 'oneclickvirt/oneclickvirt:<版本号>'" }
+  assert.equal(ui.hasUnresolvedVersion(command), true)
+  ui.manualCommandVersion.value = "v1'; touch /tmp/should-not-run #"
+  assert.equal(ui.hasUnresolvedVersion(command), false)
+  assert.equal(
+    ui.resolvedCommand(command),
+    "docker pull 'oneclickvirt/oneclickvirt:v1'\\''; touch /tmp/should-not-run #'"
   )
   ui.unmount()
 })

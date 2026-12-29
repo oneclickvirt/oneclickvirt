@@ -173,6 +173,28 @@
             {{ t('home.footer.noCommands') }}
           </div>
           <div
+            v-if="manualCommandReleases.length && hasVersionedCommands"
+            class="manual-command-version"
+          >
+            <span class="summary-label">{{ t('home.footer.manualCommandVersion') }}</span>
+            <el-select
+              v-model="manualCommandVersion"
+              :placeholder="t('home.footer.selectVersion')"
+              filterable
+              class="version-select"
+            >
+              <el-option
+                v-for="release in manualCommandReleases"
+                :key="release.tag"
+                :label="release.tag"
+                :value="release.tag"
+              />
+            </el-select>
+            <p class="command-description">
+              {{ t('home.footer.manualCommandVersionHint') }}
+            </p>
+          </div>
+          <div
             v-for="command in info.capability?.commands || []"
             :key="command.key"
             class="command-item"
@@ -204,6 +226,7 @@
                 class="copy-command"
                 :title="t('home.footer.copyCommand')"
                 :aria-label="t('home.footer.copyCommand')"
+                :disabled="hasUnresolvedVersion(command)"
                 @click="copyCommand(resolvedCommand(command))"
               >
                 <el-icon><DocumentCopy /></el-icon>
@@ -284,6 +307,7 @@ const activeTab = ref('update')
 const info = ref({ capability: { commands: [] }, releases: [], rollbackVersions: [] })
 const rollbackReleases = ref([])
 const selectedUpdateVersion = ref('')
+const manualCommandVersion = ref('')
 const selectedRollback = ref(null)
 const operation = ref(null)
 const reconnecting = ref(false)
@@ -321,6 +345,8 @@ const rollbackOptions = computed(() => {
 })
 const isOperationActive = computed(() => ['scheduled', 'staging', 'applying'].includes(operation.value?.status))
 const selectedUpdateRelease = computed(() => updateReleases.value.find(release => release.tag === selectedUpdateVersion.value))
+const manualCommandReleases = computed(() => (info.value.releases || []).filter(release => release.tag))
+const hasVersionedCommands = computed(() => (info.value.capability?.commands || []).some(command => command.command?.includes('<版本号>')))
 
 const canStartOperation = () => !isOperationActive.value && actionLock.tryAcquire()
 
@@ -332,10 +358,16 @@ const createIdempotencyKey = () => {
 const resolvedCommand = (command) => {
   const version = command.key === 'script-rollback'
     ? selectedRollback.value?.version
-    : selectedUpdateVersion.value
+    : manualCommandVersion.value || selectedUpdateVersion.value || info.value.latestVersion
   if (!version) return command.command
-  return command.command.split('<版本号>').join(version)
+  // The placeholder is already inside single quotes in server-generated
+  // commands. Escape embedded quotes so a release tag cannot break that shell
+  // argument when the command is copied.
+  const safeVersion = String(version).replace(/'/g, "'\\''").replace(/[\r\n]/g, '')
+  return command.command.split('<版本号>').join(safeVersion)
 }
+
+const hasUnresolvedVersion = command => resolvedCommand(command).includes('<版本号>')
 
 const loadInfo = async () => {
   const generation = infoGeneration.next()
@@ -351,6 +383,10 @@ const loadInfo = async () => {
     if (!selectedUpdateVersion.value && info.value.latestVersion) {
       const latest = updateReleases.value.find(item => item.tag === info.value.latestVersion && item.canUpdate)
       selectedUpdateVersion.value = latest?.tag || ''
+    }
+    const availableManualVersions = new Set(manualCommandReleases.value.map(release => release.tag))
+    if (!manualCommandVersion.value || !availableManualVersions.has(manualCommandVersion.value)) {
+      manualCommandVersion.value = info.value.latestVersion || manualCommandReleases.value[0]?.tag || ''
     }
     const rollbackResponse = await getRollbackVersions()
     if (!isCurrent()) return
@@ -561,6 +597,12 @@ onBeforeUnmount(invalidateDialog)
   color: var(--text-color-secondary);
   font-size: 12px;
   line-height: 1.5;
+}
+
+.manual-command-version {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 16px;
 }
 
 .summary-label {

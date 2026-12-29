@@ -70,6 +70,8 @@ export default {
     rollbackTab: '回退',
     commandsTab: '命令',
     selectVersion: '选择目标版本',
+    manualCommandVersion: '手动命令目标版本',
+    manualCommandVersionHint: '选择要拉取或构建的发布版本。Docker 拉取后仍需按原配置重建容器。',
     selectRollbackVersion: '选择回退版本或本地备份',
     assetUnavailable: '资产不可用',
     localBackup: '本地备份',
