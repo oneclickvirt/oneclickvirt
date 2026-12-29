@@ -20,6 +20,7 @@ type consoleSequence struct {
 	utils.ShellExecutor
 	signals []string
 	calls   int
+	command string
 }
 
 func TestEmulatorWindowProbe(t *testing.T) {
@@ -55,7 +56,8 @@ wget() { return 0; }
 	}
 }
 
-func (c *consoleSequence) ExecuteWithTimeout(_ string, _ time.Duration) (string, error) {
+func (c *consoleSequence) ExecuteWithTimeout(command string, _ time.Duration) (string, error) {
+	c.command = command
 	c.calls++
 	return c.signals[min(c.calls, len(c.signals))-1], nil
 }
@@ -173,4 +175,27 @@ func TestDockurrViewerFailsClosed(t *testing.T) {
 			t.Fatalf("missing host probe returned %v", err)
 		}
 	})
+}
+
+func TestAndroidProbeBoundsContainerProcesses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, probe := range []runtimeConsoleProbe{redroidConsole, emulatorConsole, idroidConsole, dockurrConsole} {
+			client := &consoleSequence{signals: []string{"guest-stopped"}}
+			_ = waitRuntimeConsole(context.Background(), client, "docker", "guest", 30000, probe, time.Minute)
+			if strings.Contains(client.command, "timeout -k 1 9 sh -c") != (probe.label == redroidConsole.label || probe.label == emulatorConsole.label) {
+				t.Errorf("incorrect exec timeout for %s", probe.label)
+			}
+		}
+	})
+}
+
+func TestEmulatorSkipsWindowProbeBeforeBoot(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
+	cmd := exec.Command("sh", "-c", `adb(){ case "$2" in getprop) echo 0;; *) echo premature >&2;exit 2;; esac; }
+`+emulatorConsole.script)
+	if out, err := cmd.CombinedOutput(); err == nil || strings.TrimSpace(string(out)) != "Android boot: 0" {
+		t.Fatalf("unexpected early window probe: %q %v", out, err)
+	}
 }

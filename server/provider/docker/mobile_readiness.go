@@ -11,6 +11,7 @@ import (
 
 type runtimeConsoleProbe struct {
 	label, execUser, script string
+	boundADB                bool
 	ready                   func(string) bool
 }
 
@@ -19,7 +20,8 @@ func viewerReady(output string) bool { return output == "viewer-ready" }
 // The viewer and ReDroid share a network namespace. Check the actual guest
 // framework and HTTP listener, not merely a running npm/ADB bootstrap process.
 var redroidConsole = runtimeConsoleProbe{
-	label: "ReDroid Web Console",
+	label:    "ReDroid Web Console",
+	boundADB: true,
 	script: `boot=$(adb -s 127.0.0.1:5555 shell getprop sys.boot_completed | tr -d '\r')
 [ "$boot" = 1 ] || { echo "Android boot: $boot"; exit 1; }
 node -e 'const req = require("http").get("http://127.0.0.1:8000/", res => {
@@ -33,8 +35,11 @@ req.setTimeout(4000, () => req.destroy())'`,
 
 var emulatorConsole = runtimeConsoleProbe{
 	label:    "Android Emulator",
+	boundADB: true,
 	execUser: "1300:1301",
-	script: `adb shell getprop sys.boot_completed || exit 1
+	script: `boot=$(adb shell getprop sys.boot_completed) || exit 1
+[ "$(printf '%s' "$boot" | tr -d '\r')" = 1 ] || { echo "Android boot: $boot"; exit 1; }
+echo 1
 windows=$(adb shell 'dumpsys window displays | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2') || exit 1
 case "$windows" in
   *mCurrentFocus=*) printf '%s\n' "$windows" ;;
@@ -135,7 +140,13 @@ func waitRuntimeConsole(ctx context.Context, client utils.ShellExecutor, cli, na
 		if probe.execUser != "" {
 			user = " --user " + shellSingleQuote(probe.execUser)
 		}
-		guestCheck = fmt.Sprintf("%s exec%s %s sh -c %s", cli, user, shellSingleQuote(name), shellSingleQuote(probe.script))
+		// Killing the local docker CLI leaves an exec process running in
+		// the container. Bound ADB inside both Android viewers as well.
+		limit := ""
+		if probe.boundADB {
+			limit = "timeout -k 1 9 "
+		}
+		guestCheck = fmt.Sprintf("%s exec%s %s %ssh -c %s", cli, user, shellSingleQuote(name), limit, shellSingleQuote(probe.script))
 	}
 	command := fmt.Sprintf(`state=$(%s inspect -f '{{.State.Status}}' %s) || exit 1
 case "$state" in
