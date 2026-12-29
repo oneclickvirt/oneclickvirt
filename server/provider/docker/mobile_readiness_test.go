@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,9 +20,10 @@ import (
 
 type consoleSequence struct {
 	utils.ShellExecutor
-	signals []string
-	calls   int
-	command string
+	signals    []string
+	calls      int
+	command    string
+	reconnects []string
 }
 
 func TestEmulatorWindowProbe(t *testing.T) {
@@ -57,6 +60,10 @@ wget() { return 0; }
 }
 
 func (c *consoleSequence) ExecuteWithTimeout(command string, _ time.Duration) (string, error) {
+	if strings.Contains(command, "reconnect offline") {
+		c.reconnects = append(c.reconnects, command)
+		return "viewer-ready", nil // should never count towards the two required samples
+	}
 	c.command = command
 	c.calls++
 	return c.signals[min(c.calls, len(c.signals))-1], nil
@@ -209,5 +216,73 @@ func TestEmulatorSkipsWindowProbeBeforeBoot(t *testing.T) {
 `+emulatorConsole.script)
 	if out, err := cmd.CombinedOutput(); err == nil || strings.TrimSpace(string(out)) != "Android boot: 0" {
 		t.Fatalf("unexpected early window probe: %q %v", out, err)
+	}
+}
+
+func TestEmulatorOfflineRecovery(t *testing.T) {
+	const offline = "adb: device offline"
+	const launcher = "1\nmCurrentFocus=Window{abc u0 com.android.launcher/.Launcher}"
+	synctest.Test(t, func(t *testing.T) {
+		check := func(client *consoleSequence, probe runtimeConsoleProbe, d time.Duration) error {
+			return waitRuntimeConsole(context.Background(), client, "docker", "guest", 30000, probe, d)
+		}
+		// A healthy sample, or even an ADB transition to pending, restarts the grace period.
+		client := &consoleSequence{signals: []string{offline, offline, offline, offline, offline, offline, offline, offline, "Android boot: 0", offline, offline, launcher, launcher}}
+		if err := check(client, emulatorConsole, 4*time.Minute); err != nil || len(client.reconnects) != 0 {
+			t.Fatalf("transient disconnect: %v, retries %d", err, len(client.reconnects))
+		}
+		client = &consoleSequence{signals: []string{offline, offline, offline, offline, offline, offline, offline, offline, offline, launcher, launcher}}
+		if err := check(client, emulatorConsole, 3*time.Minute); err != nil || len(client.reconnects) != 1 || client.calls != 11 {
+			t.Fatalf("stable recovery: %v calls=%d retries=%d", err, client.calls, len(client.reconnects))
+		}
+		if !strings.Contains(client.reconnects[0], "docker exec --user '1300:1301' 'guest' timeout -k 1 5 sh -c ") {
+			t.Fatal(client.reconnects[0])
+		}
+		for _, tc := range []struct {
+			probe  runtimeConsoleProbe
+			signal string
+			want   int
+		}{
+			{emulatorConsole, offline, 2}, {emulatorConsole, "adb: unauthorized", 0}, {redroidConsole, offline, 0}, {dockurrConsole, offline, 0}, {idroidConsole, offline, 0},
+		} {
+			client = &consoleSequence{signals: []string{tc.signal}}
+			start := time.Now()
+			if err := check(client, tc.probe, 30*time.Minute); !errors.Is(err, context.DeadlineExceeded) || len(client.reconnects) != tc.want || time.Since(start) != 30*time.Minute {
+				t.Fatalf("%s %q: %v retries=%d elapsed=%s", tc.probe.label, tc.signal, err, len(client.reconnects), time.Since(start))
+			}
+		}
+	})
+}
+
+func TestEmulatorADBSelection(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "adb"), []byte(`#!/bin/sh
+case "$*" in
+  "shell getprop sys.boot_completed") echo "adb: device offline" >&2; exit 1;;
+  "-H 127.0.0.1 -P 5037 devices") printf 'List of devices attached\n%s\n\n' "$DEVICES";;
+  "-H 127.0.0.1 -P 5037 reconnect offline") echo reconnected;;
+  *) echo unexpected >&2; exit 2;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	run := func(script, devices string) (string, error) {
+		cmd := exec.Command("sh", "-c", script)
+		cmd.Env = append(cmd.Environ(), "PATH="+dir, "DEVICES="+devices)
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if out, err := run(emulatorConsole.script, ""); err != nil || out != "adb: device offline" {
+		t.Fatalf("offline marker: %q %v", out, err)
+	}
+	for _, devices := range []string{"emulator-5554\toffline", "emulator-5554\tunauthorized", "emulator-5554\tdevice", "emulator-5554\toffline\nother\toffline", "127.0.0.1:5555\toffline", ""} {
+		out, err := run(emulatorConsole.reconnectOffline, devices)
+		want := devices == "emulator-5554\toffline"
+		if (err == nil) != want || (out == "reconnected") != want {
+			t.Errorf("devices=%q output=%q err=%v", devices, out, err)
+		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 type runtimeConsoleProbe struct {
 	label, execUser, script string
+	reconnectOffline        string
 	boundADB                bool
 	ready                   func(string) bool
 }
@@ -21,7 +22,9 @@ func viewerReady(output string) bool { return output == "viewer-ready" }
 // Older builds have no "window displays" subcommand. Retry the full dump
 // only if the field is missing, never to override a null focus.
 const androidWindowCheck = `boot=$(adb shell getprop sys.boot_completed) || exit 1
-[ "$(printf '%s' "$boot" | tr -d '\r')" = 1 ] || { echo "Android boot: $boot"; exit 1; }
+` + androidWindowAfterBoot
+
+const androidWindowAfterBoot = `[ "$(printf '%s' "$boot" | tr -d '\r')" = 1 ] || { echo "Android boot: $boot"; exit 1; }
 echo 1
 windows=$(adb shell 'dumpsys window displays | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2') || exit 1
 case "$windows" in
@@ -45,8 +48,18 @@ req.setTimeout(4000, () => req.destroy(new Error("viewer timeout")))'`,
 
 var emulatorConsole = runtimeConsoleProbe{
 	label: "Android Emulator", boundADB: true, execUser: "1300:1301",
-	script: androidWindowCheck + `wget -q -T 4 -O /dev/null http://127.0.0.1:6080/`,
-	ready:  emulatorDesktopReady,
+	script: `boot=$(adb shell getprop sys.boot_completed 2>&1) || {
+  [ "$boot" = "adb: device offline" ] || { printf '%s\n' "$boot"; exit 1; }
+  echo "adb: device offline"
+  exit 0
+}
+` + androidWindowAfterBoot + `wget -q -T 4 -O /dev/null http://127.0.0.1:6080/`,
+	// Only the private ADB server of a single, offline emulator may be
+	// reconnected. Never reset an online, unauthorized or extra device.
+	reconnectOffline: `devices=$(adb -H 127.0.0.1 -P 5037 devices) || exit 1
+[ "$devices" = "$(printf 'List of devices attached\nemulator-5554\toffline')" ] || exit 1
+exec adb -H 127.0.0.1 -P 5037 reconnect offline`,
+	ready: emulatorDesktopReady,
 }
 
 func emulatorDesktopReady(output string) bool {
@@ -171,6 +184,8 @@ esac
 %s`, cli, shellSingleQuote(name), viewerLoopbackProbe(port), guestCheck)
 	last := ""
 	previousOK := false
+	var offlineSince time.Time
+	retryDelays := []time.Duration{2 * time.Minute, 6 * time.Minute}
 	for ctx.Err() == nil {
 		output, err := utils.ExecuteShellCommandTimeoutContext(ctx, client, command, 16*time.Second)
 		if ctx.Err() != nil {
@@ -182,6 +197,23 @@ esac
 		}
 		if err == nil && last == "guest-stopped" {
 			return fmt.Errorf("%s 就绪前容器已退出", probe.label)
+		}
+		// A slow first boot may leave ADB offline after noVNC is already
+		// listening. Allow normal startup first, then at most two bounded
+		// attempts within the same guest budget. A reconnect is never a
+		// readiness sample, and any change of state resets the grace period.
+		if probe.reconnectOffline != "" && err == nil && last == "adb: device offline" && len(retryDelays) != 0 {
+			if offlineSince.IsZero() {
+				offlineSince = time.Now()
+			} else if time.Since(offlineSince) >= retryDelays[0] {
+				reconnect := fmt.Sprintf("%s exec --user %s %s timeout -k 1 5 sh -c %s",
+					cli, shellSingleQuote(probe.execUser), shellSingleQuote(name), shellSingleQuote(probe.reconnectOffline))
+				_, _ = utils.ExecuteShellCommandTimeoutContext(ctx, client, reconnect, 8*time.Second)
+				retryDelays = retryDelays[1:]
+				offlineSince = time.Time{}
+			}
+		} else {
+			offlineSince = time.Time{}
 		}
 		ready := err == nil && probe.ready(last)
 		if ready && previousOK {
