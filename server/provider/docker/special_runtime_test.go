@@ -274,7 +274,20 @@ func TestMobileRollbackPreservesOtherCreateAttempts(t *testing.T) {
 
 func TestViewerStartsAfterADBIsConnected(t *testing.T) {
 	dir := t.TempDir()
+	deadline, err := exec.LookPath("timeout")
+	if err != nil {
+		t.Skip("requires timeout")
+	}
 	for name, body := range map[string]string{
+		// Keep the outer safety deadline. The mocked commands are instantaneous
+		// once scheduled, but a busy race build can delay exec past four seconds.
+		// Check the per-call limit without timing the build host's scheduler.
+		"timeout": `if [ "$1" = "-k" ]; then
+    [ "$2 $3 $4" = "1 4 adb" ] || exit 2
+    shift 3
+    exec "$@"
+fi
+exec "$REAL_TIMEOUT" "$@"`,
 		"adb": `echo "$*" >> "$TRACE"
 case "$1" in
 connect) exit 0;;
@@ -288,7 +301,7 @@ esac`,
 		}
 	}
 	cmd := exec.Command("sh", "-c", redroidViewerEntrypoint(0))
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TRACE="+filepath.Join(dir, "trace"))
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TRACE="+filepath.Join(dir, "trace"), "REAL_TIMEOUT="+deadline)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
