@@ -3,7 +3,10 @@
     <!-- SSH连接信息 -->
     <div class="connection-section">
       <h3>{{ $t(usesGuestConsole(instance) ? 'user.instanceDetail.webConsole' : 'user.instanceDetail.sshConnection') }}</h3>
-      <p v-if="usesGuestConsole(instance)">
+      <p v-if="usesWindowsLogin(instance)">
+        {{ $t('user.instanceDetail.windowsLoginHint') }}
+      </p>
+      <p v-else-if="usesGuestConsole(instance)">
         {{ $t('user.instanceDetail.consoleLoginHint') }}
       </p>
       <div class="connection-grid">
@@ -107,7 +110,7 @@
           </div>
         </div>
         <div
-          v-if="!usesGuestConsole(instance)"
+          v-if="!usesGuestConsole(instance) || usesWindowsLogin(instance)"
           class="connection-item"
         >
           <span class="label">{{ $t('user.instanceDetail.username') }}</span>
@@ -201,7 +204,7 @@
 </template>
 
 <script setup>
-import { usesGuestConsole } from '@/utils/guest-profiles'
+import { usesGuestConsole, usesWindowsLogin } from '@/utils/guest-profiles'
 import OsIcon from '@/components/OsIcon.vue'
 import { useInstanceFormatters } from '../composables/useInstanceFormatters'
 

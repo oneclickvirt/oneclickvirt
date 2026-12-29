@@ -377,6 +377,17 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
         "管理员创建接口的内存单位为 MB，磁盘单位为 GB。支持网页控制台的实例请从面板打开，勿分享会话票据。"
     ))
     lines.append("")
+    lines.append(t(
+        "For Dockurr Windows 10 and 11 desktop presets, follow Setup in Web Console. "
+        "If the panel shows OCVUser, read the initial local password in the instance details and change it in Windows. "
+        "Never relay passwords or console tickets through MCP or DSH. Confirm the desktop after installation. "
+        "Android Emulator checks the VNC greeting as well as the web page. New containers isolate temporary display locks from persistent Android data.",
+        "Dockurr Windows 10 和 11 桌面预设可通过网页控制台查看安装进度。"
+        "若实例详情显示 OCVUser，请在面板查看本地账户的初始密码，并在 Windows 内修改。"
+        "勿通过 MCP 或 DSH 传递密码或会话票据。安装后请实际确认桌面。"
+        "Android Emulator 同时检查网页和 VNC 握手，新容器将临时显示锁与持久数据分开。"
+    ))
+    lines.append("")
     what_can_do_title = t("What this skill can do:", "此 Skill 可以完成：")
     lines.append(what_can_do_title)
     lines.append("")

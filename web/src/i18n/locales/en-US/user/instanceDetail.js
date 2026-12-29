@@ -140,6 +140,7 @@ export default {
   webSSH: "Web SSH",
   webVNC: "Web VNC",
   consoleLoginHint: "Open Web Console to finish setup or use the guest. OneClickVirt did not set an SSH password.",
+  windowsLoginHint: "Follow Windows Setup in Web Console. After installation, sign in with the local account and initial password below. Change the password in Windows. The panel keeps the initial value.",
   webConsole: "Web Console",
   consoleVnc: "VNC Console",
   consoleSpice: "SPICE Console",

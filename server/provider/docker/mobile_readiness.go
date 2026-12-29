@@ -52,6 +52,30 @@ req.setTimeout(4000, () => req.destroy(new Error("viewer timeout")))'`,
 	ready: func(output string) bool { return androidWindowReady(output, false) },
 }
 
+// A busy emulator can briefly foreground Launcher while Android prepares
+// an ANR dialog. Compare timestamps on the guest itself. Old Android builds
+// without the events buffer still have the foreground and window checks.
+const emulatorCrashCheck = `events=$(adb shell 'date +%s; logcat -b events -v epoch -d -s am_anr am_crash 2>/dev/null | tail -n 24') || exit 1
+printf '%s\n' "$events" | awk '
+  NR == 1 { now = $1 + 0; next }
+  /am_(anr|crash).*\[[0-9]+,[0-9]+,com\.(android\.(systemui|launcher[0-9]*)|google\.android\.apps\.nexuslauncher),/ {
+    if (now > 0 && $1 + 0 >= now - 90 && $1 + 0 <= now + 1) exit 1
+  }
+' || { echo "Android UI failure during startup"; exit 1; }
+`
+
+// The noVNC HTTP server can keep serving its static page after Xvfb or
+// x11vnc has failed. Read the server greeting without sending input or
+// starting a VNC session. The enclosing exec still has a nine-second limit.
+const emulatorVNCCheck = `wget --no-proxy -q -t 1 -T 2 -O /dev/null http://127.0.0.1:6080/ || exit 1
+exec python3 -IS -c '
+import socket
+with socket.create_connection(("127.0.0.1", 5900), timeout=2) as conn:
+    greeting = conn.makefile("rb").read(12)
+    if greeting not in (b"RFB 003.003\n", b"RFB 003.007\n", b"RFB 003.008\n"):
+        raise SystemExit("invalid VNC greeting")
+'`
+
 var emulatorConsole = runtimeConsoleProbe{
 	label: "Android Emulator", boundADB: true, execUser: "1300:1301",
 	script: `boot=$(adb shell getprop sys.boot_completed 2>&1) || {
@@ -59,7 +83,7 @@ var emulatorConsole = runtimeConsoleProbe{
   echo "adb: device offline"
   exit 0
 }
-` + androidWindowAfterBoot + `wget -q -T 4 -O /dev/null http://127.0.0.1:6080/`,
+` + androidWindowAfterBoot + emulatorCrashCheck + emulatorVNCCheck,
 	// Only the private ADB server of a single, offline emulator may be
 	// reconnected. Never reset an online, unauthorized or extra device.
 	reconnectOffline: `devices=$(adb -H 127.0.0.1 -P 5037 devices) || exit 1

@@ -510,11 +510,22 @@ These browser-visible screenshots document specific test stages. An installer or
 Open an instance from the dashboard and use the console exposed for its guest and provider. Graphical guests use VNC/noVNC or SPICE where available. Android and iDroid use their embedded Web Consoles. Supported command-line Linux guests can be reached with WebSSH.
 
 <details>
+<summary>Linux · Debian 12 WebSSH</summary>
+
+Open **WebSSH** in the instance details to run commands in the browser. This session shows the Debian release, CPU architecture, disk usage and uptime.
+
+![Debian 12 WebSSH session](./.back/system-demos/debian-webssh.webp)
+
+</details>
+
+<details>
 <summary>Windows</summary>
 
-Windows Setup reached the file-copy stage. The captured frame is from installation and does not show a completed desktop.
+Follow Setup in **Web Console**. The first image shows file copying. The second shows the Windows 10 Enterprise LTSC evaluation desktop after a reboot and local sign-in. The guest received a NAT address and gateway and reached Microsoft over HTTPS with an HTTP 200 response.
 
-![Windows Setup file-copy stage](./.back/system-demos/windows-installer.webp)
+![Windows Setup copying files](./.back/system-demos/windows-installer.webp)
+
+![Windows 10 LTSC evaluation desktop in Web Console](./.back/system-demos/windows-desktop.webp)
 
 </details>
 
@@ -553,7 +564,13 @@ Android Emulator reached the app list and Settings in a Play Store 12 test. A pe
 <details>
 <summary>iOS / iDroid</summary>
 
-These screenshots are from an earlier ARM64 iDroid test and show the guest home screen and browser viewer. They do not represent the currently stuck Android guest in the LightNode test session or a fresh retest of the latest firmware.
+This ARM64 instance runs iDroid v0.13.0. Open **Web Console**, select **Settings**, then use **Home Swipe** to return to the home screen.
+
+![iDroid home screen in the panel](./.back/system-demos/idroid-panel.webp)
+
+![iDroid Settings in the panel](./.back/system-demos/idroid-settings.webp)
+
+The images below show the viewer in detail.
 
 ![iDroid home screen in the browser viewer](./.back/system-demos/idroid-home.webp)
 

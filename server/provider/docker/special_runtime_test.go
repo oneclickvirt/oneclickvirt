@@ -13,6 +13,26 @@ import (
 	"oneclickvirt/provider"
 )
 
+func TestAndroidEmulatorSeparatesDisplayLocksFromPersistentData(t *testing.T) {
+	for _, p := range []provider.Provider{NewDockerProvider(), NewOrbstackProvider()} {
+		cfg := provider.InstanceConfig{Name: "android", CPU: "8", Memory: "12g"}
+		image := &dockerSpecialRuntimeImage{Image: "budtmo/docker-android:emulator_14.0"}
+		cmd := p.(*DockerProvider).androidEmulatorCommand(cfg, image, " --network lab", 31000, "avd-data", 30*time.Minute)
+		for _, part := range []string{
+			"--network lab", "--restart unless-stopped", "--tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m",
+			"--device=/dev/kvm", "-v 'avd-data':/home/androidusr", "-p '127.0.0.1:31000:6080/tcp'",
+			"DEVICE_INTERVAL_WAITING=32", "-no-snapshot", "os.setuid(1300)",
+		} {
+			if !strings.Contains(cmd, part) {
+				t.Errorf("%s: missing %q", p.GetType(), part)
+			}
+		}
+		if strings.Contains(cmd, "-wipe-data") || strings.Contains(cmd, "--privileged") {
+			t.Fatalf("%s: unsafe emulator startup", p.GetType())
+		}
+	}
+}
+
 func TestAndroidEmulatorSettingsPreserveDataAndCustomDevice(t *testing.T) {
 	config := provider.InstanceConfig{CPU: "8", Memory: "12g"}
 	device, args := androidEmulatorSettings(config)
@@ -82,6 +102,38 @@ func TestAndroidEmulatorGuestCoreCountFollowsContainerCPU(t *testing.T) {
 		if got := androidEmulatorGuestCoreCount(tc.value); got != tc.want {
 			t.Errorf("androidEmulatorGuestCoreCount(%q) = %d, want %d", tc.value, got, tc.want)
 		}
+	}
+}
+
+func TestAndroidEmulatorVolumeLock(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("requires python3")
+	}
+	const exercise = `import fcntl, os, pathlib, subprocess, sys
+home = pathlib.Path(os.environ["HOME"])
+avd = home / "emulator"
+avd.mkdir()
+pid = avd / "hardware-qemu.ini.lock"
+data = avd / "userdata-qemu.img"
+pid.write_text("62")
+data.write_text("keep")
+def launch():
+    return subprocess.run([sys.executable, "-IS", "-c", "import os, pathlib\n"+sys.argv[1]], capture_output=True)
+with (avd / "multiinstance.lock").open("w") as active:
+    fcntl.lockf(active, fcntl.LOCK_EX)
+    assert launch().returncode != 0 and pid.exists()
+guard = os.open(home, os.O_RDONLY)
+fcntl.flock(guard, fcntl.LOCK_EX)
+assert launch().returncode != 0 and pid.exists()
+os.close(guard)
+result = launch()
+assert result.returncode == 0, result.stderr
+assert not pid.exists() and data.read_text() == "keep"
+`
+	cmd := exec.Command("python3", "-IS", "-c", exercise, androidEmulatorVolumeLock)
+	cmd.Env = append(cmd.Environ(), "HOME="+t.TempDir())
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("emulator volume lock: %v %s", err, out)
 	}
 }
 
@@ -406,6 +458,60 @@ func TestDockurrMacOSHostCPUProbeRequiresInvTSC(t *testing.T) {
 	}
 	if strings.Contains(probe, "grep -qw constant_tsc") {
 		t.Fatalf("macOS CPU probe incorrectly treats constant_tsc as proof of invtsc support: %s", probe)
+	}
+}
+
+type windowsStageExecutor struct {
+	routedDockerExecutor
+	path, content string
+	perm          os.FileMode
+	reject        bool
+}
+
+func (e *windowsStageExecutor) UploadContent(content, path string, perm os.FileMode) error {
+	e.path, e.content, e.perm = path, content, perm
+	if e.reject {
+		return os.ErrPermission
+	}
+	return nil
+}
+
+func TestWindowsInstallerSecretStaging(t *testing.T) {
+	const password = "test-password-must-stay-out-of-command-lines"
+	id := strings.Repeat("c", 64)
+	for _, reject := range []bool{true, false} {
+		c := &windowsStageExecutor{reject: reject}
+		d := NewDockerProvider().(*DockerProvider)
+		d.sshClient.SetExecutor(c)
+		if d.startWindowsInstaller(context.Background(), "reused-name", password, time.Minute) == nil || len(c.commands) > 0 {
+			t.Fatal("copied credentials to a mutable container name")
+		}
+		err := d.startWindowsInstaller(context.Background(), id, password, time.Minute)
+		cmd := strings.Join(c.commands, "\n")
+		if (err != nil) != reject || c.content != password || c.perm != 0600 || !strings.HasPrefix(c.path, "/tmp/ocv-win-") ||
+			strings.Contains(cmd, password) || !strings.HasPrefix(cmd, "mkdir -m 700 ") ||
+			!strings.Contains(c.commands[len(c.commands)-1], "rm -f "+c.path+" && rmdir ") {
+			t.Fatal("incorrect Windows credential delivery or cleanup")
+		}
+		if strings.Contains(cmd, "docker start") == reject || (!reject && !strings.Contains(cmd, "docker cp "+c.path+" "+id+":/run/.ocv-password && docker start "+id)) {
+			t.Fatal("installer must start only after a successful copy")
+		}
+	}
+}
+
+func TestDockurrUnattendedWindowsEditions(t *testing.T) {
+	for _, tag := range []string{"10", "10l", "10e", "11", "11l", "11e", "latest", "xp", "7u", "2022", "custom"} {
+		image, _ := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/windows:" + tag})
+		cmd := dockerDockurrWindowsRunCommand("docker", provider.InstanceConfig{Name: "win"}, image, "", 0, 40211, "data", 5*time.Minute)
+		want := strings.Contains(" 10 10l 10e 11 11l 11e latest ", " "+tag+" ")
+		for _, part := range []string{"docker create ", "USERNAME=OCVUser", "cat /run/.ocv-password", "AutoAdminLogon", "UserAuthentication"} {
+			if strings.Contains(cmd, part) != want {
+				t.Errorf("edition %s: unexpected %s", tag, part)
+			}
+		}
+		if strings.Contains(cmd, "-e 'PASSWORD=") || strings.Contains(cmd, ":3389/") || !strings.Contains(cmd, "waitForBoot") {
+			t.Errorf("edition %s: unexpected password, RDP or watchdog configuration", tag)
+		}
 	}
 }
 

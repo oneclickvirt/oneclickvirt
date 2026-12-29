@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"path"
@@ -144,10 +145,6 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 	switch specialImage.Kind {
 	case "macos":
 		config.ReportSetup(providerModel.SetupInstaller)
-	case "windows":
-		if strings.HasPrefix(specialImage.Image, "dockurr/windows:") {
-			config.ReportSetup(providerModel.SetupInstaller)
-		}
 	case "ios", "android", "android-emulator":
 		config.ReportSetup(providerModel.SetupViewer)
 	}
@@ -323,11 +320,31 @@ func (d *DockerProvider) createDockurrWindowsRuntime(ctx context.Context, config
 	if result, err := d.sshClient.ExecuteWithTimeout(probe, 10*time.Second); err == nil {
 		watchdog = dockurrWindowsBootWatchdog(result, config.GuestBootTimeoutSeconds)
 	}
+	var password string
+	if dockurrUnattendedDesktop(image) {
+		if config.SetupResult == nil || config.CopyMode || config.ContainerCreateToken == "" {
+			return fmt.Errorf("自动安装 Windows 需要新实例的受控数据卷和凭据接收方")
+		}
+		// A reused volume can already contain a Windows installation. Never
+		// claim to have set a new password on an existing disk.
+		check := fmt.Sprintf("%s volume inspect -f '{{index .Labels \"oneclickvirt.create-token\"}}' %s", d.runtime.CLI, shellSingleQuote(volumeName))
+		if owner, err := utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, check, 10*time.Second); err != nil || strings.TrimSpace(owner) != config.ContainerCreateToken {
+			return fmt.Errorf("当前 Windows 数据卷不属于本次创建，已停止自动安装")
+		}
+		// rand.Text provides 128 random bits. Include three character
+		// classes without cmd.exe or XML metacharacters.
+		password = rand.Text() + "aA1"
+	}
 	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort, webPort, volumeName, watchdog)
 	updateProgress(75, "启动 Dockurr Windows 与受控浏览器控制台...")
-	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
+	output, err := utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 Dockurr Windows 容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
+	}
+	if password != "" {
+		if err := d.startWindowsInstaller(ctx, strings.TrimSpace(output), password, dockerSpecialInstanceInitTimeout(config)); err != nil {
+			return err
+		}
 	}
 	updateProgress(88, "检查宿主机上的安装控制台入口...")
 	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, dockurrConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
@@ -335,6 +352,47 @@ func (d *DockerProvider) createDockurrWindowsRuntime(ctx context.Context, config
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
 		return fmt.Errorf("保存 Dockurr Windows Web Console 元数据失败: %w", err)
+	}
+	config.ReportWindowsInstaller(password)
+	return nil
+}
+
+// Only the modern desktop presets have a verified local-account answer
+// file. Server, legacy and custom editions keep the interactive flow.
+func dockurrUnattendedDesktop(image *dockerSpecialRuntimeImage) bool {
+	if image == nil || image.Image != "dockurr/windows:latest" {
+		return false
+	}
+	switch strings.ToLower(image.Version) {
+	case "10", "10l", "10e", "11", "11l", "11e", "latest":
+		return true
+	}
+	return false
+}
+
+// Stage credentials outside /storage (which may be shared with the guest).
+// The password never appears in docker inspect, command arguments, task
+// metadata or logs. Only copy to the immutable ID returned by docker create.
+func (d *DockerProvider) startWindowsInstaller(ctx context.Context, id, password string, timeout time.Duration) error {
+	if len(id) != 64 || strings.Trim(id, "0123456789abcdef") != "" || password == "" {
+		return fmt.Errorf("无法确认 Windows 安装容器或初始凭据")
+	}
+	dir := "/tmp/ocv-win-" + rand.Text()
+	file := dir + "/password"
+	if _, err := utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, "mkdir -m 700 "+dir, 10*time.Second); err != nil {
+		return fmt.Errorf("创建 Windows 凭据临时目录失败: %w", err)
+	}
+	defer func() {
+		if _, err := d.sshClient.ExecuteWithTimeout("rm -f "+file+" && rmdir "+dir, 10*time.Second); err != nil {
+			global.APP_LOG.Warn("Windows 安装凭据临时目录清理失败", zap.String("directory", dir))
+		}
+	}()
+	if err := d.sshClient.UploadContent(password, file, 0600); err != nil {
+		return fmt.Errorf("上传 Windows 初始凭据失败")
+	}
+	cmd := fmt.Sprintf("%[1]s cp %[2]s %[3]s:/run/.ocv-password && %[1]s start %[3]s", d.runtime.CLI, file, id)
+	if _, err := utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, cmd, timeout); err != nil {
+		return fmt.Errorf("启动 Windows 自动安装失败: %w", err)
 	}
 	return nil
 }
@@ -371,16 +429,32 @@ exec /bin/bash -c "$script" "$entry"`, int(watchdog.Seconds()))
 
 func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort, webPort int, volumeName string, watchdog time.Duration) string {
 	runtime := shellSingleQuote(image.Image)
+	action := "run -d"
+	bootstrap := "exec /run/entry.sh"
 	if watchdog > 0 {
+		bootstrap = dockurrWindowsEntrypoint(watchdog)
+	}
+	if dockurrUnattendedDesktop(image) {
+		action = "create"
+		// Let the first logon run the upstream provisioning commands,
+		// then require credentials for later logons and enable RDP NLA.
+		const finish = `reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v AutoAdminLogon /t REG_SZ /d 0 /f & reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon" /v DefaultPassword /f & reg add "HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" /v UserAuthentication /t REG_DWORD /d 1 /f`
+		networkFlags += " -e " + shellSingleQuote("USERNAME="+providerModel.DockurrWindowsUser) + " -e " + shellSingleQuote("COMMAND="+finish)
+		bootstrap = `PASSWORD=$(cat /run/.ocv-password)
+test -n "$PASSWORD"
+export PASSWORD
+` + bootstrap
+	}
+	if watchdog > 0 || dockurrUnattendedDesktop(image) {
 		networkFlags += " --entrypoint /usr/bin/tini"
-		runtime += " -s -- /bin/bash -ec " + shellSingleQuote(dockurrWindowsEntrypoint(watchdog))
+		runtime += " -s -- /bin/bash -ec " + shellSingleQuote(bootstrap)
 	}
 	rdp := ""
 	if rdpPort > 0 {
 		rdp = " -p " + shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:3389/tcp", rdpPort))
 	}
-	return fmt.Sprintf("%s run -d --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --label %s%s%s%s -p %s -v %s:/storage %s",
-		cli,
+	return fmt.Sprintf("%s %s --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --label %s%s%s%s -p %s -v %s:/storage %s",
+		cli, action,
 		shellSingleQuote(config.Name),
 		networkFlags,
 		shellSingleQuote("oneclickvirt.web-console=dockurr-windows"),
@@ -557,22 +631,8 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 		return err
 	}
 	defer release()
-	device, emulatorArgs := androidEmulatorSettings(config)
 	bootTimeout := dockerSpecialGuestBootTimeout(config)
-	command := fmt.Sprintf(
-		"%s run -d --name %s%s --restart unless-stopped --device=/dev/kvm --user 0:0 --entrypoint /usr/bin/python3 --label %s%s -e %s -e DEVICE_INTERVAL_WAITING=%d -e HOME=/home/androidusr -e USER=androidusr -e LOGNAME=androidusr -e WEB_VNC=true -p %s -v %s:/home/androidusr %s -c %s",
-		d.runtime.CLI,
-		shellSingleQuote(config.Name),
-		networkFlags,
-		shellSingleQuote("oneclickvirt.web-console=android-emulator"),
-		dockerSpecialResourceFlags(config),
-		shellSingleQuote("EMULATOR_DEVICE="+device)+" -e "+shellSingleQuote("EMULATOR_ADDITIONAL_ARGS="+emulatorArgs),
-		androidEmulatorPollSeconds(bootTimeout),
-		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:6080/tcp", webPort)),
-		shellSingleQuote(volumeName),
-		shellSingleQuote(image.Image),
-		shellSingleQuote(androidEmulatorRootlessBootstrap()),
-	)
+	command := d.androidEmulatorCommand(config, image, networkFlags, webPort, volumeName, bootTimeout)
 	updateProgress(75, "启动 Android KVM 模拟器与浏览器控制台...")
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
@@ -591,6 +651,27 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 		zap.Int("webPort", webPort),
 		zap.String("dataVolume", utils.TruncateString(volumeName, 96)))
 	return nil
+}
+
+// Xvfb leaves /tmp/.X0-lock and its socket behind on abrupt stops. A private
+// tmpfs resets both at every start, even after a host reboot or a SIGKILL.
+// Keep the AVD and Android user data on the separate persistent home volume.
+func (d *DockerProvider) androidEmulatorCommand(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, webPort int, volumeName string, bootTimeout time.Duration) string {
+	device, emulatorArgs := androidEmulatorSettings(config)
+	return fmt.Sprintf(
+		"%s run -d --name %s%s --restart unless-stopped --tmpfs /tmp:rw,nosuid,nodev,mode=1777,size=256m --device=/dev/kvm --user 0:0 --entrypoint /usr/bin/python3 --label %s%s -e %s -e DEVICE_INTERVAL_WAITING=%d -e HOME=/home/androidusr -e USER=androidusr -e LOGNAME=androidusr -e WEB_VNC=true -p %s -v %s:/home/androidusr %s -c %s",
+		d.runtime.CLI,
+		shellSingleQuote(config.Name),
+		networkFlags,
+		shellSingleQuote("oneclickvirt.web-console=android-emulator"),
+		dockerSpecialResourceFlags(config),
+		shellSingleQuote("EMULATOR_DEVICE="+device)+" -e "+shellSingleQuote("EMULATOR_ADDITIONAL_ARGS="+emulatorArgs),
+		androidEmulatorPollSeconds(bootTimeout),
+		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:6080/tcp", webPort)),
+		shellSingleQuote(volumeName),
+		shellSingleQuote(image.Image),
+		shellSingleQuote(androidEmulatorRootlessBootstrap()),
+	)
 }
 
 // budtmo's helper checks 59 times after ADB connects and checks for
@@ -623,12 +704,32 @@ func androidEmulatorSettings(config provider.InstanceConfig) (string, string) {
 	return device, strings.Join(append(args, "-no-snapshot"), " ")
 }
 
+// A stale hardware-qemu.ini.lock can name a PID reused by the new
+// container. Serialize launchers on the private home volume and respect the
+// emulator's own multi-instance lock before removing only that PID file.
+const androidEmulatorVolumeLock = `import fcntl
+home = os.open(os.environ["HOME"], os.O_RDONLY | os.O_DIRECTORY)
+fcntl.flock(home, fcntl.LOCK_EX | fcntl.LOCK_NB)
+os.set_inheritable(home, True)
+avd = pathlib.Path(os.environ["HOME"]) / "emulator"
+if avd.is_dir() and not avd.is_symlink():
+    multi = os.open(avd / "multiinstance.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    fcntl.lockf(multi, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # On Linux BSD and POSIX locks are independent.
+    if os.uname().sysname == "Linux":
+        fcntl.flock(multi, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    (avd / "hardware-qemu.ini.lock").unlink(missing_ok=True)
+    os.close(multi)
+`
+
 // The upstream image removes the root passwd entry after its first /dev/kvm
 // ownership change, then unconditionally invokes sudo chown again on restart.
-// Restore that entry in a tiny root bootstrap, drop all privileges, and run
-// the unchanged upstream startup script as androidusr.
+// Restore that entry and the X11 socket directory in the new tmpfs, then
+// drop privileges before accessing the persistent volume.
 func androidEmulatorRootlessBootstrap() string {
 	return `import os, pathlib, shutil
+os.mkdir("/tmp/.X11-unix", 0o1777)
+os.chmod("/tmp/.X11-unix", 0o1777)
 p = pathlib.Path("/etc/passwd")
 data = p.read_text()
 if not any(line.startswith("root:") for line in data.splitlines()):
@@ -639,7 +740,7 @@ os.setuid(1300)
 os.environ["HOME"] = "/home/androidusr"
 os.environ["USER"] = "androidusr"
 os.environ["LOGNAME"] = "androidusr"
-shutil.rmtree("/home/androidusr/.android/avd/running", ignore_errors=True)
+` + androidEmulatorVolumeLock + `shutil.rmtree("/home/androidusr/.android/avd/running", ignore_errors=True)
 script = os.path.join(os.environ.get("APP_PATH", "/home/androidusr/docker-android"), "mixins/scripts/run.sh")
 os.execv("/bin/sh", ["sh", "-c", script])`
 }

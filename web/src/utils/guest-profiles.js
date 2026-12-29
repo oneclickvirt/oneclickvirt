@@ -17,9 +17,15 @@ const normalizeOsType = (value) => {
   return normalized
 }
 
+export const usesWindowsLogin = (instance) =>
+  instance?.username === 'OCVUser' && normalizeOsType(instance.osType) === 'windows' &&
+  (instance.instanceType || instance.type) === 'container' &&
+  ['docker', 'orbstack'].includes(String(instance.providerType || '').toLowerCase())
+
 // An installed Linux guest, a custom account and old records retain their
 // existing login actions. Never synthesize a root/22 login for an installer.
 export const usesGuestConsole = (instance) => {
+  if (usesWindowsLogin(instance)) return true
   if (!instance || instance.username || instance.password) return false
   const os = normalizeOsType(instance.osType)
   const provider = String(instance.providerType || '').toLowerCase()

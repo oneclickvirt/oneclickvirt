@@ -140,6 +140,7 @@ export default {
   webSSH: "Web SSH",
   webVNC: "Web VNC",
   consoleLoginHint: "请打开网页控制台完成安装或使用系统。主控没有为此实例设置 SSH 密码。",
+  windowsLoginHint: "通过网页控制台查看安装进度。Windows 安装完成后可使用下方本地账户和初始密码登录。请在 Windows 内修改密码，面板仍显示初始值。",
   webConsole: "网页控制台",
   consoleVnc: "VNC 控制台",
   consoleSpice: "SPICE 控制台",

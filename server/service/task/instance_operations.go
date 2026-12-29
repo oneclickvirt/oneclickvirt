@@ -744,6 +744,9 @@ func (s *TaskService) executeResetPasswordTask(ctx context.Context, task *adminM
 	if instance.UserID != task.UserID {
 		return fmt.Errorf("无权限操作此实例")
 	}
+	if instance.UsesWindowsLogin() {
+		return fmt.Errorf("请通过网页控制台在 Windows 内更改本地账户密码")
+	}
 
 	// 更新进度 (25%)
 	s.updateTaskProgress(task.ID, 25, "step.verifyingInstanceStatus")

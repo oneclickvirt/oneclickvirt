@@ -45,20 +45,83 @@ func TestEmulatorWindowProbe(t *testing.T) {
 			cmd := exec.Command("sh", "-c", `
 adb() {
     case "$2" in
+        "date +%s;"*) echo 1000 ;;
         getprop) echo 1 ;;
         "dumpsys window displays "*) echo "$DISPLAYS" ;;
         "dumpsys window |"*) echo "$FULL" ;;
         *) return 1 ;;
     esac
 }
-wget() { return 0; }
-`+emulatorConsole.script)
+`+strings.TrimSuffix(emulatorConsole.script, emulatorVNCCheck))
 			cmd.Env = append(cmd.Environ(), "DISPLAYS="+tc.displays, "FULL="+tc.full)
 			output, err := cmd.Output()
 			if err != nil || emulatorDesktopReady(string(output)) != tc.ready {
 				t.Fatalf("window probe: %q, %v", output, err)
 			}
 		})
+	}
+}
+
+func TestEmulatorDelaysReadinessWhileANRDialogIsPending(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
+	for _, tc := range []struct {
+		event string
+		ready bool
+	}{
+		{"  990.125  531  1667 I am_anr  : [0,732,com.android.systemui,43,executing service]", false},
+		{"  995.012  500  1600 I am_crash: [0,732,com.android.launcher3,43]", false},
+		{"  999.010  500  1600 I am_anr: [0,123,com.google.android.apps.nexuslauncher,43]", false},
+		{"  900.125  531  1667 I am_anr  : [0,732,com.android.systemui,43,executing service]", true},
+		{"  998.120  531  1667 I am_anr  : [0,732,com.android.phone,43]", true},
+		{"", true},
+	} {
+		cmd := exec.Command("sh", "-c", `adb() { echo 1000; echo "$EVENT"; }
+`+emulatorCrashCheck)
+		cmd.Env = append(cmd.Environ(), "EVENT="+tc.event)
+		if err := cmd.Run(); (err == nil) != tc.ready {
+			t.Errorf("event %q: %v", tc.event, err)
+		}
+	}
+}
+
+func TestEmulatorVNCGreeting(t *testing.T) {
+	for _, name := range []string{"sh", "python3"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Skipf("requires %s", name)
+		}
+	}
+	for _, tc := range []struct {
+		greeting string
+		want     bool
+	}{
+		{"RFB 003.008\n", true},
+		{"RFB 003.003\n", true},
+		{"RFB 003.", false},
+		{"HTTP/1.1 200 OK\r\n", false},
+		{"", false},
+	} {
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() {
+			if c, err := ln.Accept(); err == nil {
+				defer c.Close()
+				for _, b := range []byte(tc.greeting) {
+					_, _ = c.Write([]byte{b})
+				}
+			}
+		}()
+		_, port, _ := net.SplitHostPort(ln.Addr().String())
+		script := strings.Replace(emulatorVNCCheck, ", 5900)", ", "+port+")", 1)
+		cmd := exec.Command("sh", "-c", "wget() { return 0; }\n"+script)
+		out, err := cmd.CombinedOutput()
+		ln.Close()
+		if (err == nil) != tc.want {
+			t.Fatalf("VNC greeting %q: %q %v", tc.greeting, out, err)
+		}
 	}
 }
 
@@ -361,6 +424,7 @@ func TestAndroidTutorialWindowStack(t *testing.T) {
 	}
 	const script = `adb() {
   case "$2" in
+    "date +%s;"*) echo 1000 ;;
     getprop) echo 1 ;;
     "dumpsys window displays "*)
       echo 'mCurrentFocus=Window{4b916cf u0 ImmersiveModeConfirmation}'
@@ -370,12 +434,11 @@ func TestAndroidTutorialWindowStack(t *testing.T) {
     *) exit 2 ;;
   esac
 }
-wget() { return 0; }
 `
 	const tutorial = "  Window #4 Window{4b916cf u0 ImmersiveModeConfirmation}:"
 	const dialog = "  Window #7 Window{985f94 u0 Application Not Responding: com.android.systemui}:"
 	for _, windows := range []string{tutorial, tutorial + "\n" + dialog, dialog + "\n" + tutorial, ""} {
-		cmd := exec.Command("sh", "-c", script+emulatorConsole.script)
+		cmd := exec.Command("sh", "-c", script+strings.TrimSuffix(emulatorConsole.script, emulatorVNCCheck))
 		cmd.Env = append(cmd.Environ(), "WINDOWS="+windows)
 		output, err := cmd.Output()
 		if (err == nil && emulatorDesktopReady(string(output))) != (windows == tutorial) {

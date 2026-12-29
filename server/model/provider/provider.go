@@ -685,36 +685,60 @@ type ProviderImage struct {
 // GuestSetup records what the provider actually brought up. Only a provider
 // which verified an installer or viewer may opt out of Linux SSH provisioning.
 // Zero retains the existing password and SSH requirements.
-type GuestSetup uint8
+type GuestSetup struct {
+	mode            GuestSetupMode
+	windowsPassword string
+}
+
+type GuestSetupMode uint8
 
 const (
-	SetupSSH GuestSetup = iota
+	SetupSSH GuestSetupMode = iota
 	SetupInstaller
 	SetupViewer
 )
 
-func (s GuestSetup) UsesConsole() bool { return s == SetupInstaller || s == SetupViewer }
+const DockurrWindowsUser = "OCVUser"
+
+// The Linux password reset worker cannot change a Windows local account.
+func (i Instance) UsesWindowsLogin() bool {
+	return i.InstanceType == "container" && strings.EqualFold(i.OSType, "windows") && i.Username == DockurrWindowsUser
+}
+
+func (s GuestSetup) UsesConsole() bool { return s.mode == SetupInstaller || s.mode == SetupViewer }
 
 func (s GuestSetup) ProgressStep() string {
-	if s == SetupInstaller {
+	if s.mode == SetupInstaller {
 		return "step.installerStarted"
 	}
-	if s == SetupViewer {
+	if s.mode == SetupViewer {
 		return "step.viewerReady"
 	}
 	return "step.waitingSSHReady"
 }
 
 func (s GuestSetup) ApplyLogin(updates map[string]interface{}) {
+	if s.mode == SetupInstaller && s.windowsPassword != "" {
+		updates["username"], updates["password"] = DockurrWindowsUser, s.windowsPassword
+		return
+	}
 	if s.UsesConsole() {
 		// A preallocated root password was never applied to this guest.
 		updates["username"], updates["password"] = "", ""
 	}
 }
 
-func (c ProviderInstanceConfig) ReportSetup(setup GuestSetup) {
+func (c ProviderInstanceConfig) ReportSetup(setup GuestSetupMode) {
 	if c.SetupResult != nil && !c.CopyMode {
-		*c.SetupResult = setup
+		*c.SetupResult = GuestSetup{mode: setup}
+	}
+}
+
+// ReportWindowsInstaller carries only credentials delivered to a new
+// unattended installer. Never derive them from request metadata or a copy.
+func (c ProviderInstanceConfig) ReportWindowsInstaller(password string) {
+	if c.SetupResult != nil && !c.CopyMode {
+		*c.SetupResult = GuestSetup{mode: SetupInstaller, windowsPassword: password}
 	}
 }
 

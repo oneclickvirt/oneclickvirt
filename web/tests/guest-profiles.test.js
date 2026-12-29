@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   usesGuestConsole,
+  usesWindowsLogin,
   filterGuestImages,
   isGuestImageSelectable,
   kernelVersionAtLeast
@@ -256,7 +257,19 @@ test('only the original failing archive displays a read-only boot note in the im
   assert.equal(ui.editBootWarning.value, '')
 })
 
-test('only console guests without a managed login omit root SSH actions', () => {
+test('a Windows desktop login keeps the console and omits SSH actions', () => {
+  const guest = { instanceType: 'container', providerType: 'docker', osType: 'windows', username: 'OCVUser', password: 'initial' }
+  for (const providerType of ['docker', 'orbstack']) {
+    assert.equal(usesWindowsLogin({ ...guest, providerType }), true)
+    assert.equal(usesGuestConsole({ ...guest, providerType }), true)
+  }
+  for (const override of [{ username: 'root' }, { osType: 'debian' }, { instanceType: 'vm' }, { providerType: 'qemu' }]) {
+    assert.equal(usesWindowsLogin({ ...guest, ...override }), false)
+    assert.equal(usesGuestConsole({ ...guest, ...override }), false)
+  }
+})
+
+test('other console guests without a managed login omit root SSH actions', () => {
   const vm = { instanceType: 'vm', providerType: 'proxmox', osType: 'windows' }
   for (const osType of ['windows', 'macos', 'android']) assert.equal(usesGuestConsole({ ...vm, osType }), true)
   for (const osType of ['ios', 'redroid', 'macos', 'windows']) {

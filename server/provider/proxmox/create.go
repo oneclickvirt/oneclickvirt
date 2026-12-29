@@ -68,7 +68,7 @@ func (p *ProxmoxProvider) sshCreateInstanceWithProgress(ctx context.Context, con
 	if config.SetupResult == nil {
 		config.SetupResult = new(providerModel.GuestSetup)
 	}
-	*config.SetupResult = providerModel.SetupSSH
+	*config.SetupResult = providerModel.GuestSetup{}
 	updateProgress(40, "创建虚拟机配置...")
 
 	// 根据实例类型创建容器或虚拟机

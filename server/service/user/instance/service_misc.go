@@ -75,6 +75,9 @@ func (s *Service) ResetInstancePassword(userID uint, instanceID uint) (uint, err
 	if constant.IsBusyStatus(instance.Status) {
 		return 0, fmt.Errorf("实例正在操作进行中（当前状态：%s），请等待当前任务完成", instance.Status)
 	}
+	if instance.UsesWindowsLogin() {
+		return 0, errors.New("请通过网页控制台在 Windows 内更改本地账户密码")
+	}
 	if err := trafficService.NewThreeTierLimitService().EnsureUserInstanceOperationAllowed(userID, instance.ID, "reset-password"); err != nil {
 		return 0, err
 	}
