@@ -8,6 +8,12 @@ concurrency:
 on:
   release:
     types: [published]
+  # Releases created with GITHUB_TOKEN do not emit another workflow's release
+  # event. Verify the immutable source artifact and deployed beta after the
+  # successful release workflow instead.
+  workflow_run:
+    workflows: ['Build and Release oneclickvirt']
+    types: [completed]
   deployment_status: {}
   workflow_dispatch:
     inputs:
@@ -43,6 +49,57 @@ jobs:
             --source-home web/src/view/home/index.vue \
             --commit "$(git rev-parse HEAD)" \
             --version "$RELEASE_TAG"
+
+  verify-post-release-beta:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.repository == 'oneclickvirt/oneclickvirt' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' ||
+       github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Download the triggering release source metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-source
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/release-source
+      - name: Verify triggering commit and immutable release tag
+        id: trigger
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/verify_trigger_release.py
+      - name: Verify release assets and deployed beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.trigger.outputs.tag }}
+          RELEASE_COMMIT: ${{ steps.trigger.outputs.commit }}
+          BASE_URL: https://beta.spiritlhl.net
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern web-dist.zip --dir "$RUNNER_TEMP/release"
+          git fetch --depth=1 --no-tags origin "refs/tags/$RELEASE_TAG"
+          commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+          [[ "$commit" == "$RELEASE_COMMIT" ]]
+          git show "$commit:web/src/view/home/index.vue" > "$RUNNER_TEMP/release-home.vue"
+          python3 scripts/verify_release_consistency.py \
+            --online-url "$BASE_URL" \
+            --version "$RELEASE_TAG" \
+            --commit "$RELEASE_COMMIT" \
+            --archive "$RUNNER_TEMP/release/web-dist.zip" \
+            --source-home "$RUNNER_TEMP/release-home.vue"
 
   verify-deployment:
     if: >-

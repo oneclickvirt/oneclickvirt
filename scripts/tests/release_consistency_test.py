@@ -22,6 +22,24 @@ from verify_release_consistency import (
 
 
 class ReleaseConsistencyTests(unittest.TestCase):
+    def test_successful_release_workflow_verifies_the_published_beta(self):
+        root = Path(__file__).resolve().parents[2]
+        workflow = (root / '.github/workflows/release-consistency.yml').read_text()
+        self.assertIn("workflow_run:\n    workflows: ['Build and Release oneclickvirt']\n    types: [completed]", workflow)
+        self.assertIn("github.repository == 'oneclickvirt/oneclickvirt'", workflow)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", workflow)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", workflow)
+        self.assertIn("github.event.workflow_run.event == 'workflow_dispatch'", workflow)
+        self.assertIn('permissions:\n      actions: read\n      contents: read', workflow)
+        self.assertIn('name: release-source', workflow)
+        self.assertIn('run-id: ${{ github.event.workflow_run.id }}', workflow)
+        self.assertIn('python3 scripts/verify_trigger_release.py', workflow)
+        self.assertIn('RELEASE_TAG: ${{ steps.trigger.outputs.tag }}', workflow)
+        self.assertIn('RELEASE_COMMIT: ${{ steps.trigger.outputs.commit }}', workflow)
+        self.assertIn('gh release download "$RELEASE_TAG"', workflow)
+        self.assertIn('--online-url "$BASE_URL"', workflow)
+        self.assertIn('--archive "$RUNNER_TEMP/release/web-dist.zip"', workflow)
+
     def test_agent_release_and_minimum_compatibility_are_distinct(self):
         root = Path(__file__).resolve().parents[2]
         lifecycle = (root / 'scripts/tests/docker_arm_lifecycle_test.sh').read_text()
