@@ -1,9 +1,53 @@
 package utils
 
 import (
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var windows11Media = regexp.MustCompile(`(?i)(^|[^a-z0-9])windows[-_ ]?11([^0-9]|$)`)
+
+func IsWindows11Installer(raw string) bool {
+	return windows11Media.MatchString(strings.SplitN(strings.SplitN(raw, "?", 2)[0], "#", 2)[0])
+}
+
+// Ignore query parameters and fragments. Signed URLs often contain the
+// original referrer or an unrelated OS name in their download token.
+func InstallerMediaPath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if u, err := url.Parse(raw); err == nil {
+		raw = u.Path
+	} else {
+		raw = strings.SplitN(strings.SplitN(raw, "?", 2)[0], "#", 2)[0]
+	}
+	return strings.TrimSuffix(strings.ToLower(raw), "/download")
+}
+
+// A previous probe can be missing on an older controller. Only exclude
+// known-incompatible installation media, never existing qcow2 guests.
+func IsPVE6(version string) bool {
+	version = strings.TrimPrefix(strings.TrimSpace(version), "pve-manager/")
+	return strings.HasPrefix(version, "6.")
+}
+
+func InstallerUnavailableReason(kind, version, imageURL string) string {
+	if NormalizeSystemImageProviderType(kind) != "proxmox" || !IsPVE6(version) {
+		return ""
+	}
+	media := InstallerMediaPath(imageURL)
+	if !strings.HasSuffix(media, ".iso") && !strings.HasSuffix(media, ".iso.7z") {
+		return ""
+	}
+	switch {
+	case strings.Contains(media, "macos"), strings.Contains(media, "mac-os"), strings.Contains(media, "osx"):
+		return "PVE 6 不支持 OpenCore 所需的 import-from，请使用已更新的 PVE 7.4 或更高版本"
+	case IsWindows11Installer(media):
+		return "PVE 6 不支持 Windows 11 所需的虚拟 TPM 2.0，请使用已更新的 PVE 7.4 或更高版本"
+	}
+	return ""
+}
 
 // GuestProfile describes the host capabilities required by a guest image.
 // Zero-valued host capabilities represent an older agent or an unknown probe.

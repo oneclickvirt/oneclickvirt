@@ -13,10 +13,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from verify_trigger_release import resolve
 from verify_release_consistency import (
     EXPECTED_SPONSORS,
+    main,
     sha256,
     verify_archive,
     verify_dist,
     verify_online,
+    wait_for_rollout,
     write_manifest,
 )
 
@@ -39,6 +41,44 @@ class ReleaseConsistencyTests(unittest.TestCase):
         self.assertIn('gh release download "$RELEASE_TAG"', workflow)
         self.assertIn('--online-url "$BASE_URL"', workflow)
         self.assertIn('--archive "$RUNNER_TEMP/release/web-dist.zip"', workflow)
+        self.assertEqual(workflow.count("--wait-for-rollout"), 1)
+        automatic = workflow.split("  verify-post-release-beta:")[1].split("  verify-deployment:")[0]
+        self.assertIn("--wait-for-rollout 1800", automatic)
+
+    def test_rollout_waits_for_both_versions_and_recovers_from_restart(self):
+        tag = 'v20261229-172324'
+        old = b'{"serverVersion":"old"}'
+        new = json.dumps({"serverVersion": tag}).encode()
+        server = json.dumps({"data": {"server_version": tag + ' (official)'}}).encode()
+        replies = [b'{"data":{"server_version":"old"}}', old, ValueError("HTTP 503"), server, old, server, new]
+        with patch('verify_release_consistency.fetch', side_effect=replies) as fetch, \
+             patch('verify_release_consistency.time.sleep') as sleep:
+            wait_for_rollout('https://example.invalid/panel', tag, 90)
+        self.assertEqual(sleep.call_count, 3)
+        self.assertEqual(fetch.call_count, len(replies))
+        self.assertEqual({c.args[0] for c in fetch.call_args_list}, {
+            'https://example.invalid/panel/api/v1/public/version',
+            'https://example.invalid/panel/release-manifest.json',
+        })
+
+    def test_old_deployment_fails_after_bounded_wait(self):
+        with patch('verify_release_consistency.fetch', return_value=b'{}'), \
+             patch('verify_release_consistency.time.monotonic', side_effect=[10, 20, 25]), \
+             patch('verify_release_consistency.time.sleep') as sleep:
+            with self.assertRaisesRegex(ValueError, 'rollout .* timed out'):
+                wait_for_rollout('https://example.invalid', 'v20261229-172324', 15)
+        sleep.assert_called_once_with(5)
+
+    def test_rollout_never_retries_or_masks_a_wrong_commit(self):
+        tag = 'v20261229-172324'
+        server = json.dumps({"data": {"server_version": tag}}).encode()
+        manifest = json.dumps({"serverVersion": tag, "commit": "wrong"}).encode()
+        with patch('verify_release_consistency.fetch', side_effect=[server, manifest, b'index', manifest]), \
+             patch('verify_release_consistency.time.sleep') as sleep, patch('sys.stderr') as stderr:
+            self.assertEqual(main(['--online-url', 'https://example.invalid', '--version', tag,
+                                   '--commit', 'expected', '--wait-for-rollout', '60']), 1)
+        self.assertIn('deployed commit', str(stderr.write.call_args_list))
+        sleep.assert_not_called()
 
     def test_agent_release_and_minimum_compatibility_are_distinct(self):
         root = Path(__file__).resolve().parents[2]

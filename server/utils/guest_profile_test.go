@@ -283,3 +283,21 @@ func TestGuestProfileRejectsUnderProvisionedAndroidEmulatorHost(t *testing.T) {
 		t.Fatalf("a qualified host was rejected: %s", reason)
 	}
 }
+
+func TestPVE6MediaRestrictions(t *testing.T) {
+	for _, tc := range []struct {
+		kind, version, url, want string
+	}{
+		{"pve", "6.4-15", "https://example.org/windows%2011.ISO?linux", "TPM"},
+		{"proxmoxve", "pve-manager/6.4-15/abc", "https://example.org/macos/sonoma.iso.7z/download", "OpenCore"},
+		{"proxmox", "6.4-15", "https://example.org/windows_server_2022.iso?Windows_11", ""},
+		{"proxmox", "6.4-15", "https://example.org/Windows11.qcow2", ""},
+		{"proxmox", "7.4-20", "windows_11.iso", ""},
+		{"proxmox", "", "macos.iso", ""},
+		{"incus", "6.4", "macos.iso", ""},
+	} {
+		if got := InstallerUnavailableReason(tc.kind, tc.version, tc.url); (tc.want == "") != (got == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: %q", tc, got)
+		}
+	}
+}

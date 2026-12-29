@@ -2,7 +2,7 @@ package proxmox
 
 import (
 	"context"
-	"net/url"
+	"errors"
 	"path"
 	"strings"
 	"time"
@@ -11,17 +11,7 @@ import (
 	"oneclickvirt/utils"
 )
 
-// Ignore query parameters and fragments. Signed URLs often contain the
-// original referrer or an unrelated OS name in their download token.
-func installerMediaPath(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if u, err := url.Parse(raw); err == nil {
-		raw = u.Path
-	} else {
-		raw = strings.SplitN(strings.SplitN(raw, "?", 2)[0], "#", 2)[0]
-	}
-	return strings.TrimSuffix(strings.ToLower(raw), "/download")
-}
+func installerMediaPath(raw string) string { return utils.InstallerMediaPath(raw) }
 
 func isBlissInstaller(media string) bool {
 	name := path.Base(media)
@@ -45,7 +35,26 @@ type installerHardware struct {
 	nic, flags, bootOrder string
 }
 
-func selectInstallerHardware(raw, storage, macCPU string, legacyVGA, virgl bool) installerHardware {
+// PVE 6.4 supports Q35 and OVMF but its qm schema predates efitype,
+// tpmstate0, the win11 OS hint and import-from on disk arguments.
+type installerOptions struct {
+	legacyVGA, virgl, pve6 bool
+}
+
+func installerTarget(raw, version string) (string, installerOptions, error) {
+	opts := installerOptions{pve6: utils.IsPVE6(version)}
+	if reason := utils.InstallerUnavailableReason("proxmox", version, raw); reason != "" {
+		return "", opts, errors.New(reason)
+	}
+	osType := proxmoxInstallerOSType(raw)
+	if opts.pve6 && osType == "win11" {
+		// Server 2022 can use the previous Windows guest hint.
+		osType = "win10"
+	}
+	return osType, opts, nil
+}
+
+func selectInstallerHardware(raw, storage, macCPU string, opts installerOptions) installerHardware {
 	media := installerMediaPath(raw)
 	switch {
 	case isProxmoxMacOSInstallerImageURL(raw):
@@ -55,13 +64,17 @@ func selectInstallerHardware(raw, storage, macCPU string, legacyVGA, virgl bool)
 		// then prefer the installed bootloader without ejecting the ISO.
 		hw := installerHardware{"virtio", " --vga virtio", "sata0;ide2"}
 		switch {
-		case legacyVGA:
+		case opts.legacyVGA:
 			hw.flags = " --vga std"
 		case isBlissInstaller(media):
-			if virgl {
+			if opts.virgl && !opts.pve6 {
 				hw.flags = " --vga virtio-gl"
 			}
-			hw.flags += " --machine q35 --bios ovmf --efidisk0 " + shellSingleQuote(storage+":1,efitype=4m,pre-enrolled-keys=0")
+			efi := storage + ":1"
+			if !opts.pve6 {
+				efi += ",efitype=4m,pre-enrolled-keys=0"
+			}
+			hw.flags += " --machine q35 --bios ovmf --efidisk0 " + shellSingleQuote(efi)
 		case strings.Contains(media, "android-x86"):
 			hw.flags = " --vga vmware"
 		}

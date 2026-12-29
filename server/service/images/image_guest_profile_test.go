@@ -85,4 +85,25 @@ func TestGetFilteredImagesUsesHostCapabilities(t *testing.T) {
 	if err := db.Raw("SELECT min_memory_mb FROM system_images WHERE id = 3").Scan(&stored).Error; err != nil || stored != 512 {
 		t.Fatalf("filtering must not change stored image limits: %d, %v", stored, err)
 	}
+	for _, sql := range []string{
+		"ALTER TABLE providers ADD COLUMN version TEXT",
+		"INSERT INTO providers VALUES (2,'proxmox','amd64','',16384,false,true,'6.4-15')",
+		"INSERT INTO system_images VALUES (4,NULL,'proxmox','vm','amd64','windows','windows11','https://example.org/windows_11.iso','active',CURRENT_TIMESTAMP,0,0)",
+		"INSERT INTO system_images VALUES (5,NULL,'proxmox','vm','amd64','macos','sonoma','https://example.org/macos/sonoma.iso.7z','active',CURRENT_TIMESTAMP,0,0)",
+		"INSERT INTO system_images VALUES (6,NULL,'proxmox','vm','amd64','android','bliss','https://example.org/Bliss-v16.iso','active',CURRENT_TIMESTAMP,0,0)",
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	filtered, err = service.GetFilteredImages(2, "vm")
+	if err != nil || len(filtered) != 1 || filtered[0].Name != "bliss" {
+		t.Fatalf("PVE 6 installer catalog: %#v, %v", filtered, err)
+	}
+	if err := db.Exec("UPDATE providers SET version='7.4-20' WHERE id=2").Error; err != nil {
+		t.Fatal(err)
+	}
+	if filtered, err = service.GetFilteredImages(2, "vm"); err != nil || len(filtered) != 3 {
+		t.Fatalf("PVE 7 installer catalog: %#v, %v", filtered, err)
+	}
 }

@@ -164,6 +164,31 @@ def fetch(url: str) -> bytes:
     raise ValueError(f"request retry budget exhausted for {url}")
 
 
+def controller_version(base: str) -> str:
+    response = json.loads(fetch(urljoin(base, "api/v1/public/version")))
+    return str(response.get("data", {}).get("server_version", "")).split(" ", 1)[0]
+
+
+def wait_for_rollout(base_url: str, version: str, timeout: int) -> None:
+    """Poll only version markers while Docker builds and the controller restarts."""
+    base = base_url.rstrip("/") + "/"
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            server = controller_version(base)
+            frontend = json.loads(fetch(urljoin(base, "release-manifest.json"))).get("serverVersion")
+            if server == frontend == version:
+                return
+            status = f"controller={server!r}, frontend={frontend!r}"
+        except (OSError, ValueError) as error:
+            status = str(error)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise ValueError(f"rollout of {version} timed out ({status})")
+        print(f"Waiting for {version} ({status})", flush=True)
+        time.sleep(min(30, remaining))
+
+
 def verify_online(base_url: str, expected_version: str | None, expected_commit: str | None = None,
                   expected_manifest: dict | None = None) -> None:
     base = base_url.rstrip("/") + "/"
@@ -219,8 +244,7 @@ def verify_online(base_url: str, expected_version: str | None, expected_commit: 
     with ThreadPoolExecutor(max_workers=6) as workers:
         homepage_text = index_text + "\n" + "\n".join(workers.map(check_asset, assets))
     verify_sponsors(homepage_text, "deployed homepage")
-    version_response = json.loads(fetch(urljoin(base, "api/v1/public/version")))
-    server_version = str(version_response.get("data", {}).get("server_version", "")).split(" ", 1)[0]
+    server_version = controller_version(base)
     if server_version != manifest_data.get("serverVersion"):
         raise ValueError(f"controller version {server_version!r} != frontend version {manifest_data.get('serverVersion')!r}")
 
@@ -234,7 +258,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write-manifest", action="store_true")
     parser.add_argument("--archive", type=Path, help="verify a packaged web-dist.zip")
     parser.add_argument("--online-url")
+    parser.add_argument("--wait-for-rollout", type=int, default=0, metavar="SECONDS",
+                        help="wait for controller and frontend versions before strict online checks")
     args = parser.parse_args(argv)
+    if args.wait_for_rollout < 0 or (args.wait_for_rollout and not (args.online_url and args.version)):
+        parser.error("--wait-for-rollout requires --online-url, --version and a non-negative timeout")
     try:
         if args.online_url:
             expected = None
@@ -242,6 +270,8 @@ def main(argv: list[str] | None = None) -> int:
                 verify_archive(args.archive, args.commit or None, args.version or None, args.source_home)
                 with zipfile.ZipFile(args.archive) as package:
                     expected = json.loads(package.read("release-manifest.json"))
+            if args.wait_for_rollout:
+                wait_for_rollout(args.online_url, args.version, args.wait_for_rollout)
             verify_online(args.online_url, args.version or None, args.commit or None, expected)
             print(f"release consistency verified at {args.online_url}")
             return 0

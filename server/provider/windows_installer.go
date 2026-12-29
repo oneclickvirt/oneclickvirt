@@ -2,16 +2,12 @@ package provider
 
 import (
 	"fmt"
-	"regexp"
-	"strings"
 
 	"oneclickvirt/utils"
 )
 
-var windows11Media = regexp.MustCompile(`(?i)(^|[^a-z0-9])windows[-_ ]?11([^0-9]|$)`)
-
 func IsWindows11Installer(raw string) bool {
-	return windows11Media.MatchString(strings.SplitN(strings.SplitN(raw, "?", 2)[0], "#", 2)[0])
+	return utils.IsWindows11Installer(raw)
 }
 
 // WindowsRepackScript never replaces the source ISO. Separate work directories

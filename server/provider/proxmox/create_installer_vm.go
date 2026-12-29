@@ -42,6 +42,18 @@ func (p *ProxmoxProvider) shouldForceSSHForInstaller(ctx context.Context, config
 }
 
 func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, config provider.InstanceConfig, imageURL string, useCDN bool, updateProgress func(int, string)) error {
+	version := p.GetVersion()
+	if version == "" || version == "unknown" {
+		// A reverse-agent connection can still be finishing its initial probe.
+		// Retry on this transport before downloading version-sensitive media.
+		if err := p.getProxmoxVersion(); err == nil {
+			version = p.GetVersion()
+		}
+	}
+	ostype, options, err := installerTarget(imageURL, version)
+	if err != nil {
+		return err
+	}
 	macOSInstaller := isProxmoxMacOSInstallerImageURL(imageURL)
 	updateProgress(20, "获取系统架构和KVM支持...")
 	systemArchOutput, err := p.sshClient.Execute("uname -m")
@@ -60,7 +72,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	if macOSInstaller && !kvmAvailableNow {
 		return fmt.Errorf("在 Proxmox 上安装 macOS 需要可读写的 /dev/kvm，当前宿主不支持硬件虚拟化")
 	}
-	if proxmoxInstallerOSType(imageURL) == "l26" && !kvmAvailableNow {
+	if ostype == "l26" && !kvmAvailableNow {
 		return fmt.Errorf("Android-x86 / Bliss OS 安装需要可读写的 /dev/kvm")
 	}
 	p.kvmUnavailable = !kvmAvailableNow
@@ -99,16 +111,15 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 
 	// Old Android-x86 guests can repeatedly restart SurfaceFlinger with a
 	// VirtIO GPU under nested KVM. Preserve the installer and all boot choices.
-	legacyVGA := false
 	if compat, ok := androidInstallerVideo(imageURL); ok {
 		if result, probeErr := p.sshClient.ExecuteWithTimeout("if grep -qw hypervisor /proc/cpuinfo || systemd-detect-virt --quiet --vm 2>/dev/null; then echo nested; fi", 10*time.Second); probeErr == nil && strings.TrimSpace(result) == "nested" {
-			legacyVGA = true
+			options.legacyVGA = true
 			remaining, err := proxmoxInstallerStepTimeout(imageImportDeadline, 5*time.Minute, false)
 			if err != nil {
 				return err
 			}
 			updateProgress(35, "准备 Android-x86 标准显卡兼容启动菜单...")
-			name := "ocv-live-" + compat.digest[:16] + "-v1.iso"
+			name := "ocv-live-" + compat.digest[:16] + "-v2.iso"
 			script := compat.prepareMenu(isoPath, "/var/lib/vz/template/iso/"+name)
 			output, menuErr := p.sshClient.ExecuteViaTempScript(script, nil, remaining)
 			if menuErr == nil && strings.TrimSpace(output) == "ready" {
@@ -147,13 +158,12 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		storage = "local"
 	}
 
-	ostype := proxmoxInstallerOSType(imageURL)
 	networkConfig := p.parseNetworkConfigFromInstanceConfig(config)
 	if err := p.preflightIPv6Create(ctx, config, networkConfig.NetworkType); err != nil {
 		return err
 	}
-	virgl := ostype == "l26" && isBlissInstaller(installerMediaPath(imageURL)) && p.canUseBlissGL(ctx)
-	hardware := selectInstallerHardware(imageURL, storage, macOSCPUArgs, legacyVGA, virgl)
+	options.virgl = !options.pve6 && ostype == "l26" && isBlissInstaller(installerMediaPath(imageURL)) && p.canUseBlissGL(ctx)
+	hardware := selectInstallerHardware(imageURL, storage, macOSCPUArgs, options)
 	net0Config := fmt.Sprintf("%s,bridge=%s,firewall=0", hardware.nic, p.getBridgeName("nat"))
 	cpuOption := fmt.Sprintf("--cpu %s", shellSingleQuote(cpuType))
 	if macOSInstaller {
@@ -271,8 +281,9 @@ func androidInstallerVideo(imageURL string) (androidVideoMode, bool) {
 	return androidVideoMode{}, false
 }
 
-// Only the new live entry uses software rendering and boots a single CPU.
-// The VM's allocated resources and the upstream installation path stay intact.
+// Keep Live first. The optional disk installer still requires the upstream
+// final confirmation before partitioning. Passing vga=... to that installer
+// directly produces a GRUB path like /android-9.0-r2/kernel0x343.
 // xorriso is optional. Never install host packages or modify the original ISO.
 func (v androidVideoMode) prepareMenu(source, dest string) string {
 	return "set -eu\nsrc=" + shellSingleQuote(source) + "\ndst=" + shellSingleQuote(dest) + "\nexpected=" + shellSingleQuote(v.digest) + "\nmode=" + shellSingleQuote(v.mode) + `
@@ -287,14 +298,39 @@ work=$(mktemp -d "${dst}.build.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 xorriso -osirrox on -indev "$src" -extract /isolinux/isolinux.cfg "$work/in" >"$work/log" 2>&1
 grep -qx 'label livem' "$work/in"
+grep -qx 'label auto_install' "$work/in"
+set --
+if [ "$mode" = 0x343 ]; then
+  # Pie hardcodes 16-bit colour for VESA=1. Change only that assignment in
+  # the pinned newc archive, without unpacking its device nodes or executing
+  # guest code on the host. Preserve file sizes and alignment.
+  xorriso -osirrox on -indev "$src" -extract /install.img "$work/stock.gz" >"$work/log" 2>&1
+  python3 -IS - "$work/stock.gz" "$work/install.img" <<'PY'
+import gzip, sys
+with gzip.open(sys.argv[1], "rb") as src:
+    data = src.read()
+old = b'[ -n "$VESA" ] && vga=" vga=788 modeset=0"'
+new = b'[ -n "$VESA" ] && vga=" vga=0x343"'
+if not data.startswith(b"070701") or data.count(old) != 1:
+    raise SystemExit("unexpected Android-x86 installer layout")
+with gzip.GzipFile(sys.argv[2], "wb", mtime=0) as dest:
+    dest.write(data.replace(old, new.ljust(len(old))))
+PY
+  set -- -map "$work/install.img" /install.img
+fi
 awk -v mode="$mode" '/^label livem$/ {
   print "label ocvvesa"
   print "    menu label Live CD - Compatibility graphics (VESA)"
   print "    kernel /kernel"
   print "    append initrd=/initrd.img root=/dev/ram0 quiet SRC= DATA= nomodeset vga=" mode " xforcevesa HWACCEL=0 maxcpus=1"
   print ""
+  print "label ocvinstall"
+  print "    menu label Install (VESA) - Erase disk after confirmation"
+  print "    kernel /kernel"
+  print "    append initrd=/initrd.img root=/dev/ram0 AUTO_INSTALL=0 VESA=1 nomodeset xforcevesa HWACCEL=0 maxcpus=1"
+  print ""
 } { print }' "$work/in" >"$work/new"
-xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/new" /isolinux/isolinux.cfg -boot_image any replay >"$work/log" 2>&1
+xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/new" /isolinux/isolinux.cfg "$@" -boot_image any replay >"$work/log" 2>&1
 test -s "$work/live.iso"
 sha256sum < "$work/live.iso" > "$work/digest"
 mv -f -- "$work/live.iso" "$dst"

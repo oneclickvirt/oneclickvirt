@@ -404,6 +404,9 @@ func (s *TaskService) resetTask_Prepare(ctx context.Context, task *adminModel.Ta
 		resetCtx.SystemImage = image
 
 		// Check the replacement before removing a working guest.
+		if reason := utils.InstallerUnavailableReason(resetCtx.Provider.Type, resetCtx.Provider.Version, image.URL); reason != "" {
+			return errors.New(reason)
+		}
 		if profile, ok := utils.GuestProfileForImage(image.OSType, image.InstanceType, image.Name, image.URL); ok {
 			var caps utils.HostCapabilities
 			if raw := resetCtx.Provider.Capabilities; raw != "" && json.Unmarshal([]byte(raw), &caps) != nil {

@@ -1,7 +1,11 @@
 package proxmox
 
 import (
+	"crypto/sha256"
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,7 +40,7 @@ func TestMacOSInstallerBootOrderAndMachine(t *testing.T) {
 			t.Fatalf("missing %s in %s", part, flags)
 		}
 	}
-	if selectInstallerHardware("macos.iso", "local", "", false, false).bootOrder != "sata1;sata0;sata2" || selectInstallerHardware("windows.iso", "local", "", false, false).bootOrder != "sata0;ide2" {
+	if selectInstallerHardware("macos.iso", "local", "", installerOptions{}).bootOrder != "sata1;sata0;sata2" || selectInstallerHardware("windows.iso", "local", "", installerOptions{}).bootOrder != "sata0;ide2" {
 		t.Fatal("wrong firmware boot order")
 	}
 	media, err := macOSInstallerMediaCommand(101, "local-lvm", "/var/lib/vz/template/iso/sonoma.iso")
@@ -108,6 +112,105 @@ func TestAndroidVideoCompatibilityIsMediaSpecific(t *testing.T) {
 	}
 }
 
+func TestAndroidCompatibilityMenuPreservesConfirmationAndBootPath(t *testing.T) {
+	for _, dependency := range []string{"python3", "gzip", "sha256sum", "awk"} {
+		if _, err := exec.LookPath(dependency); err != nil {
+			t.Skipf("%s unavailable", dependency)
+		}
+	}
+	// Exercise the actual menu transformation and pin check without needing
+	// a multi-gigabyte ISO, privileged mounts or guest executables in CI.
+	const fakeISO = `#!/bin/sh
+set -eu
+case "$*" in
+  *"-extract /isolinux/isolinux.cfg"*) printf 'label livem\nlabel install\nlabel auto_install\n' > "$7";;
+  *"-extract /install.img"*) printf '070701\n%s\nend' "$ASSIGNMENT" | gzip > "$7";;
+  *"-outdev "*)
+    cat "$6" > "$4"
+    if [ "$8" = -map ]; then gzip -dc "$9" >> "$4"; fi;;
+  *) exit 1;;
+esac
+`
+	const assignment = `[ -n "$VESA" ] && vga=" vga=788 modeset=0"`
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("ASSIGNMENT", assignment)
+	if err := os.WriteFile(filepath.Join(dir, "xorriso"), []byte(fakeISO), 0755); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "original 'disk.iso")
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(src, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pinned")
+	for _, mode := range []string{"788", "0x343"} {
+		dst := filepath.Join(dir, mode+".iso")
+		v := androidVideoMode{fmt.Sprintf("%x", sha256.Sum256([]byte("pinned"))), mode}
+		run := func() ([]byte, error) { return exec.Command("sh", "-c", v.prepareMenu(src, dst)).CombinedOutput() }
+		if out, err := run(); err != nil || strings.TrimSpace(string(out)) != "ready" {
+			t.Fatalf("menu %s: %s %v", mode, out, err)
+		}
+		b, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		menu := string(b)
+		live, rest, found := strings.Cut(menu, "label ocvinstall")
+		install, _, original := strings.Cut(rest, "label livem\nlabel install\nlabel auto_install")
+		if !found || !original || !strings.HasPrefix(live, "label ocvvesa") || strings.Contains(live, "AUTO_INSTALL") ||
+			!strings.Contains(live, "vga="+mode) || !strings.Contains(install, "AUTO_INSTALL=0 VESA=1") ||
+			strings.Contains(install, "vga=") || strings.Contains(menu, "AUTO_INSTALL=force") {
+			t.Fatal(menu)
+		}
+		if (mode == "0x343") != strings.Contains(menu, `vga=" vga=0x343"`) || strings.Contains(menu, assignment) {
+			t.Fatal(menu)
+		}
+		write("not pinned")
+		if out, err := run(); err != nil || len(out) != 0 {
+			t.Fatal("stale cache selected for different media", string(out), err)
+		}
+		write("pinned")
+		if mode == "0x343" {
+			t.Setenv("ASSIGNMENT", "unknown")
+			if err := os.WriteFile(dst, []byte("damaged"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := run(); err == nil || !strings.Contains(string(out), "unexpected Android-x86") {
+				t.Fatal("unexpected layout accepted", string(out), err)
+			}
+		}
+	}
+}
+
+func TestInstallerTargetByPVEVersion(t *testing.T) {
+	for _, version := range []string{"6.4-15", "7.4-20", "8.4.21", "9.3.1", "unknown"} {
+		legacy := version == "6.4-15"
+		for _, img := range []string{"windows_11.iso", "macos.iso.7z"} {
+			if _, _, err := installerTarget(img, version); (err != nil) != legacy {
+				t.Fatalf("%s %s: %v", version, img, err)
+			}
+		}
+		osType, _, err := installerTarget("windows_server_2022.iso", version)
+		if err != nil || (osType == "win10") != legacy {
+			t.Fatalf("%s: %s %v", version, osType, err)
+		}
+		const media = "Bliss-v16.9.7.iso"
+		osType, opts, err := installerTarget(media, version)
+		if err != nil || osType != "l26" || opts.pve6 != legacy {
+			t.Fatalf("%s: %s %+v %v", version, osType, opts, err)
+		}
+		opts.virgl = true
+		flags := selectInstallerHardware(media, "local", "", opts).flags
+		if !strings.Contains(flags, "--bios ovmf") || strings.Contains(flags, "efitype=") == legacy ||
+			strings.Contains(flags, "virtio-gl") == legacy || (legacy && !strings.Contains(flags, "--efidisk0 'local:1'")) {
+			t.Fatal(version, flags)
+		}
+	}
+}
+
 func TestInstallerMediaHardware(t *testing.T) {
 	for _, tc := range []struct {
 		name, url          string
@@ -124,7 +227,7 @@ func TestInstallerMediaHardware(t *testing.T) {
 		{"stock installer", "https://example.org/debian.iso?token=macos&from=blissos", false, false, "other", "e1000", "ide2;sata0", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			hw := selectInstallerHardware(tc.url, "local-lvm", "", tc.legacy, tc.gl)
+			hw := selectInstallerHardware(tc.url, "local-lvm", "", installerOptions{legacyVGA: tc.legacy, virgl: tc.gl})
 			if !isProxmoxInstallerImageURL(tc.url) || proxmoxInstallerOSType(tc.url) != tc.ostype || hw.nic != tc.nic || hw.bootOrder != tc.order || (tc.flags == nil && hw.flags != "") {
 				t.Fatalf("unexpected installer hardware: %+v", hw)
 			}

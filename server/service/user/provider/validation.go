@@ -33,6 +33,9 @@ func (s *Service) validateProviderImageCompatibility(provider *providerModel.Pro
 		return fmt.Errorf("所选镜像不支持Provider类型 %s，支持的类型: %s", provider.Type, image.ProviderType)
 	}
 
+	if reason := utils.InstallerUnavailableReason(provider.Type, provider.Version, image.URL); reason != "" {
+		return errors.New(reason)
+	}
 	var caps utils.HostCapabilities
 	if provider.Capabilities != "" {
 		if err := json.Unmarshal([]byte(provider.Capabilities), &caps); err != nil {

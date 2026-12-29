@@ -85,7 +85,6 @@ func (s *Service) CheckProviderHealthWithOptionsContext(ctx context.Context, pro
 		if generalStatus == "" {
 			generalStatus = "partial"
 		}
-		var agentHostName, agentVersion string
 
 		if ok && conn != nil {
 			// Agent 节点健康仅以反向 WebSocket 在线为准，不复用 SSH 风格命令探测。
@@ -137,11 +136,15 @@ func (s *Service) CheckProviderHealthWithOptionsContext(ctx context.Context, pro
 			"status":       generalStatus,
 			"updated_at":   now,
 		}
-		if agentHostName != "" {
-			updates["host_name"] = agentHostName
-		}
-		if agentVersion != "" {
-			updates["version"] = agentVersion
+		// The PVE adapter collects pveversion asynchronously on connection.
+		// Keep the platform version separate from agent_version, even when
+		// the agent supplied a fresh capabilities frame.
+		if ok && conn != nil && utils.NormalizeSystemImageProviderType(localProviderType) == "proxmox" {
+			if prov, found := provider2.GetProviderService().GetProviderByID(localProviderID); found && prov != nil {
+				if v := prov.GetVersion(); v != "" && v != "unknown" && v != provider.Version {
+					updates["version"] = v
+				}
+			}
 		}
 		if dbErr := global.GetDB().WithContext(ctx).Model(&providerModel.Provider{}).Where("id = ? AND status <> ?", localProviderID, "deleting").Updates(updates).Error; dbErr != nil {
 			return fmt.Errorf("保存Agent Provider状态失败: %w", dbErr)

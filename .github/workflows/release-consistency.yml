@@ -59,14 +59,16 @@ jobs:
       (github.event.workflow_run.event == 'push' ||
        github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # Docker images are built in parallel with this job. Leave a bounded
+    # rollout window before checking the deployed assets.
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/heads/main
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Download the triggering release source metadata
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -96,6 +98,7 @@ jobs:
           git show "$commit:web/src/view/home/index.vue" > "$RUNNER_TEMP/release-home.vue"
           python3 scripts/verify_release_consistency.py \
             --online-url "$BASE_URL" \
+            --wait-for-rollout 1800 \
             --version "$RELEASE_TAG" \
             --commit "$RELEASE_COMMIT" \
             --archive "$RUNNER_TEMP/release/web-dist.zip" \
