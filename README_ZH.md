@@ -486,30 +486,78 @@ go run main.go
 
 ## 演示截图
 
-**未登录首页**
+<details>
+<summary>展开平台页面截图</summary>
 
-![](./.back/1.png)
+| 页面 | 截图 |
+| --- | --- |
+| 未登录首页 | ![未登录首页](./.back/1.png) |
+| 赞助方 | ![赞助方](./.back/2.png) |
+| 移动端首页 | ![移动端首页](./.back/3.png) |
+| 管理员仪表盘 | ![管理员仪表盘](./.back/4.png) |
+| 节点管理 | ![节点管理](./.back/5.png) |
+| 用户仪表盘 | ![用户仪表盘](./.back/6.png) |
+| 用户实例 | ![用户实例](./.back/7.png) |
 
-**赞助方**
+</details>
 
-![](./.back/2.png)
+<details>
+<summary>展开系统示例与实测范围</summary>
 
-**移动端首页**
+以下是浏览器中可见的测试阶段截图。看到安装器或恢复界面不代表系统已经安装完成。
 
-![](./.back/3.png)
+可从仪表盘进入实例控制台，具体入口按 Provider 与客体类型提供。图形系统在支持时使用 VNC/noVNC 或 SPICE。Android 和 iDroid 使用内嵌网页控制台。受支持的纯命令行 Linux 客体可使用 WebSSH。
 
-**管理员仪表盘**
+<details>
+<summary>Windows</summary>
 
-![](./.back/4.png)
+Windows 安装器进入文件复制阶段。此图记录的是安装过程，没有展示已完成安装的桌面。
 
-**节点管理**
+![Windows 安装器文件复制阶段](./.back/system-demos/windows-installer.webp)
 
-![](./.back/5.png)
+</details>
 
-**用户仪表盘**
+<details>
+<summary>macOS</summary>
 
-![](./.back/6.png)
+Sonoma 已进入恢复环境和安装器选盘界面，尚未验证安装完成或正常进入桌面。
 
-**用户实例**
+![macOS Sonoma 恢复环境](./.back/system-demos/macos-sonoma-recovery.webp)
 
-![](./.back/7.png)
+![macOS Sonoma 安装器目标磁盘选择](./.back/system-demos/macos-target-volume.webp)
+
+</details>
+
+<details>
+<summary>Android</summary>
+
+ReDroid 截图展示客体主屏幕和内嵌网页控制台。记录中的 AMD64 测试批次有 8 个版本通过启动及查看器检查，该批测试早于当前全屏遮挡就绪检查。Android 16 因该宿主缺少所需的 ashmem 兼容能力而未启动。
+
+![ReDroid 客体主屏幕](./.back/system-demos/redroid-home.webp)
+
+![ReDroid 内嵌网页控制台](./.back/system-demos/redroid-web-console.png)
+
+Android-x86 图片仅展示 ISO 启动菜单。记录中的 QEMU 测试没有让 BlissOS 或 Android-x86 安装达到已确认可操作的桌面。
+
+![Android-x86 9.0-r2 ISO 启动菜单](./.back/system-demos/android-x86-install-menu.webp)
+
+Android Emulator 的 Play Store 12 测试进入了应用列表和设置页面。冷启动时测试人员曾在系统无响应提示中选择“等待”，因此这不能证明冷启动可以完全无人值守完成。
+
+![Android Emulator 应用列表](./.back/system-demos/android-emulator-app-list.webp)
+
+![Android Emulator 设置页面](./.back/system-demos/android-emulator-settings.webp)
+
+</details>
+
+<details>
+<summary>iOS / iDroid</summary>
+
+以下截图来自此前的 ARM64 iDroid 测试，展示客体主屏幕和浏览器查看器。它们不代表当前 LightNode 测试会话中卡住的 Android 客体，也不是最新固件的重新测试结果。
+
+![iDroid 浏览器查看器中的主屏幕](./.back/system-demos/idroid-home.webp)
+
+![iDroid 网页控制台](./.back/system-demos/idroid-web-console.jpg)
+
+</details>
+
+</details>

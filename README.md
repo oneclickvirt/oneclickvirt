@@ -487,30 +487,78 @@ Thanks to the following groups and individuals for sponsoring OneClickVirt:
 
 ## Demo Screenshots
 
-**Public homepage**
+<details>
+<summary>Expand the platform screenshots</summary>
 
-![](./.back/1.png)
+| Page | Screenshot |
+| --- | --- |
+| Public homepage | ![Public homepage](./.back/1.png) |
+| Sponsors | ![Sponsor section](./.back/2.png) |
+| Mobile homepage | ![Mobile homepage](./.back/3.png) |
+| Admin dashboard | ![Admin dashboard](./.back/4.png) |
+| Provider management | ![Provider management](./.back/5.png) |
+| User dashboard | ![User dashboard](./.back/6.png) |
+| User instances | ![User instances](./.back/7.png) |
 
-**Sponsors**
+</details>
 
-![](./.back/2.png)
+<details>
+<summary>Expand the guest-system examples and test scope</summary>
 
-**Mobile homepage**
+These browser-visible screenshots document specific test stages. An installer or recovery screen does not mean that installation completed.
 
-![](./.back/3.png)
+Open an instance from the dashboard and use the console exposed for its guest and provider. Graphical guests use VNC/noVNC or SPICE where available. Android and iDroid use their embedded Web Consoles. Supported command-line Linux guests can be reached with WebSSH.
 
-**Admin dashboard**
+<details>
+<summary>Windows</summary>
 
-![](./.back/4.png)
+Windows Setup reached the file-copy stage. The captured frame is from installation and does not show a completed desktop.
 
-**Provider management**
+![Windows Setup file-copy stage](./.back/system-demos/windows-installer.webp)
 
-![](./.back/5.png)
+</details>
 
-**User dashboard**
+<details>
+<summary>macOS</summary>
 
-![](./.back/6.png)
+Sonoma reached Recovery and the installer disk-selection screen. Installation and a normal desktop were not verified.
 
-**User instances**
+![macOS Sonoma Recovery](./.back/system-demos/macos-sonoma-recovery.webp)
 
-![](./.back/7.png)
+![macOS Sonoma installer disk selection](./.back/system-demos/macos-target-volume.webp)
+
+</details>
+
+<details>
+<summary>Android</summary>
+
+ReDroid screenshots show a guest home screen and the embedded Web Console. The recorded AMD64 test batch passed the startup and viewer checks for eight versions. That batch predates the current fullscreen-overlay readiness check. Android 16 did not start on that host because its ashmem compatibility requirement was unavailable.
+
+![ReDroid guest home screen](./.back/system-demos/redroid-home.webp)
+
+![ReDroid embedded Web Console](./.back/system-demos/redroid-web-console.png)
+
+The Android-x86 image shows the ISO boot menu only. BlissOS and Android-x86 installations did not reach a verified, usable desktop in the recorded QEMU tests.
+
+![Android-x86 9.0-r2 ISO boot menu](./.back/system-demos/android-x86-install-menu.webp)
+
+Android Emulator reached the app list and Settings in a Play Store 12 test. A person selected “Wait” on a system-not-responding prompt during cold boot, so this is not evidence of unattended cold-start success.
+
+![Android Emulator app list](./.back/system-demos/android-emulator-app-list.webp)
+
+![Android Emulator Settings](./.back/system-demos/android-emulator-settings.webp)
+
+</details>
+
+<details>
+<summary>iOS / iDroid</summary>
+
+These screenshots are from an earlier ARM64 iDroid test and show the guest home screen and browser viewer. They do not represent the currently stuck Android guest in the LightNode test session or a fresh retest of the latest firmware.
+
+![iDroid home screen in the browser viewer](./.back/system-demos/idroid-home.webp)
+
+![iDroid Web Console](./.back/system-demos/idroid-web-console.jpg)
+
+</details>
+
+</details>
