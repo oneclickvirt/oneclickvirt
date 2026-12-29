@@ -1194,6 +1194,20 @@ mod lifecycle_tests {
                 .await
                 .unwrap();
         }
+        // Keep the requests queued during startup, but measure session
+        // progress only after the agent sends its initial info frame. The
+        // optional Docker disk probe alone can spend three seconds here.
+        let initial = tokio::time::timeout(Duration::from_secs(10), control.next())
+            .await
+            .expect("agent did not complete capability discovery")
+            .expect("connection closed before info")
+            .expect("failed to receive initial info");
+        let Message::Text(initial) = initial else {
+            panic!("expected an initial text frame");
+        };
+        let info: serde_json::Value = serde_json::from_str(&initial).unwrap();
+        assert_eq!(info["type"], "info");
+        assert!(info["payload"]["capabilities"].is_object());
         let observed = tokio::time::timeout(Duration::from_secs(3), async {
             let (mut a_closed, mut b_alive, mut command_alive) = (false, false, false);
             while let Some(Ok(Message::Text(text))) = control.next().await {
@@ -1225,6 +1239,6 @@ mod lifecycle_tests {
             .unwrap()
             .unwrap()
             .unwrap();
-        observed.unwrap();
+        observed.expect("independent work did not complete after info");
     }
 }
