@@ -178,6 +178,13 @@ func TestDockurrViewerFailsClosed(t *testing.T) {
 }
 
 func TestAndroidProbeBoundsContainerProcesses(t *testing.T) {
+	// BusyBox timeout does not kill a shell's descendants. Each ADB
+	// invocation must have its own timeout, including during bootstrap.
+	if strings.Count(redroidViewerEntrypoint(0), "timeout -k 1 4 adb ") != 2 ||
+		!strings.Contains(redroidConsole.script, "timeout -k 1 4 adb ") ||
+		!strings.Contains(redroidConsole.script, "exec node ") {
+		t.Fatal("ReDroid probes must not leave unbounded child processes")
+	}
 	synctest.Test(t, func(t *testing.T) {
 		for _, probe := range []runtimeConsoleProbe{redroidConsole, emulatorConsole, idroidConsole, dockurrConsole} {
 			client := &consoleSequence{signals: []string{"guest-stopped"}}

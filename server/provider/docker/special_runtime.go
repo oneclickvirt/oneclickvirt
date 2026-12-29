@@ -690,8 +690,8 @@ func redroidViewerEntrypoint(override int) string {
 	// outside the timeout so it can stay connected after a successful boot.
 	budget := utils.ResolveImageLifecycleTimeout(override, 3*time.Minute)
 	const waitForADB = `while :; do
-  adb connect 127.0.0.1:5555 >/dev/null 2>&1
-  if adb -s 127.0.0.1:5555 get-state 2>/dev/null | grep -qx device; then
+  timeout -k 1 4 adb connect 127.0.0.1:5555 >/dev/null 2>&1
+  if state=$(timeout -k 1 4 adb -s 127.0.0.1:5555 get-state 2>/dev/null) && [ "$state" = device ]; then
     exit 0
   fi
   sleep 2

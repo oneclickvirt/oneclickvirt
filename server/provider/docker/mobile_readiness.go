@@ -19,12 +19,14 @@ func viewerReady(output string) bool { return output == "viewer-ready" }
 
 // The viewer and ReDroid share a network namespace. Check the actual guest
 // framework and HTTP listener, not merely a running npm/ADB bootstrap process.
+// The Alpine viewer uses BusyBox timeout, which only signals its direct
+// child. Put a separate deadline on adb so a stuck child cannot outlive sh.
 var redroidConsole = runtimeConsoleProbe{
 	label:    "ReDroid Web Console",
 	boundADB: true,
-	script: `boot=$(adb -s 127.0.0.1:5555 shell getprop sys.boot_completed | tr -d '\r')
-[ "$boot" = 1 ] || { echo "Android boot: $boot"; exit 1; }
-node -e 'const req = require("http").get("http://127.0.0.1:8000/", res => {
+	script: `boot=$(timeout -k 1 4 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed) || exit 1
+[ "$(printf '%s' "$boot" | tr -d '\r')" = 1 ] || { echo "Android boot: $boot"; exit 1; }
+exec node -e 'const req = require("http").get("http://127.0.0.1:8000/", res => {
   res.resume()
   if (res.statusCode === 200) console.log("viewer-ready")
   else process.exitCode = 1
