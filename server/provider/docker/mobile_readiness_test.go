@@ -20,10 +20,13 @@ import (
 
 type consoleSequence struct {
 	utils.ShellExecutor
-	signals    []string
-	calls      int
-	command    string
-	reconnects []string
+	signals        []string
+	calls          int
+	command        string
+	reconnects     []string
+	firmwareStarts int
+	firmwareCmds   []string
+	firmwareResume bool
 }
 
 func TestEmulatorWindowProbe(t *testing.T) {
@@ -60,6 +63,14 @@ wget() { return 0; }
 }
 
 func (c *consoleSequence) ExecuteWithTimeout(command string, _ time.Duration) (string, error) {
+	if strings.Contains(command, "logs --since") {
+		c.firmwareStarts++
+		c.firmwareCmds = append(c.firmwareCmds, command)
+		if c.firmwareResume {
+			return "resumed", nil
+		}
+		return "not-resumable", nil
+	}
 	if strings.Contains(command, "reconnect offline") {
 		c.reconnects = append(c.reconnects, command)
 		return "viewer-ready", nil // should never count towards the two required samples
@@ -67,6 +78,59 @@ func (c *consoleSequence) ExecuteWithTimeout(command string, _ time.Duration) (s
 	c.command = command
 	c.calls++
 	return c.signals[min(c.calls, len(c.signals))-1], nil
+}
+
+func TestFirmwareResumeCommandIsBoundToInterruptedContainer(t *testing.T) {
+	const containerID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	command := firmwareResumeCommand("docker", containerID)
+	for _, part := range []string{
+		"docker inspect",
+		"{{.State.Status}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.StartedAt}}",
+		"docker logs --since",
+		"--tail 200",
+		"[fetch]",
+		"grep -Eiq",
+		"docker start",
+		containerID,
+	} {
+		if !strings.Contains(command, part) {
+			t.Fatalf("resume command is missing %q", part)
+		}
+	}
+	if strings.Contains(command, "tail -n 8") {
+		t.Fatalf("transient download errors must be checked across the retained log window: %s", command)
+	}
+	if strings.Contains(command, "rm -f") || strings.Contains(command, "volume rm") {
+		t.Fatalf("resume command must preserve resumable firmware: %s", command)
+	}
+	if !strings.Contains(firmwareResumeCommand("docker", "unsafe; id"), "id='unsafe; id'") {
+		t.Fatal("untrusted identifiers must be shell-quoted")
+	}
+}
+
+func TestIDroidRetriesOnlyOneKnownFirmwareDownloadFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		probe := idroidConsole
+		probe.retryFirmwareByID = id
+		client := &consoleSequence{signals: []string{"guest-stopped", "viewer-ready", "viewer-ready"}, firmwareResume: true}
+		if err := waitRuntimeConsole(context.Background(), client, "docker", "guest", 28080, probe, time.Minute); err != nil {
+			t.Fatal(err)
+		}
+		if client.firmwareStarts != 1 || client.calls != 3 || len(client.firmwareCmds) != 1 ||
+			!strings.Contains(client.firmwareCmds[0], "docker logs --since") || !strings.Contains(client.firmwareCmds[0], id) {
+			t.Fatalf("firmware recovery used %d retries across %d probes, recovery commands %#v", client.firmwareStarts, client.calls, client.firmwareCmds)
+		}
+	})
+
+	synctest.Test(t, func(t *testing.T) {
+		probe := idroidConsole
+		probe.retryFirmwareByID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+		client := &consoleSequence{signals: []string{"guest-stopped"}}
+		if err := waitRuntimeConsole(context.Background(), client, "docker", "guest", 28081, probe, time.Minute); err == nil || client.firmwareStarts != 1 {
+			t.Fatalf("a completed or corrupt download must fail after one bounded check: starts=%d err=%v", client.firmwareStarts, err)
+		}
+	})
 }
 
 func TestMobileConsoleReadinessLifecycle(t *testing.T) {

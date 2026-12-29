@@ -899,7 +899,16 @@ func (d *DockerProvider) createDockerIOSRuntime(ctx context.Context, config prov
 		return fmt.Errorf("创建 iDroid 实例失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
 	updateProgress(88, "等待 iDroid 固件初始化和浏览器画面就绪...")
-	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, idroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+	probe := idroidConsole
+	// docker run -d prints the immutable ID last. Unknown runtime output
+	// disables automatic recovery rather than falling back to a name.
+	if fields := strings.Fields(output); len(fields) > 0 {
+		id := fields[len(fields)-1]
+		if len(id) == 64 && strings.Trim(id, "0123456789abcdef") == "" {
+			probe.retryFirmwareByID = id
+		}
+	}
+	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, probe, dockerSpecialGuestBootTimeout(config)); err != nil {
 		return err
 	}
 	// Enable recovery only after first boot. A failed firmware download

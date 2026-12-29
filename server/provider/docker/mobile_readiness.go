@@ -12,6 +12,7 @@ import (
 type runtimeConsoleProbe struct {
 	label, execUser, script string
 	reconnectOffline        string
+	retryFirmwareByID       string
 	boundADB                bool
 	ready                   func(string) bool
 }
@@ -121,6 +122,21 @@ func androidWindowReady(output string, requireLauncher bool) bool {
 // iDroid only increments frames when the display changes. Its Web Panel
 // already uses Pillow. Decode the current JPEG in the container so a static
 // desktop works and neither screenshots nor firmware cross the SSH channel.
+// Only a failed, interrupted fetch is resumable. Reuse the original
+// container ID, never a potentially recycled name or an old log entry.
+func firmwareResumeCommand(cli, id string) string {
+	return fmt.Sprintf(`set -eu
+id=%s
+state=$(%s inspect -f '{{.State.Status}} {{.State.OOMKilled}} {{.State.ExitCode}} {{.State.StartedAt}}' "$id")
+set -- $state
+[ "$1" = exited ] && [ "$2" = false ] && [ "$3" = 1 ] || exit 1
+log=$(%s logs --since "$4" --tail 200 "$id" 2>&1)
+printf '%%s\n' "$log" | grep -Fq '[fetch]' || exit 1
+printf '%%s\n' "$log" | grep -Eiq 'timed? out|IncompleteRead|connection (reset|aborted)|temporary failure in name resolution|HTTP Error (429|50[0234])' || exit 1
+%s start "$id" >/dev/null
+echo resumed`, shellSingleQuote(id), cli, cli, cli)
+}
+
 var idroidConsole = runtimeConsoleProbe{
 	label: "iDroid Web Console",
 	script: `python3 -c '
@@ -200,6 +216,7 @@ esac
 	last := ""
 	previousOK := false
 	var offlineSince time.Time
+	firmwareRetries := 0
 	retryDelays := []time.Duration{2 * time.Minute, 6 * time.Minute}
 	for ctx.Err() == nil {
 		output, err := utils.ExecuteShellCommandTimeoutContext(ctx, client, command, 16*time.Second)
@@ -211,6 +228,17 @@ esac
 			return fmt.Errorf("%s 入口检查需要宿主机有 curl 或 python3", probe.label)
 		}
 		if err == nil && last == "guest-stopped" {
+			if id := probe.retryFirmwareByID; id != "" && firmwareRetries < 2 {
+				if err := utils.SleepContext(ctx, time.Duration(5<<firmwareRetries)*time.Second); err != nil {
+					return err
+				}
+				started, startErr := utils.ExecuteShellCommandTimeoutContext(ctx, client, firmwareResumeCommand(cli, id), 20*time.Second)
+				if startErr == nil && strings.TrimSpace(started) == "resumed" {
+					firmwareRetries++
+					previousOK = false
+					continue
+				}
+			}
 			return fmt.Errorf("%s 就绪前容器已退出", probe.label)
 		}
 		// A slow first boot may leave ADB offline after noVNC is already
