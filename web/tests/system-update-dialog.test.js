@@ -33,7 +33,7 @@ function setup(overrides = {}) {
     getUpdateInfo: async () => ({ data: {} }), getRollbackVersions: async () => ({ data: {} }),
     ...overrides
   }
-  vm.runInNewContext(source + '\nglobalThis.api = { loadInfo, startPolling, stopPolling, invalidateDialog, submitUpdate, submitRollback, submitRestart, selectedUpdateVersion, selectedRollback, info, loading, actionLoading, operation, reconnecting }', scope)
+  vm.runInNewContext(source + '\nglobalThis.api = { loadInfo, startPolling, stopPolling, invalidateDialog, submitUpdate, submitRollback, submitRestart, resolvedCommand, selectedUpdateVersion, selectedRollback, info, loading, actionLoading, operation, reconnecting }', scope)
   return { ...scope.api, timers, props, messages, successes, unmount: () => unmount() }
 }
 
@@ -128,6 +128,26 @@ test('rollback sends the confirmed backup identity even when the selection chang
   await request
   assert.deepEqual(calls[0].slice(0, 2), ['v2026.09.30', 'backup-first'])
   assert.match(calls[0][2], /^system-.+/)
+  ui.unmount()
+})
+
+test('manual commands use the selected update or rollback release', () => {
+  const ui = setup()
+  ui.selectedUpdateVersion.value = 'v20261229-132130'
+  ui.selectedRollback.value = { version: 'v20261228-092000' }
+
+  assert.equal(
+    ui.resolvedCommand({ key: 'docker-pull-full', command: "docker pull 'oneclickvirt/oneclickvirt:<版本号>'" }),
+    "docker pull 'oneclickvirt/oneclickvirt:v20261229-132130'"
+  )
+  assert.equal(
+    ui.resolvedCommand({ key: 'docker-pull-no-db', command: "docker pull 'oneclickvirt/oneclickvirt:no-db-<版本号>'" }),
+    "docker pull 'oneclickvirt/oneclickvirt:no-db-v20261229-132130'"
+  )
+  assert.equal(
+    ui.resolvedCommand({ key: 'script-rollback', command: "INSTALL_VERSION='<版本号>'" }),
+    "INSTALL_VERSION='v20261228-092000'"
+  )
   ui.unmount()
 })
 

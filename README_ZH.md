@@ -296,7 +296,8 @@ chmod +x install.sh
 
 - 面板仅会在 Linux、root 用户、受控 systemd 服务、主控二进制和待更新 Web 目录均位于受控安装根目录且无符号链接时执行自动升级、回退或重启。切换前会创建最多五份本地备份，失败时尝试恢复主控和 Web 资产；数据库迁移不会自动逆向回退。
 - Release 必须包含 `SHA256SUMS` 资产。面板先下载校验清单，再校验所选 Linux 主控包和（部署配置为管理受控静态目录时的）`web-dist.zip`，随后才会解包或修改本机文件。历史 Release 没有该清单时会显示为不可自动应用，仍可使用原脚本手动处理。
-- Docker、Docker Compose 和源码部署不会由面板写入运行环境，只会显示命令。Compose 当前项目使用 `docker compose up -d --build --force-recreate api web` 重建 API 与 Web，保留 `mysql_data` 命名卷；Docker 自定义端口、域名、环境变量或 `no-db` 部署应先导出并复用原始容器参数。
+- 人工命令按识别出的部署方式分别生成。只有受控 systemd 部署会显示安装脚本升级、回退和重启命令；Docker 会显示当前容器信息、配置导出命令，以及所选 Release 对应的内置数据库和 `no-db` 镜像拉取命令。命令默认使用 Docker Hub；当前镜像若来自 GHCR，应将命令中的镜像前缀改为 `ghcr.io/oneclickvirt/oneclickvirt`。拉取镜像不会替换运行中的容器，面板不猜测自定义端口、环境变量、网络或数据卷，也不会先删除现有容器。重建时必须沿用原始参数和数据卷；Agent 内穿还需继续保持主机端口映射与 `OCV_CONTROLLER_PORT_RANGE_*` 完全一致。
+- Docker Compose 命令会切换到所选 Release，再只重建 `api` 与 `web`，保留 `mysql_data` 命名卷。源码部署只显示构建命令，完成后仍需按当前进程管理方式部署产物并重启。容器、嵌入式和未识别模式不会显示主机安装脚本命令。
 - 已配置的反向代理只有在 `ONECLICKVIRT_PROXY_SERVICES` 明确列出时才会在受控 systemd 重启后执行 `reload`。Release 元数据和资产下载会依次使用 GitHub、`ONECLICKVIRT_UPDATE_API_ENDPOINTS` 和现有 CDN/API 反代端点；所有面板下载地址均要求 HTTPS。
 
 常用覆盖项（建议写入受控服务的环境文件后重启服务）：

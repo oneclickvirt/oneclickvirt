@@ -87,11 +87,11 @@ func (s *Service) Capability() Capability {
 	case ModeSource:
 		capability.Reason = "源码部署需要在源码目录完成构建和迁移，面板仅展示可复制命令"
 	case ModeEmbedded:
-		capability.Reason = "当前为一体化或嵌入式运行模式，未检测到受控 systemd 安装；请使用脚本或手动命令"
+		capability.Reason = "当前为一体化或嵌入式运行模式，未检测到受控 systemd 安装；请按当前镜像或打包方式部署新版本，面板不会提供主机安装脚本"
 	case ModeDisabled:
 		capability.Reason = "管理员已通过 ONECLICKVIRT_UPDATE_ENABLED=false 禁用面板更新"
 	default:
-		capability.Reason = "未识别为受控 systemd 安装，面板不会执行主机写入"
+		capability.Reason = "未识别到可安全操作的部署方式，面板不会执行主机写入或生成主机安装命令"
 	}
 	return capability
 }
@@ -252,47 +252,47 @@ func cloneOperation(value OperationState) OperationState {
 
 func manualCommands(cfg runtimeConfig) []Command {
 	target := "<版本号>"
-	scriptPath := cfg.ScriptPath
-	var scriptCommand string
-	if strings.TrimSpace(scriptPath) != "" && fileExists(scriptPath) {
-		scriptCommand = fmt.Sprintf("sudo INSTALL_VERSION=%s bash %s upgrade", shellQuote(target), shellQuote(scriptPath))
-	} else {
-		scriptCommand = fmt.Sprintf("curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install.sh -o /tmp/oneclickvirt-install.sh && sudo INSTALL_VERSION=%s bash /tmp/oneclickvirt-install.sh upgrade", cfg.Repo, shellQuote(target))
-	}
-	rollbackCommand := scriptCommand
-	commands := []Command{
-		{Key: "script-upgrade", Label: "使用原有安装脚本升级", Description: "指定目标版本；脚本仍是独立的人工升级路径。", Command: scriptCommand, Available: true, Destructive: true},
-		{Key: "script-rollback", Label: "使用原有安装脚本回退到指定版本", Description: "回退仅替换主控与 Web 资产，数据库迁移不会自动逆向。", Command: rollbackCommand, Available: true, Destructive: true},
-	}
-
 	switch cfg.Mode {
-	case ModeDocker:
-		commands = append(commands, Command{
-			Key: "docker-inspect", Label: "导出当前 Docker 容器配置", Description: "先保留现有端口、环境变量和挂载参数，供自定义容器重建时核对。", Command: "docker inspect oneclickvirt > oneclickvirt.before-update.json", Available: true, Destructive: false,
-		})
-		commands = append(commands, Command{
-			Key: "docker-default-allinone", Label: "按 README 默认参数重建 all-in-one Docker 容器", Description: "仅适用于名称为 oneclickvirt、使用 README 默认端口和命名卷的内置数据库容器；自定义域名、端口或 no-db 部署请保留原始 docker run 参数重建。", Command: "docker pull oneclickvirt/oneclickvirt:latest && docker rm -f oneclickvirt && docker run -d --name oneclickvirt -p 80:80 -v oneclickvirt-data:/var/lib/mysql -v oneclickvirt-storage:/app/storage --restart unless-stopped oneclickvirt/oneclickvirt:latest", Available: true, Destructive: true,
-		})
-	case ModeCompose:
-		commands = append(commands, Command{
-			Key: "compose", Label: "Compose 构建并重建 API 与 Web", Description: "在包含 docker-compose.yaml 的仓库目录执行；只重建 api 和 web，保留 mysql_data 命名卷。", Command: fmt.Sprintf("git fetch --tags && git checkout %s && docker compose up -d --build --force-recreate api web", shellQuote(target)), Available: true, Destructive: true,
-		})
-	case ModeSource:
-		commands = append(commands, Command{
-			Key: "source", Label: "源码构建前后端", Description: "在源码根目录执行，并按当前服务管理方式替换构建产物和重启。", Command: fmt.Sprintf("git fetch --tags && git checkout %s && (cd web && npm ci && npm run build) && (cd server && go build -o oneclickvirt-server .)", shellQuote(target)), Available: true, Destructive: true,
-		})
-	}
-	if serviceCommand, err := cfg.commandForService("restart"); err == nil {
-		parts := []string{"sudo " + serviceCommand}
-		for _, proxyService := range cfg.ProxyServices {
-			proxyCommand, err := (runtimeConfig{ServiceName: proxyService}).commandForService("reload")
-			if err == nil {
-				parts = append(parts, "sudo "+proxyCommand)
-			}
+	case ModeSystemd:
+		scriptPath := cfg.ScriptPath
+		var scriptCommand string
+		if strings.TrimSpace(scriptPath) != "" && fileExists(scriptPath) {
+			scriptCommand = fmt.Sprintf("sudo INSTALL_VERSION=%s bash %s upgrade", shellQuote(target), shellQuote(scriptPath))
+		} else {
+			scriptCommand = fmt.Sprintf("curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install.sh -o /tmp/oneclickvirt-install.sh && sudo INSTALL_VERSION=%s bash /tmp/oneclickvirt-install.sh upgrade", cfg.Repo, shellQuote(target))
 		}
-		commands = append(commands, Command{Key: "restart", Label: "重启主控并重载已配置反向代理", Description: "仅重载通过 ONECLICKVIRT_PROXY_SERVICES 明确指定的 systemd 反向代理服务。", Command: strings.Join(parts, " && "), Available: cfg.Mode == ModeSystemd, Destructive: true})
+		commands := []Command{
+			{Key: "script-upgrade", Label: "使用原有安装脚本升级", Description: "仅适用于当前受控 systemd 安装；指定目标版本并沿用安装器的备份与失败恢复流程。", Command: scriptCommand, Available: true, Destructive: true},
+			{Key: "script-rollback", Label: "使用原有安装脚本回退到指定版本", Description: "仅适用于当前受控 systemd 安装；回退只替换主控与 Web 资产，数据库迁移不会自动逆向。", Command: scriptCommand, Available: true, Destructive: true},
+		}
+		if serviceCommand, err := cfg.commandForService("restart"); err == nil {
+			parts := []string{"sudo " + serviceCommand}
+			for _, proxyService := range cfg.ProxyServices {
+				proxyCommand, err := (runtimeConfig{ServiceName: proxyService}).commandForService("reload")
+				if err == nil {
+					parts = append(parts, "sudo "+proxyCommand)
+				}
+			}
+			commands = append(commands, Command{Key: "restart", Label: "重启主控并重载已配置反向代理", Description: "仅重启受控 systemd 服务，并重载通过 ONECLICKVIRT_PROXY_SERVICES 明确指定的反向代理。", Command: strings.Join(parts, " && "), Available: true, Destructive: true})
+		}
+		return commands
+	case ModeDocker:
+		return []Command{
+			{Key: "docker-list", Label: "查看当前容器名称和镜像", Description: "先确认当前容器名以及使用的是内置数据库镜像还是 no-db 镜像。", Command: "docker ps -a --format 'table {{.Names}}\\t{{.Image}}'", Available: true},
+			{Key: "docker-inspect", Label: "导出默认名称容器配置", Description: "默认容器名为 oneclickvirt；如使用了其他名称，请先替换命令中的容器名。保留此文件以核对端口、环境变量、网络和挂载。", Command: "docker inspect oneclickvirt > oneclickvirt.before-update.json", Available: true},
+			{Key: "docker-pull-full", Label: "拉取所选版本的内置数据库镜像", Description: "拉取不会替换正在运行的容器。确认当前使用内置数据库镜像后，再按原端口、环境变量和卷参数重建容器；必须继续挂载原数据卷。默认从 Docker Hub 拉取，使用 GHCR 的实例应把镜像前缀替换为 ghcr.io/oneclickvirt/oneclickvirt。", Command: fmt.Sprintf("docker pull %s", shellQuote("oneclickvirt/oneclickvirt:"+target)), Available: true},
+			{Key: "docker-pull-no-db", Label: "拉取所选版本的 no-db 镜像", Description: "拉取不会替换正在运行的容器。确认当前使用 no-db 镜像后，再按原数据库配置、端口、环境变量和卷参数重建容器；必须继续挂载原存储卷。默认从 Docker Hub 拉取，使用 GHCR 的实例应把镜像前缀替换为 ghcr.io/oneclickvirt/oneclickvirt。", Command: fmt.Sprintf("docker pull %s", shellQuote("oneclickvirt/oneclickvirt:no-db-"+target)), Available: true},
+		}
+	case ModeCompose:
+		return []Command{{
+			Key: "compose", Label: "Compose 构建并重建 API 与 Web", Description: "在包含 docker-compose.yaml 的仓库目录执行。先切换到所选 Release，再只重建 api 和 web；mysql_data 命名卷会保留。", Command: fmt.Sprintf("git fetch --tags && git checkout --detach %s && docker compose up -d --build --force-recreate api web", shellQuote(target)), Available: true, Destructive: true,
+		}}
+	case ModeSource:
+		return []Command{{
+			Key: "source", Label: "源码构建前后端", Description: "在源码根目录执行。构建完成后仍需按当前进程管理方式部署产物并重启；面板不会替换源码部署文件。", Command: fmt.Sprintf("git fetch --tags && git checkout --detach %s && (cd web && npm ci && npm run build) && (cd server && go build -o oneclickvirt-server .)", shellQuote(target)), Available: true, Destructive: true,
+		}}
 	}
-	return commands
+	return []Command{}
 }
 
 func safeCDNEndpoints(values []string) []string {
