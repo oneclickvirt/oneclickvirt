@@ -43,6 +43,14 @@ func (p *ProxmoxProvider) getUsedInternalIPs(ctx context.Context) (map[string]bo
 		}
 	}
 
+	// Installers can have a reserved address but no DNAT rule.
+	if reserved, probeErr := utils.ExecuteShellCommandContext(ctx, p.sshClient, `grep -hE '^(ipconfig|net)[0-9]+:' /etc/pve/qemu-server/*.conf /etc/pve/lxc/*.conf 2>/dev/null | grep -oE 'ip=[0-9.]+/' | cut -d= -f2 | cut -d/ -f1`); probeErr == nil {
+		for _, ip := range strings.Fields(reserved) {
+			if validProxmoxIPv4(ip) != "" {
+				usedIPs[ip] = true
+			}
+		}
+	}
 	global.APP_LOG.Debug("从iptables规则提取内网IP使用情况完成",
 		zap.Int("usedIPCount", len(usedIPs)))
 
@@ -116,6 +124,11 @@ func (p *ProxmoxProvider) getNextVMID(ctx context.Context, instanceType string) 
 		return 0, fmt.Errorf("已达到最大实例数量限制 (%d/%d)，无法创建新实例。请删除不用的实例或联系管理员扩展网络容量", len(usedIDs), MaxInstances)
 	}
 
+	// IDs wrap after 253 NAT addresses. Another create may still be
+	// downloading its ISO without a port mapping or guest config yet.
+	for pending := range p.pendingVMIDs {
+		usedIPs[p.vmidToInternalIP(pending)] = true
+	}
 	// 3. 在指定范围内寻找同时满足ID和IP都可用的ID
 	// 策略：优先从小到大查找，确保ID未被占用（无论是VM还是Container）且映射的IP也未被占用
 	for id := MinVMID; id <= MaxVMID; id++ {
@@ -426,7 +439,7 @@ func (p *ProxmoxProvider) updateInstanceNotes(ctx context.Context, vmid int, con
 	}
 
 	// 密码从Metadata中获取
-	if password, ok := config.Metadata["password"]; ok && password != "" {
+	if password, ok := config.Metadata["password"]; ok && password != "" && (config.SetupResult == nil || !config.SetupResult.UsesConsole()) {
 		dataFields = append(dataFields, "密码-password")
 		valueFields = append(valueFields, password)
 	}

@@ -139,6 +139,7 @@ export default {
   networkType: "网络配置类型",
   webSSH: "Web SSH",
   webVNC: "Web VNC",
+  consoleLoginHint: "请打开网页控制台完成安装或使用系统。主控没有为此实例设置 SSH 密码。",
   webConsole: "网页控制台",
   consoleVnc: "VNC 控制台",
   consoleSpice: "SPICE 控制台",

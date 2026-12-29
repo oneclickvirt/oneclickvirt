@@ -80,12 +80,8 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	imageImportDeadline := time.Now().Add(imageImportTimeout)
 	hasImageImportOverride := config.ImageImportTimeoutSeconds > 0 && config.ImageImportTimeoutSeconds <= utils.MaxImageLifecycleTimeoutSeconds
 	if macOSInstaller {
-		vendor, _ := p.sshClient.Execute("grep -m1 -E 'vendor_id[[:space:]]*:[[:space:]]*AuthenticAMD' /proc/cpuinfo || true")
-		if strings.TrimSpace(vendor) != "" {
-			macOSCPUArgs = "-cpu Penryn,kvm=on,vendor=GenuineIntel,+kvm_pv_unhalt,+kvm_pv_eoi,+hypervisor,+invtsc,+ssse3,+sse4.2,+popcnt,+avx,+avx2,+aes,+fma,+bmi1,+bmi2,+xsave,+xsaveopt,check"
-		} else {
-			macOSCPUArgs = "-cpu host,kvm=on,vendor=GenuineIntel,+kvm_pv_unhalt,+kvm_pv_eoi,+hypervisor,+invtsc"
-		}
+		cpuInfo, _ := utils.ExecuteShellCommandTimeoutContext(ctx, p.sshClient, `awk '/^$/ {exit} /^(flags|vendor_id)[[:space:]]*:/ {print}' /proc/cpuinfo`, 10*time.Second)
+		macOSCPUArgs = macOSCPUOptions(cpuInfo)
 		openCoreTimeout, err := proxmoxInstallerStepTimeout(imageImportDeadline, 15*time.Minute, hasImageImportOverride)
 		if err != nil {
 			return err
@@ -165,6 +161,10 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	}
 	createCmd := fmt.Sprintf("qm create %d --onboot 1 --agent 0 --cores %s --sockets 1 %s --memory %s --net0 %s --ostype %s --name %s %s", vmid, cpuFormatted, cpuOption, memoryFormatted, shellSingleQuote(net0Config), shellSingleQuote(ostype), shellSingleQuote(config.Name), kvmFlag)
 	createCmd += hardware.flags
+	ip, gateway, managed := p.installerNAT(vmid, networkConfig.NetworkType)
+	if managed {
+		createCmd += " --ipconfig0 " + shellSingleQuote("ip="+ip+"/24,gw="+gateway)
+	}
 	instanceInitTimeout := proxmoxInstanceInitTimeout(config)
 	if _, err := p.sshClient.ExecuteWithTimeout(createCmd, instanceInitTimeout); err != nil {
 		return fmt.Errorf("创建安装型虚拟机失败: %v", err)
@@ -192,6 +192,10 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --ide2 %s", vmid, shellSingleQuote(cdromArg))); err != nil {
 			return fmt.Errorf("挂载安装ISO失败: %w", err)
 		}
+	}
+	if managed && normalizedArch == "amd64" && !config.CopyMode && supportsWindowsNetworkMedia(imageURL) {
+		updateProgress(65, "为 Windows 安装程序准备当前网卡的静态 IPv4 配置...")
+		p.attachWindowsNetwork(ctx, vmid, ip, gateway)
 	}
 	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --boot %s", vmid, shellSingleQuote("order="+hardware.bootOrder))); err != nil {
 		return fmt.Errorf("设置安装盘启动失败: %w", err)
@@ -222,6 +226,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		lastStatusErr = err
 		healthy := err == nil && installerVMRunning(statusOutput)
 		if healthy && running {
+			config.ReportSetup(providerModel.SetupInstaller)
 			updateProgress(100, "虚拟机已运行，请打开控制台确认引导并完成系统安装")
 			global.APP_LOG.Info("Proxmox安装型虚拟机创建成功",
 				zap.Int("vmid", vmid),
@@ -412,9 +417,9 @@ archive=%s
 dst=%s
 work="$(mktemp -d "${archive}.extract.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
-sevenzip="$(command -v 7z || command -v 7za || true)"
+sevenzip="$(command -v 7z || command -v 7za || command -v 7zz || true)"
 if [ -z "$sevenzip" ]; then
-  echo "7z/7za not found; install p7zip-full on the Proxmox node" >&2
+  echo "7z/7za/7zz not found; install 7zip or p7zip-full on the Proxmox node" >&2
   exit 127
 fi
 "$sevenzip" x -y "$archive" "-o$work"

@@ -36,7 +36,7 @@ func TestMacOSInstallerBootOrderAndMachine(t *testing.T) {
 			t.Fatalf("missing %s in %s", part, flags)
 		}
 	}
-	if selectInstallerHardware("macos.iso", "local", "", false, false).bootOrder != "sata1;sata2;sata0" || selectInstallerHardware("windows.iso", "local", "", false, false).bootOrder != "ide2;sata0" {
+	if selectInstallerHardware("macos.iso", "local", "", false, false).bootOrder != "sata1;sata0;sata2" || selectInstallerHardware("windows.iso", "local", "", false, false).bootOrder != "sata0;ide2" {
 		t.Fatal("wrong firmware boot order")
 	}
 	media, err := macOSInstallerMediaCommand(101, "local-lvm", "/var/lib/vz/template/iso/sonoma.iso")
@@ -119,8 +119,8 @@ func TestInstallerMediaHardware(t *testing.T) {
 		{"nested VESA", "https://example.org/android-x86_64-8.1-r6.iso", true, false, "l26", "virtio", "sata0;ide2", []string{"--vga std"}},
 		{"no GPU", "https://example.org/Bliss-Go-v15.9.1.iso/download", false, false, "l26", "virtio", "sata0;ide2", []string{"--machine q35", "--bios ovmf", "--efidisk0 'local-lvm:1,efitype=4m,pre-enrolled-keys=0'", "--vga virtio "}},
 		{"rendering verified", "https://example.org/blissos-x86/Bliss-Zenith-v16.9.6.iso", false, true, "l26", "virtio", "sata0;ide2", []string{"--vga virtio-gl", "--bios ovmf"}},
-		{"virtio drivers", "https://example.org/windows-virtio/virtio_zh-cn_windows_server_2022_updated.iso", false, false, "win11", "virtio", "ide2;sata0", []string{"--machine q35", "--vga virtio"}},
-		{"standard Windows", "https://example.org/windows_11.iso?mirror=android-x86", false, false, "win11", "e1000", "ide2;sata0", []string{"--machine q35", "--bios ovmf", "pre-enrolled-keys=1", "--tpmstate0 'local-lvm:1,version=v2.0'"}},
+		{"virtio drivers", "https://example.org/windows-virtio/virtio_zh-cn_windows_server_2022_updated.iso", false, false, "win11", "virtio", "sata0;ide2", []string{"--machine q35", "--vga virtio"}},
+		{"standard Windows", "https://example.org/windows_11.iso?mirror=android-x86", false, false, "win11", "e1000", "sata0;ide2", []string{"--machine q35", "--bios ovmf", "pre-enrolled-keys=1", "--tpmstate0 'local-lvm:1,version=v2.0'"}},
 		{"stock installer", "https://example.org/debian.iso?token=macos&from=blissos", false, false, "other", "e1000", "ide2;sata0", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -142,5 +142,16 @@ func TestInstallerMediaHardware(t *testing.T) {
 		if isProxmoxInstallerImageURL(raw) {
 			t.Fatalf("not an installer: %s", raw)
 		}
+	}
+}
+
+func TestMacOSCPUFeaturesFollowHost(t *testing.T) {
+	amd := macOSCPUOptions("vendor_id  : AuthenticAMD\nflags : sse4_2 avx aes constant_tsc xsave")
+	if !strings.Contains(amd, "Penryn") || !strings.Contains(amd, "+sse4.2,+avx,+aes,+xsave,check") || strings.Contains(amd, "invtsc") || strings.Contains(amd, "avx2") {
+		t.Fatal(amd)
+	}
+	intel := macOSCPUOptions("vendor_id : GenuineIntel\nflags : invtsc avx")
+	if !strings.HasPrefix(intel, "-cpu host,") || !strings.HasSuffix(intel, ",+invtsc") || strings.Contains(macOSCPUOptions(""), "+invtsc") {
+		t.Fatal(intel)
 	}
 }

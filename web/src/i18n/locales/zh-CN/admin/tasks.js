@@ -147,6 +147,8 @@ export default {
     verifyingSSHPassword: "正在验证SSH密码可用性",
     configuringNetworkMonitor: "正在配置网络监控",
     startingTrafficSync: "正在启动流量同步",
+    installerStarted: "安装环境已启动，请在控制台完成系统安装或首次设置",
+    viewerReady: "网页控制台和客体画面已就绪",
     skipSSHDetection: "无端口映射模式，跳过SSH检测",
     sshPortOpened: "实例SSH端口已开放",
     createCompleted: "实例创建成功",

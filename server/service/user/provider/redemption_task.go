@@ -50,14 +50,15 @@ func (s *Service) ProcessCreateRedemptionInstanceTask(ctx context.Context, task 
 	s.updateTaskProgress(task.ID, 30, "step.callingProviderCreate")
 
 	// 阶段2: Provider创建实例（30% -> 70%）—— 直接复用，根据ExecutionRule自动选择API或SSH
-	apiError := s.executeProviderCreation(ctx, task, instance)
+	var setup providerModel.GuestSetup
+	apiError := s.executeProviderCreation(ctx, task, instance, &setup)
 
 	// 阶段3: 结果处理
 	global.APP_LOG.Debug("开始处理兑换码实例创建结果",
 		zap.Uint("taskId", task.ID),
 		zap.Bool("hasApiError", apiError != nil))
 
-	if finalizeErr := s.finalizeRedemptionInstanceCreation(ctx, task, instance, apiError); finalizeErr != nil {
+	if finalizeErr := s.finalizeRedemptionInstanceCreation(ctx, task, instance, apiError, setup); finalizeErr != nil {
 		// ErrAsyncCompletion 是正常的异步接管信号，不是错误
 		if errors.Is(finalizeErr, interfaces.ErrAsyncCompletion) {
 			global.APP_LOG.Info("兑换码实例创建已移交后台处理", zap.Uint("taskId", task.ID))
@@ -239,7 +240,7 @@ func (s *Service) prepareRedemptionInstanceCreation(ctx context.Context, task *a
 
 // finalizeRedemptionInstanceCreation 阶段3: 结果处理
 // 在 finalizeInstanceCreation 基础上跳过用户配额操作，并额外更新 RedemptionCode 状态
-func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *adminModel.Task, instance *providerModel.Instance, apiError error) error {
+func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *adminModel.Task, instance *providerModel.Instance, apiError error, setup providerModel.GuestSetup) error {
 	// 解析兑换码 ID
 	var taskReq adminModel.CreateRedemptionInstanceTaskRequest
 	if err := json.Unmarshal([]byte(task.TaskData), &taskReq); err != nil {
@@ -252,6 +253,7 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 	if apiError == nil {
 		var node providerModel.Provider
 		instanceUpdates, node = s.gatherInstanceNetworkInfo(ctx, instance)
+		setup.ApplyLogin(instanceUpdates)
 		apiError = applyAllocatedPublicIPv4(global.GetDB().WithContext(ctx), *instance, node, instanceUpdates)
 	}
 	dbService := database.GetDatabaseService()
@@ -351,23 +353,25 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 			return
 		}
 
-		s.updateTaskProgress(taskID, 70, "step.waitingSSHReady")
+		s.updateTaskProgress(taskID, 70, setup.ProgressStep())
 
-		// 根据Provider类型和实例类型确定SSH等待时长。
-		redeemSSHWait := 30 * time.Second
-		var redeemProvider providerModel.Provider
-		var redeemInstance providerModel.Instance
-		_ = global.GetDB().Select("instance_type, image").Where("id = ?", instanceID).First(&redeemInstance).Error
-		if err := global.GetDB().Select("type, architecture, pve_kvm_available").Where("id = ?", providerID).First(&redeemProvider).Error; err == nil {
-			redeemSSHWait = providerCreateImageGuestReadyTimeout(global.GetDB(), redeemProvider, redeemInstance)
-		}
-		if err := s.waitForInstanceSSHReadyInRange(taskCtx, instanceID, providerID, taskID, redeemSSHWait, 70, 82); err != nil {
-			utils.AppendTaskError(taskID, 82, "step.waitingSSHReadyFailed", err)
-			global.APP_LOG.Warn("等待兑换码实例SSH就绪超时",
-				zap.Uint("instanceId", instanceID),
-				zap.Error(err))
-		}
+		if !setup.UsesConsole() {
+			// 根据Provider类型和实例类型确定SSH等待时长。
+			redeemSSHWait := 30 * time.Second
+			var redeemProvider providerModel.Provider
+			var redeemInstance providerModel.Instance
+			_ = global.GetDB().Select("instance_type, image").Where("id = ?", instanceID).First(&redeemInstance).Error
+			if err := global.GetDB().Select("type, architecture, pve_kvm_available").Where("id = ?", providerID).First(&redeemProvider).Error; err == nil {
+				redeemSSHWait = providerCreateImageGuestReadyTimeout(global.GetDB(), redeemProvider, redeemInstance)
+			}
+			if err := s.waitForInstanceSSHReadyInRange(taskCtx, instanceID, providerID, taskID, redeemSSHWait, 70, 82); err != nil {
+				utils.AppendTaskError(taskID, 82, "step.waitingSSHReadyFailed", err)
+				global.APP_LOG.Warn("等待兑换码实例SSH就绪超时",
+					zap.Uint("instanceId", instanceID),
+					zap.Error(err))
+			}
 
+		}
 		if err := s.ensureInstanceRunnableAfterCreate(taskCtx, instanceID, providerID, taskID, 83); err != nil {
 			finalErr := fmt.Errorf("兑换码实例创建后状态检查失败: %w", err)
 			utils.AppendTaskError(taskID, 83, "step.createPostProcessFailed", finalErr)
@@ -443,7 +447,11 @@ func (s *Service) finalizeRedemptionInstanceCreation(ctx context.Context, task *
 				zap.String("trafficMethod", monitoringStatus.TrafficMethod))
 		}
 
-		s.updateTaskProgress(taskID, 99, "step.redemptionCreateCompleted")
+		completion := "step.redemptionCreateCompleted"
+		if setup.UsesConsole() {
+			completion = setup.ProgressStep()
+		}
+		s.updateTaskProgress(taskID, 99, completion)
 
 		stateManager := s.taskService.GetStateManager()
 		if stateManager != nil {

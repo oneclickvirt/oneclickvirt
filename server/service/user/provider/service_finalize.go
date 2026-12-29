@@ -257,7 +257,7 @@ func (s *Service) gatherProxmoxNetworkInfo(ctx context.Context, providerInstance
 }
 
 // finalizeInstanceCreation 阶段3: 结果处理
-func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel.Task, instance *providerModel.Instance, apiError error) error {
+func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel.Task, instance *providerModel.Instance, apiError error, setup providerModel.GuestSetup) error {
 	global.APP_LOG.Debug("开始最终化实例创建", zap.Uint("taskId", task.ID), zap.Bool("hasApiError", apiError != nil))
 
 	dbService := database.GetDatabaseService()
@@ -271,6 +271,7 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 		global.APP_LOG.Debug("Provider创建实例成功，获取实例详细信息", zap.Uint("taskId", task.ID))
 		var node providerModel.Provider
 		instanceUpdates, node = s.gatherInstanceNetworkInfo(finalizeCtx, instance)
+		setup.ApplyLogin(instanceUpdates)
 		apiError = applyAllocatedPublicIPv4(global.GetDB().WithContext(finalizeCtx), *instance, node, instanceUpdates)
 	}
 
@@ -388,17 +389,18 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 			global.APP_LOG.Debug("开始执行实例创建后处理任务", zap.Uint("instanceId", instanceID))
 
 			// 长耗时等待阶段单独占用 70-82%，避免 VM cloud-init/SSH 等待时进度条长期卡在小区间。
-			s.updateTaskProgress(taskID, 70, "step.waitingSSHReady")
+			s.updateTaskProgress(taskID, 70, setup.ProgressStep())
 			// 智能等待实例SSH服务就绪，传入taskID以便更新进度。
 			// 这里不直接判失败，因为 LXD/Incus 等容器可能不暴露外部 SSH，后续仍可通过 lxc/incus exec 设置密码；
 			// 但必须把等待失败原因写入任务详情，避免排查时只看到进度停留。
-			if err := s.waitForInstanceSSHReadyInRange(taskCtx, instanceID, providerID, taskID, sshWaitTimeout, 70, 82); err != nil {
-				utils.AppendTaskError(taskID, 82, "step.waitingSSHReadyFailed", err)
-				global.APP_LOG.Warn("等待实例SSH就绪超时",
-					zap.Uint("instanceId", instanceID),
-					zap.Error(err))
+			if !setup.UsesConsole() {
+				if err := s.waitForInstanceSSHReadyInRange(taskCtx, instanceID, providerID, taskID, sshWaitTimeout, 70, 82); err != nil {
+					utils.AppendTaskError(taskID, 82, "step.waitingSSHReadyFailed", err)
+					global.APP_LOG.Warn("等待实例SSH就绪超时",
+						zap.Uint("instanceId", instanceID),
+						zap.Error(err))
+				}
 			}
-
 			// 即使 SSH 检测可跳过，也必须确认 Provider 侧实例没有停在 STOPPED/FROZEN/ERROR。
 			// 否则后续密码设置会失败，但任务可能被误判为完成。
 			if err := s.ensureInstanceRunnableAfterCreate(taskCtx, instanceID, providerID, taskID, 83); err != nil {
@@ -458,114 +460,115 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 			s.updateTaskProgress(taskID, 87, "step.verifyingMonitorStatus")
 			monitoringStatus := s.ensurePostCreateMonitoring(taskCtx, instanceID, providerID, "实例创建")
 
-			// 更新进度到90% (设置SSH密码)
-			s.updateTaskProgress(taskID, 90, "step.settingSSHPassword")
-			// 3. 设置实例SSH密码（关键步骤）：创建任务不能在密码不可用时标记 completed。
-			var currentInstance providerModel.Instance
+			// Console guests do not have a controller-managed root account.
 			passwordSetSuccess := false
-			var passwordSetErr error
-			if err := global.GetDB().Where("id = ?", instanceID).First(&currentInstance).Error; err != nil {
-				passwordSetErr = fmt.Errorf("获取实例信息失败，无法设置SSH密码: %w", err)
-				global.APP_LOG.Error("获取实例信息失败，无法设置SSH密码",
-					zap.Uint("instanceId", instanceID),
-					zap.Error(err))
-			} else if currentInstance.Password == "" {
-				passwordSetErr = fmt.Errorf("实例 %s 数据库中没有预生成密码，禁止标记创建完成", currentInstance.Name)
-				global.APP_LOG.Error("实例缺少预生成密码，无法完成创建任务",
-					zap.Uint("instanceId", instanceID),
-					zap.String("instanceName", currentInstance.Name))
-			} else {
-				// 设置实例SSH密码，最多重试2次（总共2次尝试）
-				providerSvc := providerService.GetProviderService()
-				maxRetries := 2
-				for i := 0; i < maxRetries; i++ {
-					// 单次密码设置操作（echo/cloud-init注入），60s超时已足够
-					ctxWithTimeout, cancel := context.WithTimeout(taskCtx, 60*time.Second)
-					err := providerSvc.SetInstancePassword(ctxWithTimeout, currentInstance.ProviderID, currentInstance.Name, currentInstance.Password)
-					cancel() // 立即释放context资源
-					if err != nil {
-						passwordSetErr = err
-						utils.AppendTaskError(taskID, 90, fmt.Sprintf("step.settingPasswordRetry:%d", i+1), err)
-						global.APP_LOG.Warn("设置实例SSH密码失败",
-							zap.Uint("instanceId", instanceID),
-							zap.String("instanceName", currentInstance.Name),
-							zap.Int("attempt", i+1),
-							zap.Int("maxRetries", maxRetries),
-							zap.Error(err))
-						if i < maxRetries-1 {
-							global.APP_LOG.Debug("等待10秒后重试设置SSH密码",
-								zap.Uint("instanceId", instanceID))
-							select {
-							case <-taskCtx.Done():
-								return
-							case <-time.After(10 * time.Second):
+			if !setup.UsesConsole() {
+				s.updateTaskProgress(taskID, 90, "step.settingSSHPassword")
+				var currentInstance providerModel.Instance
+				var passwordSetErr error
+				if err := global.GetDB().Where("id = ?", instanceID).First(&currentInstance).Error; err != nil {
+					passwordSetErr = fmt.Errorf("获取实例信息失败，无法设置SSH密码: %w", err)
+					global.APP_LOG.Error("获取实例信息失败，无法设置SSH密码",
+						zap.Uint("instanceId", instanceID),
+						zap.Error(err))
+				} else if currentInstance.Password == "" {
+					passwordSetErr = fmt.Errorf("实例 %s 数据库中没有预生成密码，禁止标记创建完成", currentInstance.Name)
+					global.APP_LOG.Error("实例缺少预生成密码，无法完成创建任务",
+						zap.Uint("instanceId", instanceID),
+						zap.String("instanceName", currentInstance.Name))
+				} else {
+					// 设置实例SSH密码，最多重试2次（总共2次尝试）
+					providerSvc := providerService.GetProviderService()
+					maxRetries := 2
+					for i := 0; i < maxRetries; i++ {
+						// 单次密码设置操作（echo/cloud-init注入），60s超时已足够
+						ctxWithTimeout, cancel := context.WithTimeout(taskCtx, 60*time.Second)
+						err := providerSvc.SetInstancePassword(ctxWithTimeout, currentInstance.ProviderID, currentInstance.Name, currentInstance.Password)
+						cancel() // 立即释放context资源
+						if err != nil {
+							passwordSetErr = err
+							utils.AppendTaskError(taskID, 90, fmt.Sprintf("step.settingPasswordRetry:%d", i+1), err)
+							global.APP_LOG.Warn("设置实例SSH密码失败",
+								zap.Uint("instanceId", instanceID),
+								zap.String("instanceName", currentInstance.Name),
+								zap.Int("attempt", i+1),
+								zap.Int("maxRetries", maxRetries),
+								zap.Error(err))
+							if i < maxRetries-1 {
+								global.APP_LOG.Debug("等待10秒后重试设置SSH密码",
+									zap.Uint("instanceId", instanceID))
+								select {
+								case <-taskCtx.Done():
+									return
+								case <-time.After(10 * time.Second):
+								}
 							}
+						} else {
+							global.APP_LOG.Debug("实例SSH密码设置成功",
+								zap.Uint("instanceId", instanceID),
+								zap.String("instanceName", currentInstance.Name))
+							passwordSetSuccess = true
+							break
+						}
+					}
+
+					// 密码设置成功后，验证SSH密码认证是否真正可用；验证失败只记录，不覆盖 lxc/incus exec 已成功写入的结果。
+					if passwordSetSuccess {
+						s.updateTaskProgress(taskID, 93, "step.verifyingSSHPassword")
+						var sshVerifyProvider providerModel.Provider
+						if err := global.GetDB().First(&sshVerifyProvider, providerID).Error; err == nil {
+							var sshPortMapping providerModel.Port
+							mappingErr := global.GetDB().Where(
+								"instance_id = ? AND is_ssh = ? AND status = ? AND protocol IN ?",
+								instanceID, true, "active", []string{"tcp", "both"},
+							).First(&sshPortMapping).Error
+							var mapping *providerModel.Port
+							mappingLookupOK := true
+							if mappingErr == nil {
+								mapping = &sshPortMapping
+							} else if !errors.Is(mappingErr, gorm.ErrRecordNotFound) {
+								mappingLookupOK = false
+								global.APP_LOG.Warn("查询SSH密码验证端点失败，跳过远程密码验证",
+									zap.Uint("instanceId", instanceID), zap.Error(mappingErr))
+							}
+							if mappingLookupOK {
+								if verifyHost, verifyPort, ok := passwordVerificationEndpoint(currentInstance, sshVerifyProvider, mapping); ok {
+									s.verifySSHPasswordAuth(taskCtx, instanceID, verifyHost, verifyPort, currentInstance.Username, currentInstance.Password)
+								} else {
+									global.APP_LOG.Debug("实例没有无歧义的SSH密码验证端点，跳过远程验证",
+										zap.Uint("instanceId", instanceID),
+										zap.String("networkType", effectiveInstanceNetworkType(currentInstance.NetworkType, sshVerifyProvider.NetworkType)))
+								}
+							}
+						}
+					}
+				}
+
+				if !passwordSetSuccess {
+					if passwordSetErr == nil {
+						passwordSetErr = fmt.Errorf("实例SSH密码未设置成功")
+					}
+					finalErr := fmt.Errorf("实例创建后处理失败，SSH密码不可用: %w", passwordSetErr)
+					utils.AppendTaskError(taskID, 93, "step.createPostProcessFailed", finalErr)
+					global.APP_LOG.Error("实例创建后处理失败，任务标记为失败",
+						zap.Uint("taskId", taskID),
+						zap.Uint("instanceId", instanceID),
+						zap.String("instanceName", currentInstance.Name),
+						zap.Error(finalErr))
+					_ = global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
+
+					stateManager := s.taskService.GetStateManager()
+					if stateManager != nil {
+						if err := stateManager.CompleteMainTask(taskID, false, finalErr.Error(), nil); err != nil {
+							global.APP_LOG.Error("完成任务失败", zap.Uint("taskId", taskID), zap.Error(err))
 						}
 					} else {
-						global.APP_LOG.Debug("实例SSH密码设置成功",
-							zap.Uint("instanceId", instanceID),
-							zap.String("instanceName", currentInstance.Name))
-						passwordSetSuccess = true
-						break
+						global.APP_LOG.Error("状态管理器未初始化", zap.Uint("taskId", taskID))
 					}
+					return
 				}
 
-				// 密码设置成功后，验证SSH密码认证是否真正可用；验证失败只记录，不覆盖 lxc/incus exec 已成功写入的结果。
-				if passwordSetSuccess {
-					s.updateTaskProgress(taskID, 93, "step.verifyingSSHPassword")
-					var sshVerifyProvider providerModel.Provider
-					if err := global.GetDB().First(&sshVerifyProvider, providerID).Error; err == nil {
-						var sshPortMapping providerModel.Port
-						mappingErr := global.GetDB().Where(
-							"instance_id = ? AND is_ssh = ? AND status = ? AND protocol IN ?",
-							instanceID, true, "active", []string{"tcp", "both"},
-						).First(&sshPortMapping).Error
-						var mapping *providerModel.Port
-						mappingLookupOK := true
-						if mappingErr == nil {
-							mapping = &sshPortMapping
-						} else if !errors.Is(mappingErr, gorm.ErrRecordNotFound) {
-							mappingLookupOK = false
-							global.APP_LOG.Warn("查询SSH密码验证端点失败，跳过远程密码验证",
-								zap.Uint("instanceId", instanceID), zap.Error(mappingErr))
-						}
-						if mappingLookupOK {
-							if verifyHost, verifyPort, ok := passwordVerificationEndpoint(currentInstance, sshVerifyProvider, mapping); ok {
-								s.verifySSHPasswordAuth(taskCtx, instanceID, verifyHost, verifyPort, currentInstance.Username, currentInstance.Password)
-							} else {
-								global.APP_LOG.Debug("实例没有无歧义的SSH密码验证端点，跳过远程验证",
-									zap.Uint("instanceId", instanceID),
-									zap.String("networkType", effectiveInstanceNetworkType(currentInstance.NetworkType, sshVerifyProvider.NetworkType)))
-							}
-						}
-					}
-				}
 			}
-
-			if !passwordSetSuccess {
-				if passwordSetErr == nil {
-					passwordSetErr = fmt.Errorf("实例SSH密码未设置成功")
-				}
-				finalErr := fmt.Errorf("实例创建后处理失败，SSH密码不可用: %w", passwordSetErr)
-				utils.AppendTaskError(taskID, 93, "step.createPostProcessFailed", finalErr)
-				global.APP_LOG.Error("实例创建后处理失败，任务标记为失败",
-					zap.Uint("taskId", taskID),
-					zap.Uint("instanceId", instanceID),
-					zap.String("instanceName", currentInstance.Name),
-					zap.Error(finalErr))
-				_ = global.GetDB().Model(&providerModel.Instance{}).Where("id = ?", instanceID).Update("status", "error").Error
-
-				stateManager := s.taskService.GetStateManager()
-				if stateManager != nil {
-					if err := stateManager.CompleteMainTask(taskID, false, finalErr.Error(), nil); err != nil {
-						global.APP_LOG.Error("完成任务失败", zap.Uint("taskId", taskID), zap.Error(err))
-					}
-				} else {
-					global.APP_LOG.Error("状态管理器未初始化", zap.Uint("taskId", taskID))
-				}
-				return
-			}
-
 			s.updateTaskProgress(taskID, 95, "step.configuringNetworkMonitor")
 			if monitoringStatus.TrafficEnabled && !monitoringStatus.PmacctReady && !monitoringStatus.AgentMonitorReady {
 				global.APP_LOG.Debug("创建后未获得可用监控记录，后续调度或人工同步仍可补齐",
@@ -590,6 +593,10 @@ func (s *Service) finalizeInstanceCreation(ctx context.Context, task *adminModel
 
 			// 最终完成状态判断：走到这里说明实例后处理关键步骤均成功。
 			completionMessage := "step.createCompleted"
+			if setup.UsesConsole() {
+				completionMessage = setup.ProgressStep()
+				s.updateTaskProgress(taskID, 99, completionMessage)
+			}
 
 			// 标记任务最终完成
 			// 使用统一状态管理器

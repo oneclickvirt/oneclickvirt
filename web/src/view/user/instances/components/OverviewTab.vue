@@ -2,7 +2,10 @@
   <div class="overview-content">
     <!-- SSH连接信息 -->
     <div class="connection-section">
-      <h3>{{ $t('user.instanceDetail.sshConnection') }}</h3>
+      <h3>{{ $t(usesGuestConsole(instance) ? 'user.instanceDetail.webConsole' : 'user.instanceDetail.sshConnection') }}</h3>
+      <p v-if="usesGuestConsole(instance)">
+        {{ $t('user.instanceDetail.consoleLoginHint') }}
+      </p>
       <div class="connection-grid">
         <div class="connection-item">
           <span class="label">{{ $t('user.instanceDetail.publicIPv4') }}</span>
@@ -86,7 +89,10 @@
             </el-button>
           </div>
         </div>
-        <div class="connection-item">
+        <div
+          v-if="!usesGuestConsole(instance)"
+          class="connection-item"
+        >
           <span class="label">{{ $t('user.instanceDetail.sshPort') }}</span>
           <div class="value-with-action">
             <span class="value">{{ instance.sshPort || 22 }}</span>
@@ -100,7 +106,10 @@
             </el-button>
           </div>
         </div>
-        <div class="connection-item">
+        <div
+          v-if="!usesGuestConsole(instance)"
+          class="connection-item"
+        >
           <span class="label">{{ $t('user.instanceDetail.username') }}</span>
           <div class="value-with-action">
             <span class="value">{{ instance.username || 'root' }}</span>
@@ -192,6 +201,7 @@
 </template>
 
 <script setup>
+import { usesGuestConsole } from '@/utils/guest-profiles'
 import OsIcon from '@/components/OsIcon.vue'
 import { useInstanceFormatters } from '../composables/useInstanceFormatters'
 

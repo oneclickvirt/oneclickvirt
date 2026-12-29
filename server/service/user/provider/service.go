@@ -8,6 +8,7 @@ import (
 
 	"oneclickvirt/global"
 	adminModel "oneclickvirt/model/admin"
+	providerModel "oneclickvirt/model/provider"
 	"oneclickvirt/service/interfaces"
 
 	"go.uber.org/zap"
@@ -88,11 +89,12 @@ func (s *Service) ProcessCreateInstanceTask(ctx context.Context, task *adminMode
 	s.updateTaskProgress(task.ID, 30, "step.callingProviderCreate")
 
 	// 阶段2: Provider创建实例（无事务，根据ExecutionRule自动选择API或SSH）(30% -> 60%)
-	apiError := s.executeProviderCreation(ctx, task, instance)
+	var setup providerModel.GuestSetup
+	apiError := s.executeProviderCreation(ctx, task, instance, &setup)
 
 	// 阶段3: 结果处理（快速事务）
 	global.APP_LOG.Debug("开始处理实例创建结果", zap.Uint("taskId", task.ID), zap.Bool("hasApiError", apiError != nil))
-	if finalizeErr := s.finalizeInstanceCreation(ctx, task, instance, apiError); finalizeErr != nil {
+	if finalizeErr := s.finalizeInstanceCreation(ctx, task, instance, apiError, setup); finalizeErr != nil {
 		if errors.Is(finalizeErr, interfaces.ErrAsyncCompletion) {
 			global.APP_LOG.Info("实例创建已移交后台处理", zap.Uint("taskId", task.ID))
 			return finalizeErr

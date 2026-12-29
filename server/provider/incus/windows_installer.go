@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"oneclickvirt/global"
+	providerModel "oneclickvirt/model/provider"
 	"oneclickvirt/provider"
 	"oneclickvirt/utils"
 
@@ -111,6 +112,12 @@ func (i *IncusProvider) createWindowsInstallerVM(ctx context.Context, config pro
 		}
 	}
 
+	if _, err := utils.ExecuteShellCommandContext(ctx, i.sshClient, provider.WindowsInstallerBootCommand("incus", config.Name)); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		global.APP_LOG.Warn("无法优先引导 Windows 系统盘，保留原有 ISO 启动顺序", zap.Error(err))
+	}
 	updateProgress(58, "挂载Windows安装盘...")
 	addISOCommand := fmt.Sprintf("incus config device add %s install disk source=%s boot.priority=10", shellSingleQuote(config.Name), shellSingleQuote(repackedISO))
 	if _, err := utils.ExecuteShellCommandContext(ctx, i.sshClient, addISOCommand); err != nil {
@@ -128,6 +135,7 @@ func (i *IncusProvider) createWindowsInstallerVM(ctx context.Context, config pro
 	if err := utils.WaitForInstallerRunning(bootCtx, i.sshClient, incusInstanceStatusCommand(config.Name), guestBootTimeout); err != nil {
 		return fmt.Errorf("等待 Windows 安装型虚拟机 %s 稳定运行失败: %w", config.Name, err)
 	}
+	config.ReportSetup(providerModel.SetupInstaller)
 	updateProgress(100, "虚拟机已运行，请打开控制台确认引导并完成 Windows 安装")
 	return nil
 }

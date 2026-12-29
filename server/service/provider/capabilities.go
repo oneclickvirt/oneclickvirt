@@ -64,9 +64,28 @@ printf '\nMEMORY='; awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null
 printf '\nDISK='; df -Pk / 2>/dev/null | awk 'NR==2 {print $4}'
 `
 
+// The root disk remains the fallback when the daemon lives outside the
+// current mount namespace. The final iDroid check runs on its actual volume.
+const dockerDiskProbe = `
+if root=$(timeout 3 docker info --format '{{.DockerRootDir}}' 2>/dev/null); then
+    case "$root" in
+        /*)
+            if [ -d "$root/volumes" ]; then root="$root/volumes"; fi
+            if [ -d "$root" ]; then
+                df -Pk "$root" 2>/dev/null | awk 'NR==2 && $4 ~ /^[0-9]+$/ {print "DISK=" $4}'
+            fi
+            ;;
+    esac
+fi
+`
+
+func usesDockerStorage(kind string) bool {
+	return kind == "docker" || kind == "orbstack"
+}
+
 // AgentCapabilities normalizes complete info frames. A missing capability
 // requires a remote probe, while a reported false is a valid result.
-func AgentCapabilities(raw json.RawMessage, now time.Time) string {
+func AgentCapabilities(raw json.RawMessage, now time.Time, providerType string) string {
 	var c utils.HostCapabilities
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &c) != nil || json.Unmarshal(raw, &fields) != nil {
@@ -76,6 +95,14 @@ func AgentCapabilities(raw json.RawMessage, now time.Time) string {
 		if v := fields[key]; len(v) == 0 || string(v) == "null" {
 			return ""
 		}
+	}
+	if usesDockerStorage(providerType) {
+		var dockerMB *int64
+		if json.Unmarshal(fields["dockerVolumeAvailableMB"], &dockerMB) != nil || dockerMB == nil || *dockerMB < 0 {
+			// Older agents only measured /. Let the legacy probe inspect Docker.
+			return ""
+		}
+		c.AvailableDiskMB = *dockerMB
 	}
 	// Pre-0.4.6 agents only checked the module. Re-probe a positive
 	// claim unless this frame also confirms per-instance binderfs. Older
@@ -121,7 +148,7 @@ func probeHostCapabilities(providerID uint, prov provider.Provider, legacy bool)
 		return
 	}
 	var current providerModel.Provider
-	if err := db.Select("id, architecture, capabilities, connection_type").First(&current, providerID).Error; err != nil {
+	if err := db.Select("id, type, architecture, capabilities, connection_type").First(&current, providerID).Error; err != nil {
 		return
 	}
 	var saved utils.HostCapabilities
@@ -133,7 +160,11 @@ func probeHostCapabilities(providerID uint, prov provider.Provider, legacy bool)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	output, err := prov.ExecuteSSHCommand(ctx, hostCapabilitiesProbeCommand)
+	command := hostCapabilitiesProbeCommand
+	if usesDockerStorage(current.Type) {
+		command += dockerDiskProbe
+	}
+	output, err := prov.ExecuteSSHCommand(ctx, command)
 	if err != nil {
 		global.APP_LOG.Debug("宿主能力远程探测失败", zap.Uint("providerID", providerID), zap.Error(err))
 		return

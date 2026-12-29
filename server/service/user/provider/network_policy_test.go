@@ -45,7 +45,7 @@ func TestQueuedNetworkChoiceRechecksRevokedGrantBeforeNodeAccess(t *testing.T) {
 		t.Fatalf("queued preparation bypassed revoked grant: %v", err)
 	}
 	instance := providerModel.Instance{ID: 1, ProviderID: 1, NetworkType: req.NetworkType}
-	if err := NewService().executeProviderCreation(context.Background(), &task, &instance); err == nil || !strings.Contains(err.Error(), "未开放") {
+	if err := NewService().executeProviderCreation(context.Background(), &task, &instance, nil); err == nil || !strings.Contains(err.Error(), "未开放") {
 		t.Fatalf("queued execution reached node after grant revoked: %v", err)
 	}
 }

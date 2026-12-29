@@ -96,7 +96,12 @@ func TestMobileReadinessSignals(t *testing.T) {
 		text  string
 		want  bool
 	}{
-		{"ReDroid viewer", redroidConsole, "viewer-ready", true},
+		{"ReDroid viewer without a display", redroidConsole, "viewer-ready", false},
+		{"ReDroid launcher", redroidConsole, "1\nmCurrentFocus=Window{abc u0 com.android.launcher/.Launcher}", true},
+		{"ReDroid custom app", redroidConsole, "1\nmCurrentFocus=Window{abc u0 com.example.app/.Main}", true},
+		{"ReDroid no window service", redroidConsole, "1\nCan't find service: window", false},
+		{"ReDroid still booting", redroidConsole, "1\nmCurrentFocus=Window{abc u0 com.android.settings/.FallbackHome}", false},
+		{"ReDroid ANR", redroidConsole, "1\nmCurrentFocus=Window{abc u0 Application Not Responding: com.example.app/.Main}", false},
 		{"ReDroid guest booting", redroidConsole, "Android boot: 0", false},
 		{"Android launcher", emulatorConsole, "1\nmCurrentFocus=Window{abc u0 com.android.launcher3/.QuickstepLauncher}", true},
 		{"Android setup still active", emulatorConsole, "1\nmCurrentFocus=Window{abc u0 com.android.settings/.FallbackHome", false},
@@ -181,7 +186,7 @@ func TestAndroidProbeBoundsContainerProcesses(t *testing.T) {
 	// BusyBox timeout does not kill a shell's descendants. Each ADB
 	// invocation must have its own timeout, including during bootstrap.
 	if strings.Count(redroidViewerEntrypoint(0), "timeout -k 1 4 adb ") != 2 ||
-		!strings.Contains(redroidConsole.script, "timeout -k 1 4 adb ") ||
+		strings.Count(redroidConsole.script, "timeout -k 1 4 adb ") != 3 ||
 		!strings.Contains(redroidConsole.script, "exec node ") {
 		t.Fatal("ReDroid probes must not leave unbounded child processes")
 	}

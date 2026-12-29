@@ -55,7 +55,17 @@ mv -f -- "$work/install.iso" "$dst"
 // The root disk may be local to the new VM (-s) or inherited from a profile.
 // Configure this instance only, including the older CLI's split key/value form.
 func WindowsInstallerDiskCommand(cli, name, size string) string {
-	return fmt.Sprintf(`%[1]s config device override %[2]s root size=%[3]s ||
-%[1]s config device set %[2]s root size=%[3]s ||
-%[1]s config device set %[2]s root size %[3]s`, utils.ShellSingleQuote(cli), utils.ShellSingleQuote(name), utils.ShellSingleQuote(size))
+	return windowsRootOption(cli, name, "size", size)
+}
+
+// Boot the new, empty disk first and fall through to the installation media.
+// Later reboots will prefer Windows without detaching a still-needed DVD.
+func WindowsInstallerBootCommand(cli, name string) string {
+	return windowsRootOption(cli, name, "boot.priority", "20")
+}
+
+func windowsRootOption(cli, name, key, value string) string {
+	return fmt.Sprintf(`%[1]s config device override %[2]s root %[3]s=%[4]s ||
+%[1]s config device set %[2]s root %[3]s=%[4]s ||
+%[1]s config device set %[2]s root %[3]s %[4]s`, utils.ShellSingleQuote(cli), utils.ShellSingleQuote(name), key, utils.ShellSingleQuote(value))
 }

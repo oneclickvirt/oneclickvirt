@@ -157,6 +157,8 @@ export default {
     verifyingSSHPassword: "Verifying SSH password availability",
     configuringNetworkMonitor: "Configuring network monitoring",
     startingTrafficSync: "Starting traffic synchronization",
+    installerStarted: "Installer started. Open the console to finish installation or initial setup.",
+    viewerReady: "Web console and guest display are ready.",
     skipSSHDetection: "No port mapping, skipping SSH detection",
     sshPortOpened: "Instance SSH port is now open",
     createCompleted: "Instance created successfully",

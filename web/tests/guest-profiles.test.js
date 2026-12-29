@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  usesGuestConsole,
   filterGuestImages,
   isGuestImageSelectable,
   kernelVersionAtLeast
@@ -253,4 +254,15 @@ test('only the original failing archive displays a read-only boot note in the im
   ui.handleEdit(row)
   ui.handleCreate()
   assert.equal(ui.editBootWarning.value, '')
+})
+
+test('only console guests without a managed login omit root SSH actions', () => {
+  const vm = { instanceType: 'vm', providerType: 'proxmox', osType: 'windows' }
+  for (const osType of ['windows', 'macos', 'android']) assert.equal(usesGuestConsole({ ...vm, osType }), true)
+  for (const osType of ['ios', 'redroid', 'macos', 'windows']) {
+    assert.equal(usesGuestConsole({ providerType: 'docker', instanceType: 'container', osType }), true)
+  }
+  for (const override of [{ osType: 'debian' }, { username: 'root' }, { password: 'configured' }, { providerType: 'qemu' }]) {
+    assert.equal(usesGuestConsole({ ...vm, ...override }), false)
+  }
 })

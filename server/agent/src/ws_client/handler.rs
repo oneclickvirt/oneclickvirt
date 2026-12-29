@@ -126,6 +126,44 @@ fn ashmem_compat() -> Option<bool> {
     None
 }
 
+fn free_space_mb(path: &str) -> Option<i64> {
+    std::ffi::CString::new(path).ok().and_then(|root| unsafe {
+        let mut stats: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(root.as_ptr(), &mut stats) == 0 {
+            Some((stats.f_bavail as u128 * stats.f_frsize as u128 / 1_048_576) as i64)
+        } else {
+            None
+        }
+    })
+}
+
+// A separate Docker data disk is common on small VPS root filesystems.
+// Do not expose the daemon path in the info frame or block WS startup.
+fn docker_free_mb(root: &str) -> Option<i64> {
+    let root = root.trim();
+    if !root.starts_with('/') || root.contains(['\n', '\r']) {
+        return None;
+    }
+    free_space_mb(&format!("{root}/volumes")).or_else(|| free_space_mb(root))
+}
+
+async fn docker_volume_space() -> Option<i64> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(3),
+        tokio::process::Command::new("docker")
+            .args(["info", "--format", "{{.DockerRootDir}}"])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    docker_free_mb(std::str::from_utf8(&output.stdout).ok()?)
+}
+
 fn detect_host_capabilities() -> serde_json::Value {
     let architecture = match std::env::consts::ARCH {
         "x86_64" => "amd64",
@@ -203,17 +241,7 @@ fn detect_host_capabilities() -> serde_json::Value {
         })
         .unwrap_or_default()
         / 1024;
-    let available_disk_mb = std::ffi::CString::new("/")
-        .ok()
-        .and_then(|root| unsafe {
-            let mut stats: libc::statvfs = std::mem::zeroed();
-            if libc::statvfs(root.as_ptr(), &mut stats) == 0 {
-                Some((stats.f_bavail as u128 * stats.f_frsize as u128 / 1_048_576) as i64)
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default();
+    let available_disk_mb = free_space_mb("/").unwrap_or_default();
     let observed_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs().to_string())
@@ -401,6 +429,10 @@ where
         .map(|s| s.trim().to_string())
         .unwrap_or_else(|_| std::env::var("HOSTNAME").unwrap_or_else(|_| "unknown".to_string()));
 
+    let mut capabilities = detect_host_capabilities();
+    if let Some(space) = docker_volume_space().await {
+        capabilities["dockerVolumeAvailableMB"] = serde_json::json!(space);
+    }
     let info_frame = WsFrame {
         msg_type: "info".to_string(),
         id: None,
@@ -408,7 +440,7 @@ where
             serde_json::to_value(InfoPayload {
                 hostname,
                 version: env!("CARGO_PKG_VERSION").to_string(),
-                capabilities: detect_host_capabilities(),
+                capabilities,
                 secret: Some(secret.to_string()),
             })
             .unwrap(),
@@ -1049,6 +1081,19 @@ async fn dispatch_api_request(
 mod lifecycle_tests {
     use super::*;
     use tokio_tungstenite::{WebSocketStream, tungstenite::protocol::Role};
+
+    #[test]
+    fn docker_disk_uses_an_absolute_daemon_path() {
+        for bad in [
+            "",
+            "relative",
+            "/tmp\n/invalid",
+            "/nonexistent-ocv-docker-dir",
+        ] {
+            assert_eq!(docker_free_mb(bad), None);
+        }
+        assert!(docker_free_mb("/tmp\n").is_some());
+    }
 
     #[test]
     fn compatibility_probe_distinguishes_unknown_and_unavailable() {

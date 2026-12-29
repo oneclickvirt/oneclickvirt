@@ -49,6 +49,7 @@ type PortMappingRequest struct {
 
 // ResetTaskContext 重置任务上下文
 type ResetTaskContext struct {
+	Setup                  providerModel.GuestSetup
 	Instance               providerModel.Instance
 	Provider               providerModel.Provider
 	SystemImage            systemModel.SystemImage
@@ -273,7 +274,11 @@ func (s *TaskService) executeResetTask(ctx context.Context, task *adminModel.Tas
 	if passwordErr != nil {
 		return fmt.Errorf("实例已重建，但密码设置失败，请重新设置密码: %w", passwordErr)
 	}
-	s.updateTaskProgress(task.ID, 100, "step.resetCompleted")
+	completion := "step.resetCompleted"
+	if resetCtx.Setup.UsesConsole() {
+		completion = resetCtx.Setup.ProgressStep()
+	}
+	s.updateTaskProgress(task.ID, 100, completion)
 
 	global.APP_LOG.Info("用户实例重置成功",
 		zap.Uint("taskId", task.ID),
@@ -760,6 +765,7 @@ func (s *TaskService) resetTask_CreateNewInstance(ctx context.Context, task *adm
 	// 准备创建请求（使用与正常创建完全相同的逻辑）
 	createReq := provider2.CreateInstanceRequest{
 		InstanceConfig: providerModel.ProviderInstanceConfig{
+			SetupResult:          &resetCtx.Setup,
 			Name:                 resetCtx.OldInstanceName,
 			ContainerCreateToken: newInstance.ContainerCreateToken,
 			Image:                resetCtx.Instance.Image,
@@ -879,13 +885,15 @@ func (s *TaskService) resetTask_CreateNewInstance(ctx context.Context, task *adm
 
 // resetTask_SetPassword 阶段5: 设置新密码
 func (s *TaskService) resetTask_SetPassword(ctx context.Context, task *adminModel.Task, resetCtx *ResetTaskContext) error {
-	s.updateTaskProgress(task.ID, 70, "step.settingPassword")
+	if !resetCtx.Setup.UsesConsole() {
+		s.updateTaskProgress(task.ID, 70, "step.settingPassword")
 
-	// 生成新密码
-	if strings.TrimSpace(resetCtx.NewPassword) == "" {
-		resetCtx.NewPassword = utils.GenerateStrongPassword(12)
+		// 生成新密码
+		if strings.TrimSpace(resetCtx.NewPassword) == "" {
+			resetCtx.NewPassword = utils.GenerateStrongPassword(12)
+		}
+
 	}
-
 	// 获取内网IP
 	providerApiService := &provider2.ProviderApiService{}
 	prov, _, err := providerApiService.GetProviderByID(resetCtx.Provider.ID)
@@ -904,6 +912,11 @@ func (s *TaskService) resetTask_SetPassword(ctx context.Context, task *adminMode
 		}
 	}
 
+	if resetCtx.Setup.UsesConsole() {
+		resetCtx.NewPassword = ""
+		s.updateTaskProgress(task.ID, 70, resetCtx.Setup.ProgressStep())
+		return nil
+	}
 	// 设置密码（带重试）
 	providerService := provider2.GetProviderService()
 	maxRetries := 3
@@ -953,6 +966,7 @@ func (s *TaskService) resetTask_UpdateInstanceInfo(ctx context.Context, task *ad
 			updates["password"] = resetCtx.NewPassword
 		}
 
+		resetCtx.Setup.ApplyLogin(updates)
 		if resetCtx.NewPrivateIP != "" {
 			updates["private_ip"] = resetCtx.NewPrivateIP
 		}

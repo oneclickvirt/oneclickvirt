@@ -65,6 +65,10 @@ func (p *ProxmoxProvider) sshCreateInstanceWithProgress(ctx context.Context, con
 		}
 	}
 
+	if config.SetupResult == nil {
+		config.SetupResult = new(providerModel.GuestSetup)
+	}
+	*config.SetupResult = providerModel.SetupSSH
 	updateProgress(40, "创建虚拟机配置...")
 
 	// 根据实例类型创建容器或虚拟机
@@ -113,12 +117,14 @@ func (p *ProxmoxProvider) sshCreateInstanceWithProgress(ctx context.Context, con
 		return fmt.Errorf("配置端口映射失败: %w", err)
 	}
 
-	// 配置SSH密码 - 在实例启动后，使用vmid而不是实例名称
-	updateProgress(92, "配置SSH密码...")
-	if err := p.configureInstanceSSHPasswordByVMID(ctx, vmid, config); err != nil {
-		return fmt.Errorf("配置SSH密码失败: %w", err)
-	}
+	if !config.SetupResult.UsesConsole() {
+		// 配置SSH密码 - 在实例启动后，使用vmid而不是实例名称
+		updateProgress(92, "配置SSH密码...")
+		if err := p.configureInstanceSSHPasswordByVMID(ctx, vmid, config); err != nil {
+			return fmt.Errorf("配置SSH密码失败: %w", err)
+		}
 
+	}
 	// 初始化流量监控（仅当 provider 启用流量统计时才生效）
 	updateProgress(95, "配置实例网络监控...")
 	if err := p.initializePmacctMonitoring(ctx, vmid, config.Name); err != nil {

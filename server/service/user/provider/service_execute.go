@@ -57,7 +57,7 @@ func requiresConfiguredIPv6Pool(providerType, networkType, ipv6PortMappingMethod
 }
 
 // executeProviderCreation 阶段2: Provider创建实例 (30% -> 60%)，根据ExecutionRule自动选择API或SSH
-func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.Task, instance *providerModel.Instance) error {
+func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.Task, instance *providerModel.Instance, setup *providerModel.GuestSetup) error {
 	global.APP_LOG.Debug("开始Provider创建实例阶段", zap.Uint("taskId", task.ID))
 
 	// 检查上下文状态
@@ -350,6 +350,7 @@ func (s *Service) executeProviderCreation(ctx context.Context, task *adminModel.
 
 	// 构建实例配置，使用实际数值而非ID
 	instanceConfig := provider.InstanceConfig{
+		SetupResult:                setup,
 		Name:                       instance.Name,
 		ContainerCreateToken:       instance.ContainerCreateToken,
 		Image:                      imageName,

@@ -139,6 +139,18 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 		global.APP_LOG.Warn("初始化特殊运行时流量监控失败", zap.Error(err))
 	}
 
+	// Dockurr exposes an installer before the OS is usable. WDS does not
+	// use this viewer and retains its existing login handling.
+	switch specialImage.Kind {
+	case "macos":
+		config.ReportSetup(providerModel.SetupInstaller)
+	case "windows":
+		if strings.HasPrefix(specialImage.Image, "dockurr/windows:") {
+			config.ReportSetup(providerModel.SetupInstaller)
+		}
+	case "ios", "android", "android-emulator":
+		config.ReportSetup(providerModel.SetupViewer)
+	}
 	updateProgress(100, "特殊Docker实例创建完成")
 	global.APP_LOG.Info("特殊Docker运行时实例创建成功",
 		zap.String("name", utils.TruncateString(config.Name, 32)),
@@ -676,7 +688,7 @@ func androidEmulatorDataVolumeName(instanceName string) string {
 	return name
 }
 
-const defaultAndroidWebConsoleImage = "shmayro/scrcpy-web:latest"
+const defaultAndroidWebConsoleImage = "shmayro/scrcpy-web@sha256:952c4b5493c677c68fa573f0ffd96e87d15fbb65169a90d9715c00ea3e84a92c"
 
 func androidWebContainerName(instanceName string) string {
 	return "ocv-viewer-" + strings.Trim(instanceName, "-")
@@ -874,6 +886,11 @@ func (d *DockerProvider) createDockerIOSRuntime(ctx context.Context, config prov
 	updateProgress(88, "等待 iDroid 固件初始化和浏览器画面就绪...")
 	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, idroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
 		return err
+	}
+	// Enable recovery only after first boot. A failed firmware download
+	// must not leave a container in an automatic restart loop.
+	if _, err := utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, d.runtime.CLI+" update --restart unless-stopped "+containerName, 15*time.Second); err != nil {
+		global.APP_LOG.Warn("设置 iDroid 自动恢复失败，保留已就绪的实例", zap.Error(err))
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
 		return fmt.Errorf("保存 iDroid Web Console 元数据失败: %w", err)

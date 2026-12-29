@@ -17,6 +17,21 @@ const normalizeOsType = (value) => {
   return normalized
 }
 
+// An installed Linux guest, a custom account and old records retain their
+// existing login actions. Never synthesize a root/22 login for an installer.
+export const usesGuestConsole = (instance) => {
+  if (!instance || instance.username || instance.password) return false
+  const os = normalizeOsType(instance.osType)
+  const provider = String(instance.providerType || '').toLowerCase()
+  const type = instance.instanceType || instance.type
+  if (type === 'container' && ['docker', 'orbstack'].includes(provider)) {
+    return ['ios', 'android', 'macos', 'windows'].includes(os)
+  }
+  if (type !== 'vm') return false
+  if (provider === 'lxd' || provider === 'incus') return os === 'windows'
+  return ['proxmox', 'proxmoxve'].includes(provider) && ['windows', 'macos', 'android'].includes(os)
+}
+
 const hasHostProbe = (host) => {
   if (!host || typeof host !== 'object') return false
   return Boolean(

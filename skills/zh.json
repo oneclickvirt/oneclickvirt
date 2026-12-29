@@ -94,6 +94,8 @@
   "diagnostics": "诊断",
   "logsHint": "当前 API 可读取实例状态与任务错误，暂不提供客户机内部日志。",
   "restore": "打开 OneClickVirt",
+  "installerStarted": "安装环境已启动，请打开控制台完成安装或首次设置。",
+  "viewerReady": "网页控制台和客体画面已就绪。",
   "taskHint": "页面显示时每 10 秒刷新状态；任务受理后仍可能失败，请确认最终状态。",
   "standaloneTitle": "OneClickVirt 主控安装",
   "standaloneHint": "此插件只连接到独立安装的 OneClickVirt 主控。请先安装并运行主控，之后才能登录、关联插件和管理资源。",

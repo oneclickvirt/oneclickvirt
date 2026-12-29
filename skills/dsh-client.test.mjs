@@ -103,6 +103,7 @@ test('native page keeps mounted state across navigation; both roles can create a
     await waitFor(() => window.document.body.textContent.includes('Submitted.') || window.document.querySelector('.ocv-error'))
     assert(window.document.body.textContent.includes('Submitted.'), window.document.querySelector('.ocv-error')?.textContent || JSON.stringify(backend.state.requests.at(-1)))
     assert.equal(window.document.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Tasks')
+    await waitFor(() => window.document.body.textContent.includes('Installer started. Open the console to finish setup.'))
     await settle(() => click('Create instance'))
     await settle(() => change(named('Node'), '4'))
     assert.equal(named('Instance type').value, 'container')

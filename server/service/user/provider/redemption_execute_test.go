@@ -38,7 +38,7 @@ func TestQueuedRedemptionCopyRevalidatesTransportAndGPUBeforeNodeAccess(t *testi
 		}
 		task := adminModel.Task{ID: uint(idx + 1), TaskData: string(data)}
 		instance := providerModel.Instance{ID: uint(idx + 1), ProviderID: node.ID, Name: "guest", InstanceType: "container"}
-		err = NewService().executeProviderCreation(context.Background(), &task, &instance)
+		err = NewService().executeProviderCreation(context.Background(), &task, &instance, nil)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("queued task reached provider loading/creation despite changed node configuration: %v", err)
 		}

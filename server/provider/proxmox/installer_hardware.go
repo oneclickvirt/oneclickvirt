@@ -49,7 +49,7 @@ func selectInstallerHardware(raw, storage, macCPU string, legacyVGA, virgl bool)
 	media := installerMediaPath(raw)
 	switch {
 	case isProxmoxMacOSInstallerImageURL(raw):
-		return installerHardware{"vmxnet3", macOSMachineFlags(storage, macCPU), "sata1;sata2;sata0"}
+		return installerHardware{"vmxnet3", macOSMachineFlags(storage, macCPU), "sata1;sata0;sata2"}
 	case proxmoxInstallerOSType(raw) == "l26":
 		// The new system disk starts empty. Fall through to the DVD once,
 		// then prefer the installed bootloader without ejecting the ISO.
@@ -67,10 +67,48 @@ func selectInstallerHardware(raw, storage, macCPU string, legacyVGA, virgl bool)
 		}
 		return hw
 	case provider.IsWindows11Installer(media):
-		return installerHardware{"e1000", " --machine q35 --bios ovmf --efidisk0 " + shellSingleQuote(storage+":1,efitype=4m,pre-enrolled-keys=1") + " --tpmstate0 " + shellSingleQuote(storage+":1,version=v2.0"), "ide2;sata0"}
+		return installerHardware{"e1000", " --machine q35 --bios ovmf --efidisk0 " + shellSingleQuote(storage+":1,efitype=4m,pre-enrolled-keys=1") + " --tpmstate0 " + shellSingleQuote(storage+":1,version=v2.0"), "sata0;ide2"}
 	case strings.Contains(media, "/windows-virtio/") && strings.HasPrefix(path.Base(media), "virtio_"):
-		return installerHardware{"virtio", " --machine q35 --scsihw virtio-scsi-pci --vga virtio", "ide2;sata0"}
+		return installerHardware{"virtio", " --machine q35 --scsihw virtio-scsi-pci --vga virtio", "sata0;ide2"}
+	case strings.HasPrefix(proxmoxInstallerOSType(raw), "win"):
+		return installerHardware{"e1000", "", "sata0;ide2"}
 	default:
 		return installerHardware{"e1000", "", "ide2;sata0"}
 	}
+}
+
+// Only request optional CPUID features exposed by this host. Nested KVM
+// frequently exposes constant_tsc but cannot provide invariant TSC to guests.
+func macOSCPUOptions(cpuInfo string) string {
+	cpu := "host"
+	flags := make(map[string]bool)
+	for _, line := range strings.Split(cpuInfo, "\n") {
+		key, value, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "vendor_id":
+			if strings.TrimSpace(value) == "AuthenticAMD" {
+				cpu = "Penryn"
+			}
+		case "flags":
+			for _, feature := range strings.Fields(value) {
+				flags[feature] = true
+			}
+		}
+	}
+	options := "-cpu " + cpu + ",kvm=on,vendor=GenuineIntel,+kvm_pv_unhalt,+kvm_pv_eoi,+hypervisor"
+	if flags["invtsc"] {
+		options += ",+invtsc"
+	}
+	if cpu == "Penryn" {
+		for _, flag := range []string{"ssse3", "sse4_2", "popcnt", "avx", "avx2", "aes", "fma", "bmi1", "bmi2", "xsave", "xsaveopt"} {
+			if flags[flag] {
+				options += ",+" + strings.ReplaceAll(flag, "_", ".")
+			}
+		}
+		options += ",check"
+	}
+	return options
 }

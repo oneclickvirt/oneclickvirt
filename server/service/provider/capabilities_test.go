@@ -76,21 +76,21 @@ func (node *capabilityTestNode) ExecuteSSHCommand(context.Context, string) (stri
 
 func TestAgentCapabilityFallbackAndConcurrentUpdate(t *testing.T) {
 	for _, raw := range []string{"", "null", "{}", `{"architecture":"arm64","kernelVersion":"5.15"}`} {
-		if AgentCapabilities([]byte(raw), time.Now()) != "" {
+		if AgentCapabilities([]byte(raw), time.Now(), "lxd") != "" {
 			t.Fatalf("expected fallback for %s", raw)
 		}
 	}
 	now := time.Now()
 	frame := `{"architecture":"aarch64","kernelVersion":"6.1","observedAt":"1","kvmReadableWritable":false,"privilegedContainers":false,"binderLinux":true,"arm32EL0":false,"seccompUnconfined":true,"availableDiskMB":51200,"totalMemoryMB":8192,"totalCpuCores":4}`
-	if AgentCapabilities([]byte(frame), now) != "" {
+	if AgentCapabilities([]byte(frame), now, "lxd") != "" {
 		t.Fatal("legacy module-only binder capability must trigger the remote probe")
 	}
-	if AgentCapabilities([]byte(strings.Replace(frame, `"arm32EL0":false`, `"arm32EL0":null`, 1)), now) != "" {
+	if AgentCapabilities([]byte(strings.Replace(frame, `"arm32EL0":false`, `"arm32EL0":null`, 1)), now, "lxd") != "" {
 		t.Fatal("an inconclusive arm32EL0 capability must trigger the remote probe")
 	}
 	var got utils.HostCapabilities
 	withFS := func(value string) string {
-		return AgentCapabilities([]byte(strings.Replace(frame, `"binderLinux":true`, `"binderLinux":true,"binderFS":`+value, 1)), now)
+		return AgentCapabilities([]byte(strings.Replace(frame, `"binderLinux":true`, `"binderLinux":true,"binderFS":`+value, 1)), now, "lxd")
 	}
 	if json.Unmarshal([]byte(withFS("false")), &got) != nil || got.BinderLinux {
 		t.Fatal("a module without binderfs cannot host isolated Android devices")
@@ -115,7 +115,7 @@ func TestAgentCapabilityFallbackAndConcurrentUpdate(t *testing.T) {
 	old := global.GetDB()
 	global.SetDB(db)
 	defer global.SetDB(old)
-	if err := db.Exec("CREATE TABLE providers(id INTEGER PRIMARY KEY, connection_type TEXT, architecture TEXT, capabilities TEXT, deleted_at DATETIME, updated_at DATETIME); INSERT INTO providers(id,connection_type) VALUES(1,'agent')").Error; err != nil {
+	if err := db.Exec("CREATE TABLE providers(id INTEGER PRIMARY KEY, type TEXT, connection_type TEXT, architecture TEXT, capabilities TEXT, deleted_at DATETIME, updated_at DATETIME); INSERT INTO providers(id,connection_type) VALUES(1,'agent')").Error; err != nil {
 		t.Fatal(err)
 	}
 	save := func() {
@@ -149,5 +149,31 @@ func TestAgentCapabilityFallbackAndConcurrentUpdate(t *testing.T) {
 	DetectAndUpdateHostCapabilities(1, node)
 	if read().Source != "agent" {
 		t.Fatal("delayed response overwrote a new agent frame")
+	}
+}
+
+func TestDockerVolumeSpaceOverridesRootOnlyForDocker(t *testing.T) {
+	const legacy = `{"architecture":"aarch64","kernelVersion":"6.1","kvmReadableWritable":false,"privilegedContainers":true,"binderLinux":false,"seccompUnconfined":true,"availableDiskMB":35000,"totalMemoryMB":16384,"totalCpuCores":8}`
+	for _, kind := range []string{"docker", "orbstack", "lxd", "proxmox", "podman"} {
+		docker := kind == "docker" || kind == "orbstack"
+		if (AgentCapabilities([]byte(legacy), time.Now(), kind) == "") != docker {
+			t.Fatal(kind, "incorrect legacy fallback")
+		}
+		frame := strings.TrimSuffix(legacy, "}") + `,"dockerVolumeAvailableMB":206000}`
+		var got utils.HostCapabilities
+		if err := json.Unmarshal([]byte(AgentCapabilities([]byte(frame), time.Now(), kind)), &got); err != nil {
+			t.Fatal(err)
+		}
+		want := int64(35000)
+		if docker {
+			want = 206000
+		}
+		if got.AvailableDiskMB != want {
+			t.Fatal(kind, got)
+		}
+	}
+	got, ok := parseHostCapabilitiesProbe("ARCH=arm64\nKERNEL=6.1\nDISK=35000000\nDISK=210944000\n")
+	if !ok || got.AvailableDiskMB != 206000 {
+		t.Fatal(got)
 	}
 }

@@ -47,7 +47,7 @@ export async function fixture() {
         diskSpecs: [{ id: 'disk-1', sizeMB: 20480, name: '20 GB' }, { id: 'disk-40gb', sizeMB: 40960, name: '40 GB' }],
         bandwidthSpecs: [{ id: 'bandwidth-1', name: '1 Mbps' }],
       })
-      if (/^\/(admin|user)\/tasks$/.test(route)) return send({ list: [{ id: 1, instanceId: 99, errorMessage: 'unrelated' }, { id: 2, instanceId: 7, progress: 60, status: 'running', taskData: '{"password":"hidden"}' }], total: 2 })
+      if (/^\/(admin|user)\/tasks$/.test(route)) return send({ list: [{ id: 1, instanceId: 99, errorMessage: 'unrelated' }, { id: 2, instanceId: 7, progress: 60, status: 'running', statusMessage: 'step.installerStarted', taskData: '{"password":"hidden"}' }], total: 2 })
       if (route.endsWith('/health-check') || route.endsWith('/monitoring/resources') || route.endsWith('/dashboard') || route === '/health' || route === '/config') return send({ healthy: true, cpuUsage: 12, nested: { token: 'hidden', value: 2 } })
       send(null, 404, 'unimplemented fixture route ' + route)
     } catch { if (!res.headersSent) res.writeHead(500); res.end('{}') }

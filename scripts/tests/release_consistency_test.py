@@ -30,7 +30,7 @@ class ReleaseConsistencyTests(unittest.TestCase):
         self.assertIn('EXPECTED_CURRENT_AGENT_VERSION', lifecycle)
         self.assertIn('EXPECTED_COMPATIBLE_AGENT_VERSION', lifecycle)
         version = (root / 'server/constant/version.go').read_text()
-        self.assertIn('const CurrentAgentVersion = "0.4.8"', version)
+        self.assertIn('const CurrentAgentVersion = "0.4.9"', version)
         self.assertIn('const CompatibleAgentVersion = "0.4.0"', version)
         framework = (root / 'action_tests/common/test_framework.sh').read_text()
         self.assertIn('.data.current_agent_version', framework)

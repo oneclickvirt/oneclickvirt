@@ -104,3 +104,21 @@ func TestWindowsInstallerDiskSupportsBothDeviceOrigins(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsBootOrderSupportsInheritedAndLocalRoot(t *testing.T) {
+	for _, cli := range []string{"lxc", "incus"} {
+		for _, mode := range []string{"override", "set", "legacy"} {
+			script := cli + `() {
+    [ "$4" = demo ] && [ "$5" = root ] || return 3
+    if [ "$3" = "$MODE" ]; then [ "$6" = boot.priority=20 ];return;fi
+    [ "$MODE" = legacy ] && [ "$3" = set ] && [ "$6" = boot.priority ] && [ "$7" = 20 ]
+   }
+` + WindowsInstallerBootCommand(cli, "demo")
+			cmd := exec.Command("sh", "-c", script)
+			cmd.Env = []string{"MODE=" + mode}
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%s %s: %s %v", cli, mode, out, err)
+			}
+		}
+	}
+}

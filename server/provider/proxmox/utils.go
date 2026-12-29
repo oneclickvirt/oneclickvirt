@@ -312,6 +312,11 @@ func (p *ProxmoxProvider) cleanupIPv6NATRules(ctx context.Context, vmctid string
 // cleanupVMFiles 清理VM相关文件
 func (p *ProxmoxProvider) cleanupVMFiles(ctx context.Context, vmid string) error {
 	global.APP_LOG.Debug("清理VM文件", zap.String("vmid", vmid))
+	if cmd := removeUnusedNetworkMedia(vmid); cmd != "" {
+		if _, err := utils.ExecuteShellCommandTimeoutContext(ctx, p.sshClient, cmd, 15*time.Second); err != nil {
+			global.APP_LOG.Warn("保留未能核实归属的网络应答盘", zap.String("vmid", vmid), zap.Error(err))
+		}
+	}
 
 	// 获取所有存储名称并清理相关卷
 	storageListCmd := "pvesm status | awk 'NR > 1 {print $1}'"

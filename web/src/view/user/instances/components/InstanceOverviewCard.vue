@@ -153,7 +153,7 @@
             {{ $t('user.instanceDetail.resetSystem') }}
           </el-button>
           <el-button
-            v-if="instance.status === 'running'"
+            v-if="instance.status === 'running' && !usesGuestConsole(instance)"
             type="primary"
             size="small"
             :loading="actionLoading || passwordResetPending"
@@ -165,7 +165,7 @@
           </el-button>
           <!-- Web SSH按钮 -->
           <el-button
-            v-if="instance.status === 'running'"
+            v-if="instance.status === 'running' && !usesGuestConsole(instance)"
             type="primary"
             size="small"
             :disabled="operationLocked || (!instance.hasSshMapping && instance.networkType === 'no_port_mapping')"
@@ -241,6 +241,7 @@
 </template>
 
 <script setup>
+import { usesGuestConsole } from '@/utils/guest-profiles'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Link } from '@element-plus/icons-vue'

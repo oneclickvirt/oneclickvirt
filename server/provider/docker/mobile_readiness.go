@@ -17,29 +17,10 @@ type runtimeConsoleProbe struct {
 
 func viewerReady(output string) bool { return output == "viewer-ready" }
 
-// The viewer and ReDroid share a network namespace. Check the actual guest
-// framework and HTTP listener, not merely a running npm/ADB bootstrap process.
-// The Alpine viewer uses BusyBox timeout, which only signals its direct
-// child. Put a separate deadline on adb so a stuck child cannot outlive sh.
-var redroidConsole = runtimeConsoleProbe{
-	label:    "ReDroid Web Console",
-	boundADB: true,
-	script: `boot=$(timeout -k 1 4 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed) || exit 1
-[ "$(printf '%s' "$boot" | tr -d '\r')" = 1 ] || { echo "Android boot: $boot"; exit 1; }
-exec node -e 'const req = require("http").get("http://127.0.0.1:8000/", res => {
-  res.resume()
-  if (res.statusCode === 200) console.log("viewer-ready")
-  else process.exitCode = 1
-})
-req.setTimeout(4000, () => req.destroy())'`,
-	ready: viewerReady,
-}
-
-var emulatorConsole = runtimeConsoleProbe{
-	label:    "Android Emulator",
-	boundADB: true,
-	execUser: "1300:1301",
-	script: `boot=$(adb shell getprop sys.boot_completed) || exit 1
+// Android may report boot_completed before WindowManager is responsive.
+// Older builds have no "window displays" subcommand. Retry the full dump
+// only if the field is missing, never to override a null focus.
+const androidWindowCheck = `boot=$(adb shell getprop sys.boot_completed) || exit 1
 [ "$(printf '%s' "$boot" | tr -d '\r')" = 1 ] || { echo "Android boot: $boot"; exit 1; }
 echo 1
 windows=$(adb shell 'dumpsys window displays | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2') || exit 1
@@ -47,11 +28,32 @@ case "$windows" in
   *mCurrentFocus=*) printf '%s\n' "$windows" ;;
   *) adb shell 'dumpsys window | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2' || exit 1 ;;
 esac
-wget -q -T 4 -O /dev/null http://127.0.0.1:6080/`,
-	ready: emulatorDesktopReady,
+`
+
+// BusyBox timeout signals its direct child only, so every viewer ADB call
+// also needs an independent deadline. node checks the shared namespace.
+var redroidConsole = runtimeConsoleProbe{
+	label:    "ReDroid Web Console",
+	boundADB: true,
+	script: strings.ReplaceAll(androidWindowCheck, "adb shell", "timeout -k 1 4 adb -s 127.0.0.1:5555 shell") + `exec node -e 'const req = require("http").get("http://127.0.0.1:8000/", res => {
+  res.resume()
+  if (res.statusCode !== 200) process.exitCode = 1
+})
+req.setTimeout(4000, () => req.destroy(new Error("viewer timeout")))'`,
+	ready: func(output string) bool { return androidWindowReady(output, false) },
+}
+
+var emulatorConsole = runtimeConsoleProbe{
+	label: "Android Emulator", boundADB: true, execUser: "1300:1301",
+	script: androidWindowCheck + `wget -q -T 4 -O /dev/null http://127.0.0.1:6080/`,
+	ready:  emulatorDesktopReady,
 }
 
 func emulatorDesktopReady(output string) bool {
+	return androidWindowReady(output, true)
+}
+
+func androidWindowReady(output string, requireLauncher bool) bool {
 	boot, windows, ok := strings.Cut(strings.ToLower(output), "\n")
 	if !ok || strings.TrimSpace(boot) != "1" {
 		return false
@@ -82,7 +84,8 @@ func emulatorDesktopReady(output string) bool {
 		}
 		focus = record[2]
 	}
-	return strings.Contains(focus, "launcher") && strings.Contains(focus, "/") &&
+	// A customized ReDroid image can launch an application at boot.
+	return (!requireLauncher || strings.Contains(focus, "launcher")) && strings.Contains(focus, "/") &&
 		!strings.Contains(focus, "fallbackhome") && !strings.Contains(focus, "not responding") &&
 		!strings.Contains(focus, "application error")
 }
@@ -93,11 +96,19 @@ func emulatorDesktopReady(output string) bool {
 var idroidConsole = runtimeConsoleProbe{
 	label: "iDroid Web Console",
 	script: `python3 -c '
-import io, json, urllib.request
+import http.client, io, json, signal
+signal.alarm(10)
 from PIL import Image
 def get(path, limit):
-    with urllib.request.urlopen("http://127.0.0.1:8080/" + path, timeout=4) as res:
-        return res.read(limit)
+    c = http.client.HTTPConnection("127.0.0.1", 8080, timeout=4)
+    try:
+        c.request("GET", "/" + path)
+        with c.getresponse() as res:
+            if res.status != 200:
+                raise SystemExit(1)
+            return res.read(limit)
+    finally:
+        c.close()
 s = json.loads(get("api/status", 4096))
 if not (s["connected"] and s["power"] and s["width"] > 0 and s["height"] > 0 and s["frames"] > 0):
     print("waiting for guest display")

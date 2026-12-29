@@ -139,6 +139,7 @@ export default {
   networkType: "Network Configuration Type",
   webSSH: "Web SSH",
   webVNC: "Web VNC",
+  consoleLoginHint: "Open Web Console to finish setup or use the guest. OneClickVirt did not set an SSH password.",
   webConsole: "Web Console",
   consoleVnc: "VNC Console",
   consoleSpice: "SPICE Console",

@@ -485,25 +485,23 @@ func (h *AgentHub) readLoop(ac *AgentConn) {
 			var info infoPayload
 			if err := json.Unmarshal(msg.Payload, &info); err == nil && info.Hostname != "" {
 				// Optional second-factor: validate secret in info frame.
-				if info.Secret != "" {
-					var p providerModel.Provider
-					if err := global.GetDB().Select("agent_secret").
-						Where("id = ?", ac.ProviderID).First(&p).Error; err == nil {
-						if p.AgentSecret != "" && info.Secret != p.AgentSecret {
-							global.APP_LOG.Warn("Agent info 帧 secret 验证失败，断开连接",
-								zap.Uint("providerID", ac.ProviderID))
-							if ac.conn != nil {
-								_ = ac.conn.Close()
-							}
-							return
-						}
+				var p providerModel.Provider
+				if err := global.GetDB().Select("agent_secret, type").Where("id = ?", ac.ProviderID).First(&p).Error; err != nil {
+					continue
+				}
+				if info.Secret != "" && p.AgentSecret != "" && info.Secret != p.AgentSecret {
+					global.APP_LOG.Warn("Agent info 帧 secret 验证失败，断开连接",
+						zap.Uint("providerID", ac.ProviderID))
+					if ac.conn != nil {
+						_ = ac.conn.Close()
 					}
+					return
 				}
 				ac.mu.Lock()
 				ac.hostname = info.Hostname
 				ac.mu.Unlock()
 				now := time.Now()
-				caps := providerService.AgentCapabilities(info.Capabilities, now)
+				caps := providerService.AgentCapabilities(info.Capabilities, now, p.Type)
 				go h.withCurrent(ac, func() {
 					h.updateProviderAgentStatusWithCapabilities(ac.ProviderID, "online", &now, ac.remoteAddr, info.Hostname, info.Version, caps)
 				})

@@ -682,8 +682,46 @@ type ProviderImage struct {
 	Metadata    map[string]string `json:"metadata"`
 }
 
+// GuestSetup records what the provider actually brought up. Only a provider
+// which verified an installer or viewer may opt out of Linux SSH provisioning.
+// Zero retains the existing password and SSH requirements.
+type GuestSetup uint8
+
+const (
+	SetupSSH GuestSetup = iota
+	SetupInstaller
+	SetupViewer
+)
+
+func (s GuestSetup) UsesConsole() bool { return s == SetupInstaller || s == SetupViewer }
+
+func (s GuestSetup) ProgressStep() string {
+	if s == SetupInstaller {
+		return "step.installerStarted"
+	}
+	if s == SetupViewer {
+		return "step.viewerReady"
+	}
+	return "step.waitingSSHReady"
+}
+
+func (s GuestSetup) ApplyLogin(updates map[string]interface{}) {
+	if s.UsesConsole() {
+		// A preallocated root password was never applied to this guest.
+		updates["username"], updates["password"] = "", ""
+	}
+}
+
+func (c ProviderInstanceConfig) ReportSetup(setup GuestSetup) {
+	if c.SetupResult != nil && !c.CopyMode {
+		*c.SetupResult = setup
+	}
+}
+
 // ProviderInstanceConfig 实例配置
 type ProviderInstanceConfig struct {
+	// Internal result shared by the provider and the synchronous create caller.
+	SetupResult          *GuestSetup       `json:"-" swaggerignore:"true"`
 	Name                 string            `json:"name"`
 	Image                string            `json:"image"`
 	ImageURL             string            `json:"image_url"`  // 镜像下载URL
