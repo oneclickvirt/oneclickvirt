@@ -95,7 +95,8 @@ func TestMobileConsoleReadinessLifecycle(t *testing.T) {
 }
 
 func TestMobileReadinessSignals(t *testing.T) {
-	const hint = "  mCurrentFocus=Window{9123e52 u0 ImmersiveModeConfirmation}"
+	const hintFocus = "  mCurrentFocus=Window{9123e52 u0 ImmersiveModeConfirmation}"
+	const hint = hintFocus + "\n  Window #4 Window{9123e52 u0 ImmersiveModeConfirmation}:"
 	const home = "  mFocusedApp=ActivityRecord{af51c49 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity} t8}"
 	for _, tc := range []struct {
 		name  string
@@ -116,6 +117,9 @@ func TestMobileReadinessSignals(t *testing.T) {
 		{"fullscreen tutorial over home", emulatorConsole, "1\r\n" + hint + "\r\n" + home, true},
 		{"reversed window order", emulatorConsole, "1\n" + home + "\n" + hint, true},
 		{"fullscreen tutorial before boot", emulatorConsole, "0\n" + hint + "\n" + home, false},
+		{"missing window list", emulatorConsole, "1\n" + hintFocus + "\n" + home, false},
+		{"ANR under tutorial", emulatorConsole, "1\n" + hint + "\n" + home + "\n  Window #7 Window{985f94 u0 Application Not Responding: com.android.systemui}:", false},
+		{"crash under tutorial", redroidConsole, "1\n" + hint + "\n" + home + "\n  Window #7 Window{985f94 u0 Application Error: com.android.systemui}:", false},
 		{"fullscreen tutorial alone", emulatorConsole, "1\n" + hint, false},
 		{"fullscreen tutorial during setup", emulatorConsole, "1\n" + hint + "\nmFocusedApp=ActivityRecord{abc u0 com.android.settings/.FallbackHome}", false},
 		{"different user", emulatorConsole, "1\n" + hint + "\n" + strings.Replace(home, "u0", "u1", 1), false},
@@ -193,7 +197,7 @@ func TestAndroidProbeBoundsContainerProcesses(t *testing.T) {
 	// BusyBox timeout does not kill a shell's descendants. Each ADB
 	// invocation must have its own timeout, including during bootstrap.
 	if strings.Count(redroidViewerEntrypoint(0), "timeout -k 1 4 adb ") != 2 ||
-		strings.Count(redroidConsole.script, "timeout -k 1 4 adb ") != 3 ||
+		strings.Count(redroidConsole.script, "timeout -k 1 4 adb ") != 4 ||
 		!strings.Contains(redroidConsole.script, "exec node ") {
 		t.Fatal("ReDroid probes must not leave unbounded child processes")
 	}
@@ -283,6 +287,35 @@ esac
 		want := devices == "emulator-5554\toffline"
 		if (err == nil) != want || (out == "reconnected") != want {
 			t.Errorf("devices=%q output=%q err=%v", devices, out, err)
+		}
+	}
+}
+
+func TestAndroidTutorialWindowStack(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("requires sh")
+	}
+	const script = `adb() {
+  case "$2" in
+    getprop) echo 1 ;;
+    "dumpsys window displays "*)
+      echo 'mCurrentFocus=Window{4b916cf u0 ImmersiveModeConfirmation}'
+      echo 'mFocusedApp=ActivityRecord{bbc2a32 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t10}' ;;
+    "dumpsys window windows "*)
+      printf '%s\n' "$WINDOWS" | sh -c "cat ${2#dumpsys window windows}" ;;
+    *) exit 2 ;;
+  esac
+}
+wget() { return 0; }
+`
+	const tutorial = "  Window #4 Window{4b916cf u0 ImmersiveModeConfirmation}:"
+	const dialog = "  Window #7 Window{985f94 u0 Application Not Responding: com.android.systemui}:"
+	for _, windows := range []string{tutorial, tutorial + "\n" + dialog, dialog + "\n" + tutorial, ""} {
+		cmd := exec.Command("sh", "-c", script+emulatorConsole.script)
+		cmd.Env = append(cmd.Environ(), "WINDOWS="+windows)
+		output, err := cmd.Output()
+		if (err == nil && emulatorDesktopReady(string(output))) != (windows == tutorial) {
+			t.Errorf("unexpected window stack result for %q: %q %v", windows, output, err)
 		}
 	}
 }

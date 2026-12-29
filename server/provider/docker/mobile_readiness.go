@@ -28,8 +28,13 @@ const androidWindowAfterBoot = `[ "$(printf '%s' "$boot" | tr -d '\r')" = 1 ] ||
 echo 1
 windows=$(adb shell 'dumpsys window displays | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2') || exit 1
 case "$windows" in
-  *mCurrentFocus=*) printf '%s\n' "$windows" ;;
-  *) adb shell 'dumpsys window | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2' || exit 1 ;;
+  *mCurrentFocus=*) ;;
+  *) windows=$(adb shell 'dumpsys window | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2') || exit 1 ;;
+esac
+printf '%s\n' "$windows"
+case "$windows" in
+  *ImmersiveModeConfirmation*)
+    adb shell 'dumpsys window windows | grep -iE "^ *Window #[0-9]+ Window.*(ImmersiveModeConfirmation|Application Not Responding|Application Error)"' || exit 1 ;;
 esac
 `
 
@@ -72,6 +77,7 @@ func androidWindowReady(output string, requireLauncher bool) bool {
 		return false
 	}
 	var focus, app string
+	hintWindow := false
 	for _, line := range strings.Split(windows, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
@@ -82,17 +88,26 @@ func androidWindowReady(output string, requireLauncher bool) bool {
 			focus = line
 		case strings.HasPrefix(line, "mfocusedapp=activityrecord{"):
 			app = line
+		case strings.HasPrefix(line, "window #"):
+			// A full-screen tutorial can obscure the System UI crash/ANR
+			// dialog even when Android reports the launcher as focused.
+			if strings.Contains(line, "application not responding:") || strings.Contains(line, "application error:") {
+				return false
+			}
+			if strings.Contains(line, " immersivemodeconfirmation}:") {
+				hintWindow = true
+			}
 		}
 	}
 	if !strings.HasPrefix(focus, "mcurrentfocus=window{") {
 		return false
 	}
-	// Android 13 can leave its first-use fullscreen hint over a working
+	// Android can leave its first-use fullscreen hint over a working
 	// launcher indefinitely. Never dismiss a dialog on behalf of the user.
 	fields := strings.Fields(focus)
 	if len(fields) == 3 && fields[1] == "u0" && fields[2] == "immersivemodeconfirmation}" {
 		record := strings.Fields(app)
-		if len(record) < 3 || record[1] != fields[1] {
+		if !hintWindow || len(record) < 3 || record[1] != fields[1] {
 			return false
 		}
 		focus = record[2]
