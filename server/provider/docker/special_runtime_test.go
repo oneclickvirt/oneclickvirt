@@ -25,6 +25,26 @@ func TestAndroidEmulatorSettingsPreserveDataAndCustomDevice(t *testing.T) {
 	}
 }
 
+func TestAndroidEmulatorPollSecondsUsesGuestBudget(t *testing.T) {
+	for _, tc := range []struct {
+		seconds, budget, interval int
+	}{
+		{0, 1800, 32}, {90, 90, 2}, {114, 114, 2}, {115, 115, 3},
+		{600, 600, 11}, {3600, 3600, 64}, {7200, 7200, 64},
+		{-1, 1800, 32}, {172801, 1800, 32},
+	} {
+		cfg := provider.InstanceConfig{
+			ImageURL:                  "docker://budtmo/docker-android:emulator_playstore_12.0",
+			ImageImportTimeoutSeconds: 30, InstanceInitTimeoutSeconds: 90,
+			GuestBootTimeoutSeconds: tc.seconds,
+		}
+		budget := dockerSpecialGuestBootTimeout(cfg)
+		if got := androidEmulatorPollSeconds(budget); got != tc.interval || budget != time.Duration(tc.budget)*time.Second {
+			t.Errorf("override %d: controller budget %s, image poll %ds", tc.seconds, budget, got)
+		}
+	}
+}
+
 func TestAndroidEmulatorGuestMemoryMB(t *testing.T) {
 	for _, tc := range []struct {
 		value string

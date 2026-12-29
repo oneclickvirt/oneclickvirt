@@ -558,14 +558,16 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 	}
 	defer release()
 	device, emulatorArgs := androidEmulatorSettings(config)
+	bootTimeout := dockerSpecialGuestBootTimeout(config)
 	command := fmt.Sprintf(
-		"%s run -d --name %s%s --restart unless-stopped --device=/dev/kvm --user 0:0 --entrypoint /usr/bin/python3 --label %s%s -e %s -e HOME=/home/androidusr -e USER=androidusr -e LOGNAME=androidusr -e WEB_VNC=true -p %s -v %s:/home/androidusr %s -c %s",
+		"%s run -d --name %s%s --restart unless-stopped --device=/dev/kvm --user 0:0 --entrypoint /usr/bin/python3 --label %s%s -e %s -e DEVICE_INTERVAL_WAITING=%d -e HOME=/home/androidusr -e USER=androidusr -e LOGNAME=androidusr -e WEB_VNC=true -p %s -v %s:/home/androidusr %s -c %s",
 		d.runtime.CLI,
 		shellSingleQuote(config.Name),
 		networkFlags,
 		shellSingleQuote("oneclickvirt.web-console=android-emulator"),
 		dockerSpecialResourceFlags(config),
 		shellSingleQuote("EMULATOR_DEVICE="+device)+" -e "+shellSingleQuote("EMULATOR_ADDITIONAL_ARGS="+emulatorArgs),
+		androidEmulatorPollSeconds(bootTimeout),
 		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:6080/tcp", webPort)),
 		shellSingleQuote(volumeName),
 		shellSingleQuote(image.Image),
@@ -577,7 +579,7 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 		return fmt.Errorf("创建 Android KVM 模拟器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
 	updateProgress(88, "等待 Android 模拟器系统与桌面完成启动...")
-	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, emulatorConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, emulatorConsole, bootTimeout); err != nil {
 		return err
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
@@ -589,6 +591,19 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 		zap.Int("webPort", webPort),
 		zap.String("dataVolume", utils.TruncateString(volumeName, 96)))
 	return nil
+}
+
+// budtmo's helper checks 59 times after ADB connects and checks for
+// success at the start of the next iteration. That leaves 57 intervals
+// before the last usable sample. Its default of 2s gives up during a
+// slow first boot. Bound the shared interval at the one-hour preset so
+// long custom budgets don't stall the helper on subsequent restarts.
+// The controller checks the actual launcher and noVNC independently
+// throughout the full per-image timeout.
+func androidEmulatorPollSeconds(bootTimeout time.Duration) int {
+	const window = 57 * time.Second
+	const maxInterval = int((time.Hour + window - 1) / window)
+	return max(2, min(maxInterval, int((bootTimeout+window-1)/window)))
 }
 
 func androidEmulatorSettings(config provider.InstanceConfig) (string, string) {
