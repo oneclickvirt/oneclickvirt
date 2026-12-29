@@ -3,7 +3,9 @@ package utils
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -34,6 +36,9 @@ func TestMobileGuestBootFallbacksAreProviderAndImageSpecific(t *testing.T) {
 		{"orbstack", "idroid-latest", 2 * time.Hour},
 		{"docker", "docker://redroid/redroid:12.0.0-latest", 3 * time.Minute},
 		{"docker", "docker://other/guest?name=ghcr.io/tiann/idroid", time.Minute},
+		{"docker", "docker://dockurr/windows:10l", 5 * time.Minute},
+		{"orbstack", "docker://dockurr/macos:14", 5 * time.Minute},
+		{"docker", "docker://dockurr/windows-helper:11", time.Minute},
 		{"docker", "docker://ghcr.io/tiann/idroid-helper:latest", time.Minute},
 		{"incus", "idroid-latest", 30 * time.Second},
 	} {
@@ -97,4 +102,27 @@ func TestGuestExecIsReadOnlyAndBoundedByParent(t *testing.T) {
 	if len(exec.commands) != 2 || exec.commands[1] != "probe" {
 		t.Fatalf("unexpected mutation: %v", exec.commands)
 	}
+}
+
+func TestInteractiveInstallerRequiresStableRunning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ex := &runtimeLifecycleExecutor{
+			outputs: []string{"RUNNING", "STOPPED", "running", "running", "RUNNING\r\n", "RUNNING"},
+			errors:  []error{nil, nil, nil, errors.New("status query failed")},
+		}
+		if err := WaitForInstallerRunning(context.Background(), ex, "status", time.Minute); err != nil || len(ex.commands) != 6 {
+			t.Fatalf("accepted an isolated sample or a failed command: %v %v", ex.commands, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 7*time.Second)
+		defer cancel()
+		ex = &runtimeLifecycleExecutor{outputs: []string{"RUNNING", "STOPPED"}}
+		if err := WaitForInstallerRunning(ctx, ex, "status", time.Minute); !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "STOPPED") || len(ex.commands) != 2 {
+			t.Fatalf("ignored shared start deadline or last status: %v %v", ex.commands, err)
+		}
+		cancelled, stop := context.WithCancel(context.Background())
+		stop()
+		if err := WaitForInstallerRunning(cancelled, ex, "status", time.Minute); !errors.Is(err, context.Canceled) || len(ex.commands) != 2 {
+			t.Fatalf("ignored cancellation: %v", err)
+		}
+	})
 }

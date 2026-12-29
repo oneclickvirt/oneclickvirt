@@ -61,6 +61,9 @@ func DefaultImageLifecycleTimeouts(providerType, instanceType string, imageURL .
 			case strings.HasPrefix(url, "docker://ghcr.io/tiann/idroid:"), strings.HasPrefix(url, "idroid-"):
 				// First boot downloads and prepares the guest firmware.
 				defaults.GuestBoot = 2 * time.Hour
+			case strings.HasPrefix(url, "docker://dockurr/windows:"), strings.HasPrefix(url, "docker://dockurr/macos:"):
+				// The installer serves its progress page before the guest OS boots.
+				defaults.GuestBoot = 5 * time.Minute
 			case strings.HasPrefix(url, "docker://redroid/redroid:"):
 				defaults.GuestBoot = 3 * time.Minute
 			default:
@@ -169,23 +172,42 @@ func WaitForGuestExec(ctx context.Context, executor ShellExecutor, probe string,
 // WaitForGuestProbe waits for one exact CLI response under a shared deadline.
 // A failed command that echoes the probe itself is never accepted as success.
 func WaitForGuestProbe(ctx context.Context, executor ShellExecutor, probe, expected string, timeout time.Duration) error {
+	return waitForGuestSamples(ctx, executor, probe, expected, timeout, 1)
+}
+
+// WaitForInstallerRunning requires two consecutive CLI samples because a VM
+// can briefly run before the firmware exits. Interactive media have no agent.
+func WaitForInstallerRunning(ctx context.Context, executor ShellExecutor, probe string, timeout time.Duration) error {
+	return waitForGuestSamples(ctx, executor, probe, "running", timeout, 2)
+}
+
+func waitForGuestSamples(ctx context.Context, executor ShellExecutor, probe, expected string, timeout time.Duration, required int) error {
 	if executor == nil || timeout <= 0 {
 		return fmt.Errorf("实例就绪探测缺少执行器或等待时长")
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	var lastErr error
+	var last string
+	consecutive := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		output, err := ExecuteShellCommandTimeoutContext(ctx, executor, probe, 10*time.Second)
-		if err == nil && strings.EqualFold(strings.TrimSpace(StripTerminalCSI(output)), expected) {
-			return nil
+		last = strings.TrimSpace(StripTerminalCSI(output))
+		if err == nil && strings.EqualFold(last, expected) {
+			consecutive++
+			if consecutive == required {
+				return nil
+			}
+		} else {
+			consecutive = 0
+			if err != nil {
+				last = err.Error()
+			}
 		}
-		lastErr = err
-		if err := SleepContext(ctx, 5*time.Second); err != nil {
-			return fmt.Errorf("等待实例就绪失败 (上限 %s, 最近一次探测错误 %v): %w", timeout, lastErr, err)
+		if err := SleepContext(ctx, min(5*time.Second, timeout/4)); err != nil {
+			return fmt.Errorf("等待实例就绪失败 (上限 %s, 最近状态 %s): %w", timeout, TruncateString(last, 240), err)
 		}
 	}
 }

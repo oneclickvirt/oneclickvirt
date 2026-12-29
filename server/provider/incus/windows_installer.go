@@ -29,15 +29,9 @@ func (i *IncusProvider) shouldUseWindowsInstallerSSH(ctx context.Context, config
 	if config.ImageURL != "" {
 		return false
 	}
-	systemConfig := &provider.InstanceConfig{
-		Image:        config.Image,
-		InstanceType: config.InstanceType,
-	}
-	if err := i.queryAndSetSystemImage(ctx, systemConfig); err != nil {
+	if err := i.queryAndSetSystemImage(ctx, config); err != nil {
 		return false
 	}
-	config.ImageURL = systemConfig.ImageURL
-	config.UseCDN = systemConfig.UseCDN
 	return isIncusWindowsInstallerURL(config.ImageURL)
 }
 
@@ -81,7 +75,7 @@ func (i *IncusProvider) createWindowsInstallerVM(ctx context.Context, config pro
 	if repackTimeout <= 0 {
 		return fmt.Errorf("导入 Windows ISO 镜像等待时间已耗尽")
 	}
-	repackedISO, err := i.repackWindowsInstallerISO(isoPath, repackTimeout)
+	repackedISO, err := i.repackWindowsInstallerISO(ctx, isoPath, repackTimeout)
 	if err != nil {
 		return err
 	}
@@ -104,16 +98,22 @@ func (i *IncusProvider) createWindowsInstallerVM(ctx context.Context, config pro
 
 	if config.Disk != "" {
 		updateProgress(50, "配置Windows虚拟机磁盘...")
-		if _, err := i.sshClient.Execute(fmt.Sprintf("incus config device override %s root size=%s", shellSingleQuote(config.Name), shellSingleQuote(convertDiskFormat(config.Disk)))); err != nil {
-			global.APP_LOG.Warn("配置Windows VM磁盘大小失败，将继续",
-				zap.String("instance", config.Name),
-				zap.Error(err))
+		resize := provider.WindowsInstallerDiskCommand("incus", config.Name, convertDiskFormat(config.Disk))
+		if _, err := utils.ExecuteShellCommandContext(ctx, i.sshClient, resize); err != nil {
+			return fmt.Errorf("配置 Windows VM 系统盘容量失败: %w", err)
+		}
+	}
+
+	if provider.IsWindows11Installer(config.ImageURL) {
+		updateProgress(54, "为 Windows 11 配置虚拟 TPM...")
+		if _, err := utils.ExecuteShellCommandContext(ctx, i.sshClient, fmt.Sprintf("incus config device add %s vtpm tpm", shellSingleQuote(config.Name))); err != nil {
+			return fmt.Errorf("为 Windows 11 添加虚拟 TPM 失败，请检查节点的 swtpm 支持: %w", err)
 		}
 	}
 
 	updateProgress(58, "挂载Windows安装盘...")
 	addISOCommand := fmt.Sprintf("incus config device add %s install disk source=%s boot.priority=10", shellSingleQuote(config.Name), shellSingleQuote(repackedISO))
-	if _, err := i.sshClient.Execute(addISOCommand); err != nil {
+	if _, err := utils.ExecuteShellCommandContext(ctx, i.sshClient, addISOCommand); err != nil {
 		return fmt.Errorf("挂载Windows安装盘失败: %w", err)
 	}
 
@@ -124,34 +124,21 @@ func (i *IncusProvider) createWindowsInstallerVM(ctx context.Context, config pro
 	if err := i.sshStartInstanceWithBudget(bootCtx, config.Name, int(guestBootTimeout.Seconds())); err != nil {
 		return fmt.Errorf("启动Windows安装型虚拟机失败: %w", err)
 	}
-	if err := utils.WaitForGuestProbe(bootCtx, i.sshClient, incusInstanceStatusCommand(config.Name), "running", guestBootTimeout); err != nil {
-		global.APP_LOG.Warn("等待Windows安装型虚拟机启动超时，但继续完成任务",
-			zap.String("instance", config.Name),
-			zap.Error(err))
+	updateProgress(85, "等待 Windows 安装型虚拟机稳定运行...")
+	if err := utils.WaitForInstallerRunning(bootCtx, i.sshClient, incusInstanceStatusCommand(config.Name), guestBootTimeout); err != nil {
+		return fmt.Errorf("等待 Windows 安装型虚拟机 %s 稳定运行失败: %w", config.Name, err)
 	}
-
-	updateProgress(100, "Windows安装型虚拟机创建完成")
+	updateProgress(100, "虚拟机已运行，请打开控制台确认引导并完成 Windows 安装")
 	return nil
 }
 
-func (i *IncusProvider) repackWindowsInstallerISO(isoPath string, timeout time.Duration) (string, error) {
+func (i *IncusProvider) repackWindowsInstallerISO(ctx context.Context, isoPath string, timeout time.Duration) (string, error) {
 	repackedPath := strings.TrimSuffix(isoPath, ".iso") + ".incus.iso"
 	if i.isRemoteFileValid(repackedPath) {
 		return repackedPath, nil
 	}
-	script := fmt.Sprintf(`set -e
-src=%s
-dst=%s
-if ! command -v distrobuilder >/dev/null 2>&1; then
-  echo "distrobuilder not found; install distrobuilder on the Incus node" >&2
-  exit 127
-fi
-tmp="${dst}.tmp"
-rm -f "$tmp"
-distrobuilder repack-windows "$src" "$tmp"
-mv "$tmp" "$dst"
-`, shellSingleQuote(isoPath), shellSingleQuote(repackedPath))
-	output, err := i.sshClient.ExecuteViaTempScript(script, nil, timeout)
+	script := provider.WindowsRepackScript("incus", isoPath, repackedPath, i.getCurrentArchitecture())
+	output, err := utils.ExecuteViaTempScriptContext(ctx, i.sshClient, script, nil, timeout)
 	if err != nil {
 		return "", fmt.Errorf("修补Windows安装镜像失败: %s: %w", utils.TruncateString(output, 500), err)
 	}

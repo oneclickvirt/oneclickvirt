@@ -90,7 +90,9 @@ test('native page keeps mounted state across navigation; both roles can create a
     assert.match(named('Image').querySelector('option[value="10"]').textContent, /Requires cgroup v1/)
     await settle(() => change(named('Image'), '10'))
     assert.match(window.document.querySelector('.ocv [role="note"]').textContent, /cgroup v2-only/)
+    assert.equal(window.document.querySelector('[data-image-timeouts]').textContent, 'Image time limits in seconds · Initialization 360')
     await settle(() => change(named('Image'), '9'))
+    assert.equal(window.document.querySelector('[data-image-timeouts]'), null)
     const imageMinimums = [...window.document.querySelectorAll('[data-image-minimum]')]
     assert.equal(imageMinimums.length, 1)
     assert.equal(imageMinimums[0].getAttribute('data-image-minimum'), 'memory')

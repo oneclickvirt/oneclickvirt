@@ -468,3 +468,17 @@ func TestDockurrFirmwareWatchdogOnlyWrapsKnownBootScript(t *testing.T) {
 		}
 	}
 }
+
+func TestIDroidChecksVolumeInsideDaemon(t *testing.T) {
+	cmd := idroidVolumeProbe("docker", "qa-data", "ghcr.io/tiann/idroid:latest")
+	for _, part := range []string{"run --rm", "--network none", "--read-only", "src=qa-data,dst=/data,readonly,volume-nocopy", "--entrypoint python3", "os.statvfs", "f_bavail"} {
+		if !strings.Contains(cmd, part) {
+			t.Fatalf("missing %q in %q", part, cmd)
+		}
+	}
+	for value, ok := range map[string]bool{"42949672960\r\n": true, "42949672959": false, "0": false, "-1": false, "": false, "df: no such file": false, "123\n456": false} {
+		if got := checkIDroidVolumeSpace(value); (got == nil) != ok {
+			t.Errorf("unexpected space result %q: %v", value, got)
+		}
+	}
+}

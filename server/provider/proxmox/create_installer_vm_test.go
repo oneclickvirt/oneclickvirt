@@ -36,7 +36,7 @@ func TestMacOSInstallerBootOrderAndMachine(t *testing.T) {
 			t.Fatalf("missing %s in %s", part, flags)
 		}
 	}
-	if !strings.Contains(installerBootCommand(101, true), "'order=sata1;sata2;sata0'") || !strings.Contains(installerBootCommand(101, false), "'order=ide2;sata0'") {
+	if selectInstallerHardware("macos.iso", "local", "", false, false).bootOrder != "sata1;sata2;sata0" || selectInstallerHardware("windows.iso", "local", "", false, false).bootOrder != "ide2;sata0" {
 		t.Fatal("wrong firmware boot order")
 	}
 	media, err := macOSInstallerMediaCommand(101, "local-lvm", "/var/lib/vz/template/iso/sonoma.iso")
@@ -104,6 +104,43 @@ func TestAndroidVideoCompatibilityIsMediaSpecific(t *testing.T) {
 			if !strings.Contains(script, part) {
 				t.Fatalf("missing %q", part)
 			}
+		}
+	}
+}
+
+func TestInstallerMediaHardware(t *testing.T) {
+	for _, tc := range []struct {
+		name, url          string
+		legacy, gl         bool
+		ostype, nic, order string
+		flags              []string
+	}{
+		{"pie", "https://example.org/android-x86_64-9.0-r2.iso/download?x=macos", false, false, "l26", "virtio", "sata0;ide2", []string{"--vga vmware"}},
+		{"nested VESA", "https://example.org/android-x86_64-8.1-r6.iso", true, false, "l26", "virtio", "sata0;ide2", []string{"--vga std"}},
+		{"no GPU", "https://example.org/Bliss-Go-v15.9.1.iso/download", false, false, "l26", "virtio", "sata0;ide2", []string{"--machine q35", "--bios ovmf", "--efidisk0 'local-lvm:1,efitype=4m,pre-enrolled-keys=0'", "--vga virtio "}},
+		{"rendering verified", "https://example.org/blissos-x86/Bliss-Zenith-v16.9.6.iso", false, true, "l26", "virtio", "sata0;ide2", []string{"--vga virtio-gl", "--bios ovmf"}},
+		{"virtio drivers", "https://example.org/windows-virtio/virtio_zh-cn_windows_server_2022_updated.iso", false, false, "win11", "virtio", "ide2;sata0", []string{"--machine q35", "--vga virtio"}},
+		{"standard Windows", "https://example.org/windows_11.iso?mirror=android-x86", false, false, "win11", "e1000", "ide2;sata0", []string{"--machine q35", "--bios ovmf", "pre-enrolled-keys=1", "--tpmstate0 'local-lvm:1,version=v2.0'"}},
+		{"stock installer", "https://example.org/debian.iso?token=macos&from=blissos", false, false, "other", "e1000", "ide2;sata0", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hw := selectInstallerHardware(tc.url, "local-lvm", "", tc.legacy, tc.gl)
+			if !isProxmoxInstallerImageURL(tc.url) || proxmoxInstallerOSType(tc.url) != tc.ostype || hw.nic != tc.nic || hw.bootOrder != tc.order || (tc.flags == nil && hw.flags != "") {
+				t.Fatalf("unexpected installer hardware: %+v", hw)
+			}
+			for _, flag := range tc.flags {
+				if !strings.Contains(hw.flags, flag) {
+					t.Fatalf("expected %q in %q", flag, hw.flags)
+				}
+			}
+		})
+	}
+	if out, err := exec.Command("sh", "-n", "-c", blissGLProbe).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	for _, raw := range []string{"https://example.org/disk.qcow2?image=android.iso", "https://example.org/windows.iso.sha256", "https://example.org/windows.iso.partial"} {
+		if isProxmoxInstallerImageURL(raw) {
+			t.Fatalf("not an installer: %s", raw)
 		}
 	}
 }

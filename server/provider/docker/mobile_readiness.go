@@ -9,7 +9,7 @@ import (
 	"oneclickvirt/utils"
 )
 
-type mobileConsoleProbe struct {
+type runtimeConsoleProbe struct {
 	label, execUser, script string
 	ready                   func(string) bool
 }
@@ -18,7 +18,7 @@ func viewerReady(output string) bool { return output == "viewer-ready" }
 
 // The viewer and ReDroid share a network namespace. Check the actual guest
 // framework and HTTP listener, not merely a running npm/ADB bootstrap process.
-var redroidConsole = mobileConsoleProbe{
+var redroidConsole = runtimeConsoleProbe{
 	label: "ReDroid Web Console",
 	script: `boot=$(adb -s 127.0.0.1:5555 shell getprop sys.boot_completed | tr -d '\r')
 [ "$boot" = 1 ] || { echo "Android boot: $boot"; exit 1; }
@@ -31,7 +31,7 @@ req.setTimeout(4000, () => req.destroy())'`,
 	ready: viewerReady,
 }
 
-var emulatorConsole = mobileConsoleProbe{
+var emulatorConsole = runtimeConsoleProbe{
 	label:    "Android Emulator",
 	execUser: "1300:1301",
 	script: `adb shell getprop sys.boot_completed || exit 1
@@ -83,7 +83,7 @@ func emulatorDesktopReady(output string) bool {
 // iDroid only increments frames when the display changes. Its Web Panel
 // already uses Pillow. Decode the current JPEG in the container so a static
 // desktop works and neither screenshots nor firmware cross the SSH channel.
-var idroidConsole = mobileConsoleProbe{
+var idroidConsole = runtimeConsoleProbe{
 	label: "iDroid Web Console",
 	script: `python3 -c '
 import io, json, urllib.request
@@ -102,30 +102,60 @@ print("viewer-ready")
 	ready: viewerReady,
 }
 
-func waitMobileConsole(ctx context.Context, client utils.ShellExecutor, cli, name string, probe mobileConsoleProbe, timeout time.Duration) error {
+// Test the same loopback binding the controller will tunnel to. Never use a
+// configured HTTP proxy, follow a redirect or fetch a user-supplied address.
+func viewerLoopbackProbe(port int) string {
+	return fmt.Sprintf(`if command -v curl >/dev/null 2>&1; then
+  code=$(curl -q --noproxy '*' -s --connect-timeout 2 --max-time 4 -o /dev/null -w '%%{http_code}' http://127.0.0.1:%[1]d/) || code=000
+elif command -v python3 >/dev/null 2>&1; then
+  code=$(python3 -IS -c 'import http.client
+c = http.client.HTTPConnection("127.0.0.1", %[1]d, timeout=4)
+c.request("GET", "/")
+print(c.getresponse().status)' 2>/dev/null) || code=000
+else
+  echo viewer-probe-unavailable
+  exit 0
+fi
+[ "$code" = 200 ] || { echo "viewer HTTP $code"; exit 1; }`, port)
+}
+
+// Dockurr displays installation progress through the Web console. A reachable
+// viewer is useful before the guest has an OS, so no guest login is required.
+var dockurrConsole = runtimeConsoleProbe{label: "Dockurr Web Console", ready: viewerReady}
+
+func waitRuntimeConsole(ctx context.Context, client utils.ShellExecutor, cli, name string, port int, probe runtimeConsoleProbe, timeout time.Duration) error {
+	if port < 1 || port > 65535 {
+		return fmt.Errorf("无效的 Web Console 端口 %d", port)
+	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// Distinguish a slow guest from a terminated installer, which cannot
-	// recover by waiting for its entire firmware download budget.
+	guestCheck := "echo viewer-ready"
+	if probe.script != "" {
+		user := ""
+		if probe.execUser != "" {
+			user = " --user " + shellSingleQuote(probe.execUser)
+		}
+		guestCheck = fmt.Sprintf("%s exec%s %s sh -c %s", cli, user, shellSingleQuote(name), shellSingleQuote(probe.script))
+	}
 	command := fmt.Sprintf(`state=$(%s inspect -f '{{.State.Status}}' %s) || exit 1
 case "$state" in
   exited|dead) echo "guest-stopped"; exit 0;;
-  running) %s exec%s %s sh -c %s;;
+  running) ;;
   *) echo "$state"; exit 1;;
-esac`, cli, shellSingleQuote(name), cli, func() string {
-		if probe.execUser == "" {
-			return ""
-		}
-		return " --user " + shellSingleQuote(probe.execUser)
-	}(), shellSingleQuote(name), shellSingleQuote(probe.script))
+esac
+%s
+%s`, cli, shellSingleQuote(name), viewerLoopbackProbe(port), guestCheck)
 	last := ""
 	previousOK := false
 	for ctx.Err() == nil {
-		output, err := utils.ExecuteShellCommandTimeoutContext(ctx, client, command, 12*time.Second)
+		output, err := utils.ExecuteShellCommandTimeoutContext(ctx, client, command, 16*time.Second)
 		if ctx.Err() != nil {
 			break
 		}
 		last = strings.TrimSpace(utils.StripTerminalCSI(output))
+		if err == nil && last == "viewer-probe-unavailable" {
+			return fmt.Errorf("%s 入口检查需要宿主机有 curl 或 python3", probe.label)
+		}
 		if err == nil && last == "guest-stopped" {
 			return fmt.Errorf("%s 就绪前容器已退出", probe.label)
 		}

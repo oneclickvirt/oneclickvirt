@@ -16,13 +16,12 @@ import (
 )
 
 func isProxmoxInstallerImageURL(imageURL string) bool {
-	cleanURL := strings.ToLower(strings.TrimSpace(strings.Split(imageURL, "?")[0]))
-	cleanURL = strings.TrimSuffix(cleanURL, "/download")
-	return strings.Contains(cleanURL, ".iso") && !strings.HasSuffix(cleanURL, ".qcow2")
+	cleanURL := installerMediaPath(imageURL)
+	return strings.HasSuffix(cleanURL, ".iso") || strings.HasSuffix(cleanURL, ".iso.7z")
 }
 
 func isProxmoxMacOSInstallerImageURL(imageURL string) bool {
-	cleanURL := strings.ToLower(strings.TrimSpace(strings.Split(imageURL, "?")[0]))
+	cleanURL := installerMediaPath(imageURL)
 	return strings.Contains(cleanURL, "macos") || strings.Contains(cleanURL, "mac-os") || strings.Contains(cleanURL, "osx")
 }
 
@@ -36,21 +35,9 @@ func (p *ProxmoxProvider) shouldForceSSHForInstaller(ctx context.Context, config
 	if config.ImageURL != "" {
 		return false
 	}
-	systemConfig := &provider.InstanceConfig{
-		Image:                      config.Image,
-		InstanceType:               config.InstanceType,
-		ImageImportTimeoutSeconds:  config.ImageImportTimeoutSeconds,
-		InstanceInitTimeoutSeconds: config.InstanceInitTimeoutSeconds,
-		GuestBootTimeoutSeconds:    config.GuestBootTimeoutSeconds,
-	}
-	if err := p.queryAndSetSystemImage(ctx, systemConfig); err != nil {
+	if err := p.queryAndSetSystemImage(ctx, config); err != nil {
 		return false
 	}
-	config.ImageURL = systemConfig.ImageURL
-	config.UseCDN = systemConfig.UseCDN
-	config.ImageImportTimeoutSeconds = systemConfig.ImageImportTimeoutSeconds
-	config.InstanceInitTimeoutSeconds = systemConfig.InstanceInitTimeoutSeconds
-	config.GuestBootTimeoutSeconds = systemConfig.GuestBootTimeoutSeconds
 	return isProxmoxInstallerImageURL(config.ImageURL)
 }
 
@@ -169,23 +156,15 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	if err := p.preflightIPv6Create(ctx, config, networkConfig.NetworkType); err != nil {
 		return err
 	}
-	net0Config := fmt.Sprintf("e1000,bridge=%s,firewall=0", p.getBridgeName("nat"))
-	if macOSInstaller {
-		net0Config = fmt.Sprintf("vmxnet3,bridge=%s,firewall=0", p.getBridgeName("nat"))
-	}
+	virgl := ostype == "l26" && isBlissInstaller(installerMediaPath(imageURL)) && p.canUseBlissGL(ctx)
+	hardware := selectInstallerHardware(imageURL, storage, macOSCPUArgs, legacyVGA, virgl)
+	net0Config := fmt.Sprintf("%s,bridge=%s,firewall=0", hardware.nic, p.getBridgeName("nat"))
 	cpuOption := fmt.Sprintf("--cpu %s", shellSingleQuote(cpuType))
 	if macOSInstaller {
 		cpuOption = ""
 	}
 	createCmd := fmt.Sprintf("qm create %d --onboot 1 --agent 0 --cores %s --sockets 1 %s --memory %s --net0 %s --ostype %s --name %s %s", vmid, cpuFormatted, cpuOption, memoryFormatted, shellSingleQuote(net0Config), shellSingleQuote(ostype), shellSingleQuote(config.Name), kvmFlag)
-	if macOSInstaller {
-		createCmd += macOSMachineFlags(storage, macOSCPUArgs)
-	} else if legacyVGA {
-		createCmd += " --vga std"
-	} else if ostype == "l26" {
-		// Keep the existing GPU for Bliss OS and other Android images.
-		createCmd += " --vga virtio"
-	}
+	createCmd += hardware.flags
 	instanceInitTimeout := proxmoxInstanceInitTimeout(config)
 	if _, err := p.sshClient.ExecuteWithTimeout(createCmd, instanceInitTimeout); err != nil {
 		return fmt.Errorf("创建安装型虚拟机失败: %v", err)
@@ -214,7 +193,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 			return fmt.Errorf("挂载安装ISO失败: %w", err)
 		}
 	}
-	if _, err := p.sshClient.Execute(installerBootCommand(vmid, macOSInstaller)); err != nil {
+	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --boot %s", vmid, shellSingleQuote("order="+hardware.bootOrder))); err != nil {
 		return fmt.Errorf("设置安装盘启动失败: %w", err)
 	}
 
@@ -377,14 +356,6 @@ func macOSMachineFlags(storage, cpuArgs string) string {
 	return fmt.Sprintf(" --machine q35 --bios ovmf --scsihw virtio-scsi-pci --vga vmware --balloon 0 --tablet 1 --efidisk0 %s --args %s", shellSingleQuote(storage+":1,efitype=4m,pre-enrolled-keys=0"), shellSingleQuote(args))
 }
 
-func installerBootCommand(vmid int, mac bool) string {
-	order := "ide2;sata0"
-	if mac {
-		order = "sata1;sata2;sata0"
-	}
-	return fmt.Sprintf("qm set %d --boot %s", vmid, shellSingleQuote("order="+order))
-}
-
 func (p *ProxmoxProvider) prepareOpenCore(vmid int, useCDN bool, timeout time.Duration) error {
 	check := func(file string) string {
 		return fmt.Sprintf("printf '%%s  %%s\n' %s %s | sha256sum -c -", shellSingleQuote(openCoreDigest), shellSingleQuote(file))
@@ -525,14 +496,14 @@ func proxmoxInstallerFileNames(imageName, imageURL, architecture string) (string
 }
 
 func proxmoxInstallerOSType(imageURL string) string {
-	cleanURL := strings.ToLower(imageURL)
+	cleanURL := installerMediaPath(imageURL)
 	switch {
 	case strings.Contains(cleanURL, "windows"):
-		if strings.Contains(cleanURL, "windows_11") || strings.Contains(cleanURL, "windows-11") {
+		if provider.IsWindows11Installer(cleanURL) || strings.Contains(cleanURL, "windows_server_2022") {
 			return "win11"
 		}
 		return "win10"
-	case strings.Contains(cleanURL, "android"), strings.Contains(cleanURL, "blissos"):
+	case strings.Contains(cleanURL, "android"), isBlissInstaller(cleanURL):
 		return "l26"
 	default:
 		return "other"

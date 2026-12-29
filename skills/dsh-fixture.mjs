@@ -38,7 +38,7 @@ export async function fixture() {
         }
         if (url.searchParams.get('provider_id') !== '3' || !['container', 'vm'].includes(type)) return send(null, 400)
         const images = [{ id: 9, name: 'debian-12', architecture: 'amd64', instanceType: type, imageUrl: 'signed-secret', minMemoryMB: 512 }]
-        if (type === 'container') images.push({ id: 10, name: 'centos-7-cloud', providerType: 'incus', architecture: 'amd64', instanceType: type, bootWarning: 'requires_cgroup_v1' })
+        if (type === 'container') images.push({ id: 10, name: 'centos-7-cloud', providerType: 'incus', architecture: 'amd64', instanceType: type, instanceInitTimeoutSeconds: 360, guestBootTimeoutSeconds: 0, bootWarning: 'requires_cgroup_v1' })
         return send(images)
       }
       if (route === '/user/instance-config') return send({

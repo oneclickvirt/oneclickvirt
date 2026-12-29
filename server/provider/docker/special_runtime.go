@@ -104,7 +104,7 @@ func (d *DockerProvider) sshCreateSpecialRuntimeInstance(ctx context.Context, co
 	case "ios":
 		err = d.createDockerIOSRuntime(ctx, config, specialImage, networkFlags, updateProgress)
 	case "macos":
-		err = d.createDockerMacOSRuntime(config, specialImage, networkFlags, updateProgress)
+		err = d.createDockerMacOSRuntime(ctx, config, specialImage, networkFlags, updateProgress)
 	default:
 		err = fmt.Errorf("不支持的特殊 Docker 运行时镜像类型: %s", specialImage.Kind)
 	}
@@ -248,7 +248,7 @@ func detectDockerSpecialRuntimeImage(config provider.InstanceConfig) (*dockerSpe
 
 func (d *DockerProvider) createDockerWindowsRuntime(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	if strings.HasPrefix(strings.ToLower(image.Image), "dockurr/windows:") {
-		return d.createDockurrWindowsRuntime(config, image, networkFlags, updateProgress)
+		return d.createDockurrWindowsRuntime(ctx, config, image, networkFlags, updateProgress)
 	}
 	updateProgress(30, "拉取Windows运行时镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
@@ -282,7 +282,7 @@ func (d *DockerProvider) createDockerWindowsRuntime(ctx context.Context, config 
 	return nil
 }
 
-func (d *DockerProvider) createDockurrWindowsRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+func (d *DockerProvider) createDockurrWindowsRuntime(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取 Dockurr Windows 运行时镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
 		return fmt.Errorf("拉取 Dockurr Windows 镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
@@ -316,6 +316,10 @@ func (d *DockerProvider) createDockurrWindowsRuntime(config provider.InstanceCon
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 Dockurr Windows 容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
+	}
+	updateProgress(88, "检查宿主机上的安装控制台入口...")
+	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, dockurrConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+		return err
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
 		return fmt.Errorf("保存 Dockurr Windows Web Console 元数据失败: %w", err)
@@ -561,7 +565,7 @@ func (d *DockerProvider) createDockerAndroidEmulatorRuntime(ctx context.Context,
 		return fmt.Errorf("创建 Android KVM 模拟器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
 	updateProgress(88, "等待 Android 模拟器系统与桌面完成启动...")
-	if err := waitMobileConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, emulatorConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, emulatorConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
 		return err
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
@@ -731,7 +735,7 @@ func (d *DockerProvider) startAndroidWebConsole(ctx context.Context, config prov
 	if err != nil {
 		return fmt.Errorf("创建 Android Web Console 容器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
-	if err := waitMobileConsole(ctx, d.sshClient, d.runtime.CLI, containerName, redroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, containerName, webPort, redroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
 		return err
 	}
 	if err := persistAndroidWebConsoleMetadata(config, webPort); err != nil {
@@ -801,6 +805,28 @@ func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL stri
 	return nil
 }
 
+// The Docker daemon may run inside a VM (OrbStack) or place named volumes
+// on a different filesystem. Check /data from the daemon's view. Use the
+// already pulled runtime without its entrypoint, network, or write access.
+func idroidVolumeProbe(cli, volume, image string) string {
+	const probe = "import os; s = os.statvfs('/data'); print(s.f_bavail * s.f_frsize)"
+	mount := "type=volume,src=" + volume + ",dst=/data,readonly,volume-nocopy"
+	return fmt.Sprintf("%s run --rm --platform linux/arm64 --network none --cap-drop ALL --security-opt no-new-privileges --read-only --mount %s --entrypoint python3 %s -IS -c %s",
+		cli, shellSingleQuote(mount), shellSingleQuote(image), shellSingleQuote(probe))
+}
+
+func checkIDroidVolumeSpace(output string) error {
+	const minimum = 40 << 30
+	available, err := strconv.ParseUint(strings.TrimSpace(utils.StripTerminalCSI(output)), 10, 64)
+	if err != nil {
+		return fmt.Errorf("无法确认 iDroid 数据卷可用空间")
+	}
+	if available < minimum {
+		return fmt.Errorf("iDroid 数据卷需要至少 40 GiB 可用空间，当前剩余 %d MiB", available>>20)
+	}
+	return nil
+}
+
 func (d *DockerProvider) createDockerIOSRuntime(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	updateProgress(30, "拉取 iDroid 容器镜像...")
 	if output, err := d.sshClient.ExecuteWithTimeout(fmt.Sprintf("%s pull %s", d.runtime.CLI, shellSingleQuote(image.Image)), dockerSpecialImageImportTimeout(config)); err != nil {
@@ -814,13 +840,13 @@ func (d *DockerProvider) createDockerIOSRuntime(ctx context.Context, config prov
 		return fmt.Errorf("创建 iDroid 持久数据卷失败: %w; output: %s", err, utils.TruncateString(output, 800))
 	}
 
-	freeSpaceCheck := fmt.Sprintf(
-		"docker_root=\"$(%s info --format '{{.DockerRootDir}}')\" && test -n \"$docker_root\" && df -Pk \"$docker_root\" | awk 'NR==2 { if ($4 < %d) exit 2 }'",
-		d.runtime.CLI,
-		40960*1024,
-	)
-	if output, err := d.sshClient.ExecuteWithTimeout(freeSpaceCheck, 30*time.Second); err != nil {
-		return fmt.Errorf("iDroid 需要至少 40GB 可用 Docker 存储空间: %w; output: %s", err, utils.TruncateString(output, 800))
+	freeSpaceCheck := idroidVolumeProbe(d.runtime.CLI, volumeName, image.Image)
+	output, err := utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, freeSpaceCheck, 30*time.Second)
+	if err != nil {
+		return fmt.Errorf("无法检查 iDroid 数据卷可用空间: %w", err)
+	}
+	if err := checkIDroidVolumeSpace(output); err != nil {
+		return err
 	}
 
 	webPort, release, err := d.reserveDockerLoopbackPort(config, 28000, 0)
@@ -841,12 +867,12 @@ func (d *DockerProvider) createDockerIOSRuntime(ctx context.Context, config prov
 		shellSingleQuote(image.Image),
 	)
 	updateProgress(75, "启动 iDroid 并准备浏览器控制台...")
-	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
+	output, err = d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 iDroid 实例失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
 	updateProgress(88, "等待 iDroid 固件初始化和浏览器画面就绪...")
-	if err := waitMobileConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, idroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, idroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
 		return err
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
@@ -938,7 +964,7 @@ func dockerProviderConsoleTransport(config provider.InstanceConfig) string {
 	return ""
 }
 
-func (d *DockerProvider) createDockerMacOSRuntime(config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
+func (d *DockerProvider) createDockerMacOSRuntime(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, updateProgress func(int, string)) error {
 	if !isSupportedDockurrMacOSVersion(image.Version) {
 		return fmt.Errorf("unsupported Dockurr macOS version %q; supported versions are 11, 12, 13, 14, 15, and 26", image.Version)
 	}
@@ -973,6 +999,10 @@ func (d *DockerProvider) createDockerMacOSRuntime(config provider.InstanceConfig
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建macOS容器失败: %w; output: %s", err, utils.TruncateString(output, 2000))
+	}
+	updateProgress(88, "检查宿主机上的安装控制台入口...")
+	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, config.Name, webPort, dockurrConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+		return err
 	}
 	if err := persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort)); err != nil {
 		return fmt.Errorf("保存 macOS Web Console 元数据失败: %w", err)

@@ -3,8 +3,12 @@ package docker
 import (
 	"context"
 	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -60,7 +64,7 @@ func TestMobileConsoleReadinessLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		probe := func(ctx context.Context, signals ...string) (int, error) {
 			client := &consoleSequence{signals: signals}
-			err := waitMobileConsole(ctx, client, "docker", "guest", idroidConsole, time.Minute)
+			err := waitRuntimeConsole(ctx, client, "docker", "guest", 28000, idroidConsole, time.Minute)
 			return client.calls, err
 		}
 		ctx := context.Background()
@@ -86,7 +90,7 @@ func TestMobileReadinessSignals(t *testing.T) {
 	const home = "  mFocusedApp=ActivityRecord{af51c49 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity} t8}"
 	for _, tc := range []struct {
 		name  string
-		probe mobileConsoleProbe
+		probe runtimeConsoleProbe
 		text  string
 		want  bool
 	}{
@@ -123,4 +127,50 @@ func TestMobileReadinessSignals(t *testing.T) {
 	if emulatorConsole.execUser != "1300:1301" {
 		t.Fatalf("Android probes must use the non-root guest user, got %q", emulatorConsole.execUser)
 	}
+}
+
+func TestMappedViewerHTTP(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("needs curl")
+	}
+	var requests atomic.Int32
+	for _, status := range []int{200, 301, 401, 502} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			if r.URL.Path != "/" {
+				t.Errorf("followed redirect to %q", r.URL.Path)
+			}
+			w.Header().Set("Location", "/redirect")
+			w.WriteHeader(status)
+		}))
+		port := srv.Listener.Addr().(*net.TCPAddr).Port
+		cmd := exec.Command("sh", "-c", viewerLoopbackProbe(port)+"\necho viewer-ready")
+		cmd.Env = append(cmd.Environ(), "http_proxy=http://127.0.0.1:1", "no_proxy=", "NO_PROXY=")
+		out, err := cmd.CombinedOutput()
+		srv.Close()
+		if got := err == nil && viewerReady(strings.TrimSpace(string(out))); got != (status == 200) {
+			t.Fatalf("viewer returned %d, probe %q %v", status, out, err)
+		}
+	}
+	if requests.Load() != 4 {
+		t.Fatalf("unexpected HTTP requests: %d", requests.Load())
+	}
+}
+func TestDockurrViewerFailsClosed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &consoleSequence{signals: []string{"viewer HTTP 502", "viewer-ready", "viewer HTTP 000", "viewer-ready", "viewer-ready"}}
+		check := func(port int) error {
+			return waitRuntimeConsole(context.Background(), client, "docker", "vm", port, dockurrConsole, 2*time.Minute)
+		}
+		if check(65536) == nil || client.calls != 0 {
+			t.Fatal("invalid port probed")
+		}
+		if err := check(40000); err != nil || client.calls != 5 {
+			t.Fatalf("viewer readiness: %d %v", client.calls, err)
+		}
+		client.signals = []string{"viewer-probe-unavailable"}
+		if err := check(40000); err == nil || !strings.Contains(err.Error(), "curl") {
+			t.Fatalf("missing host probe returned %v", err)
+		}
+	})
 }

@@ -488,8 +488,7 @@ func (l *LXDProvider) queryAndSetSystemImage(ctx context.Context, config *provid
 	// 设置镜像配置，不在这里添加CDN前缀
 	// CDN前缀应该在实际下载时根据可用性和UseCDN设置动态添加
 	if systemImage.URL != "" {
-		config.ImageURL = systemImage.URL
-		config.UseCDN = systemImage.UseCDN // 传递UseCDN配置给后续流程
+		provider.ApplyCatalogImage(config, &systemImage)
 		global.APP_LOG.Debug("从数据库获取到系统镜像配置",
 			zap.String("imageName", systemImage.Name),
 			zap.String("originalURL", utils.TruncateString(systemImage.URL, 100)),
