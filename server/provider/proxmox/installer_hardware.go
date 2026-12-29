@@ -35,19 +35,20 @@ type installerHardware struct {
 	nic, flags, bootOrder string
 }
 
-// PVE 6.4 supports Q35 and OVMF but its qm schema predates efitype,
+// PVE 5.4 and 6.4 support Q35 and OVMF but their qm schemas predate efitype,
 // tpmstate0, the win11 OS hint and import-from on disk arguments.
 type installerOptions struct {
-	legacyVGA, virgl, pve6 bool
+	legacyVGA, virgl, legacyEFI bool
 }
 
 func installerTarget(raw, version string) (string, installerOptions, error) {
-	opts := installerOptions{pve6: utils.IsPVE6(version)}
+	major := utils.PVEMajorVersion(version)
+	opts := installerOptions{legacyEFI: major == 5 || major == 6}
 	if reason := utils.InstallerUnavailableReason("proxmox", version, raw); reason != "" {
 		return "", opts, errors.New(reason)
 	}
 	osType := proxmoxInstallerOSType(raw)
-	if opts.pve6 && osType == "win11" {
+	if opts.legacyEFI && osType == "win11" {
 		// Server 2022 can use the previous Windows guest hint.
 		osType = "win10"
 	}
@@ -67,11 +68,11 @@ func selectInstallerHardware(raw, storage, macCPU string, opts installerOptions)
 		case opts.legacyVGA:
 			hw.flags = " --vga std"
 		case isBlissInstaller(media):
-			if opts.virgl && !opts.pve6 {
+			if opts.virgl && !opts.legacyEFI {
 				hw.flags = " --vga virtio-gl"
 			}
 			efi := storage + ":1"
-			if !opts.pve6 {
+			if !opts.legacyEFI {
 				efi += ",efitype=4m,pre-enrolled-keys=0"
 			}
 			hw.flags += " --machine q35 --bios ovmf --efidisk0 " + shellSingleQuote(efi)

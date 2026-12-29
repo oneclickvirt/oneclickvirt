@@ -41,15 +41,36 @@ func (p *ProxmoxProvider) shouldForceSSHForInstaller(ctx context.Context, config
 	return isProxmoxInstallerImageURL(config.ImageURL)
 }
 
-func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, config provider.InstanceConfig, imageURL string, useCDN bool, updateProgress func(int, string)) error {
+func (p *ProxmoxProvider) vmCreationVersion() string {
 	version := p.GetVersion()
 	if version == "" || version == "unknown" {
 		// A reverse-agent connection can still be finishing its initial probe.
-		// Retry on this transport before downloading version-sensitive media.
+		// Retry on this transport before choosing version-specific qm options.
 		if err := p.getProxmoxVersion(); err == nil {
 			version = p.GetVersion()
 		}
 	}
+	return version
+}
+
+// PVE 5 requires a boot device class (c = disk, d = optical drive).
+// Cloud images already set bootdisk=scsi0, while ISO guests use SATA.
+func vmBootArgs(version, order string) string {
+	if utils.PVEMajorVersion(version) == 5 {
+		switch order {
+		case "scsi0":
+			return "--boot c"
+		case "sata0;ide2":
+			return "--boot cd --bootdisk sata0"
+		case "ide2;sata0":
+			return "--boot dc --bootdisk sata0"
+		}
+	}
+	return "--boot " + shellSingleQuote("order="+order)
+}
+
+func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, config provider.InstanceConfig, imageURL string, useCDN bool, updateProgress func(int, string)) error {
+	version := p.vmCreationVersion()
 	ostype, options, err := installerTarget(imageURL, version)
 	if err != nil {
 		return err
@@ -162,7 +183,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	if err := p.preflightIPv6Create(ctx, config, networkConfig.NetworkType); err != nil {
 		return err
 	}
-	options.virgl = !options.pve6 && ostype == "l26" && isBlissInstaller(installerMediaPath(imageURL)) && p.canUseBlissGL(ctx)
+	options.virgl = !options.legacyEFI && ostype == "l26" && isBlissInstaller(installerMediaPath(imageURL)) && p.canUseBlissGL(ctx)
 	hardware := selectInstallerHardware(imageURL, storage, macOSCPUArgs, options)
 	net0Config := fmt.Sprintf("%s,bridge=%s,firewall=0", hardware.nic, p.getBridgeName("nat"))
 	cpuOption := fmt.Sprintf("--cpu %s", shellSingleQuote(cpuType))
@@ -207,7 +228,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		updateProgress(65, "为 Windows 安装程序准备当前网卡的静态 IPv4 配置...")
 		p.attachWindowsNetwork(ctx, vmid, ip, gateway)
 	}
-	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --boot %s", vmid, shellSingleQuote("order="+hardware.bootOrder))); err != nil {
+	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d %s", vmid, vmBootArgs(version, hardware.bootOrder))); err != nil {
 		return fmt.Errorf("设置安装盘启动失败: %w", err)
 	}
 

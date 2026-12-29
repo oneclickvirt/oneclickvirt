@@ -284,10 +284,13 @@ func TestGuestProfileRejectsUnderProvisionedAndroidEmulatorHost(t *testing.T) {
 	}
 }
 
-func TestPVE6MediaRestrictions(t *testing.T) {
+func TestLegacyPVEMediaRestrictions(t *testing.T) {
 	for _, tc := range []struct {
 		kind, version, url, want string
 	}{
+		{"pve", "5.4-15", "https://example.org/windows%2011.ISO?linux", "PVE 5"},
+		{"proxmox", "pve-manager/5.4-15/d0ec33c6", "macos.iso.7z", "OpenCore"},
+		{"pve", "5.4-15", "Windows11.qcow2", ""},
 		{"pve", "6.4-15", "https://example.org/windows%2011.ISO?linux", "TPM"},
 		{"proxmoxve", "pve-manager/6.4-15/abc", "https://example.org/macos/sonoma.iso.7z/download", "OpenCore"},
 		{"proxmox", "6.4-15", "https://example.org/windows_server_2022.iso?Windows_11", ""},

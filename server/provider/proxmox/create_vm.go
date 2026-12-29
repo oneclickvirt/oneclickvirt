@@ -355,7 +355,7 @@ func (p *ProxmoxProvider) createVM(ctx context.Context, vmid int, config provide
 	}
 
 	// 设置启动顺序
-	_, err = p.sshClient.Execute(fmt.Sprintf("qm set %d --boot order=scsi0", vmid))
+	_, err = p.sshClient.Execute(fmt.Sprintf("qm set %d %s", vmid, vmBootArgs(p.vmCreationVersion(), "scsi0")))
 	if err != nil {
 		return fmt.Errorf("设置启动顺序失败: %v", err)
 	}

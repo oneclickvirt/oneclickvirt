@@ -419,7 +419,7 @@ func (p *ProxmoxProvider) apiCreateVM(ctx context.Context, vmid int, config prov
 	if _, err = p.sshClient.Execute(fmt.Sprintf("qm set %d --bootdisk scsi0", vmid)); err != nil {
 		return proxmoxAPICreateMutationError(vmid, fmt.Errorf("设置VM启动磁盘失败: %w", err))
 	}
-	if _, err = p.sshClient.Execute(fmt.Sprintf("qm set %d --boot order=scsi0", vmid)); err != nil {
+	if _, err = p.sshClient.Execute(fmt.Sprintf("qm set %d %s", vmid, vmBootArgs(p.vmCreationVersion(), "scsi0"))); err != nil {
 		return proxmoxAPICreateMutationError(vmid, fmt.Errorf("设置VM启动顺序失败: %w", err))
 	}
 

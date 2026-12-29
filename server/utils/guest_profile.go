@@ -25,15 +25,24 @@ func InstallerMediaPath(raw string) string {
 	return strings.TrimSuffix(strings.ToLower(raw), "/download")
 }
 
-// A previous probe can be missing on an older controller. Only exclude
-// known-incompatible installation media, never existing qcow2 guests.
-func IsPVE6(version string) bool {
-	version = strings.TrimPrefix(strings.TrimSpace(version), "pve-manager/")
-	return strings.HasPrefix(version, "6.")
+// PVEMajorVersion accepts either a pveversion line or the stored version.
+// Zero means no version has been observed yet.
+func PVEMajorVersion(version string) int {
+	major, _, ok := strings.Cut(strings.TrimPrefix(strings.TrimSpace(version), "pve-manager/"), ".")
+	if !ok {
+		return 0
+	}
+	n, err := strconv.Atoi(major)
+	if err != nil || n < 1 {
+		return 0
+	}
+	return n
 }
 
+// Only exclude known-incompatible installation media, never qcow2 guests.
 func InstallerUnavailableReason(kind, version, imageURL string) string {
-	if NormalizeSystemImageProviderType(kind) != "proxmox" || !IsPVE6(version) {
+	major := PVEMajorVersion(version)
+	if NormalizeSystemImageProviderType(kind) != "proxmox" || (major != 5 && major != 6) {
 		return ""
 	}
 	media := InstallerMediaPath(imageURL)
@@ -42,9 +51,9 @@ func InstallerUnavailableReason(kind, version, imageURL string) string {
 	}
 	switch {
 	case strings.Contains(media, "macos"), strings.Contains(media, "mac-os"), strings.Contains(media, "osx"):
-		return "PVE 6 不支持 OpenCore 所需的 import-from，请使用已更新的 PVE 7.4 或更高版本"
+		return "PVE " + strconv.Itoa(major) + " 不支持 OpenCore 所需的 import-from，请使用已更新的 PVE 7.4 或更高版本"
 	case IsWindows11Installer(media):
-		return "PVE 6 不支持 Windows 11 所需的虚拟 TPM 2.0，请使用已更新的 PVE 7.4 或更高版本"
+		return "PVE " + strconv.Itoa(major) + " 不支持 Windows 11 所需的虚拟 TPM 2.0，请使用已更新的 PVE 7.4 或更高版本"
 	}
 	return ""
 }

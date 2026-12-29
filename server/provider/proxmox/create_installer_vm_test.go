@@ -185,9 +185,24 @@ esac
 	}
 }
 
+func TestVMBootArgs(t *testing.T) {
+	for _, tc := range []struct{ version, order, want string }{
+		{"5.4-15", "scsi0", "--boot c"},
+		{"pve-manager/5.4-15/d0ec33c6", "sata0;ide2", "--boot cd --bootdisk sata0"},
+		{"5.4-15", "ide2;sata0", "--boot dc --bootdisk sata0"},
+		{"6.4-15", "sata0;ide2", "--boot 'order=sata0;ide2'"},
+		{"9.3.1", "sata1;sata0;sata2", "--boot 'order=sata1;sata0;sata2'"},
+		{"unknown", "scsi0", "--boot 'order=scsi0'"},
+	} {
+		if got := vmBootArgs(tc.version, tc.order); got != tc.want {
+			t.Errorf("%s %s: got %q, want %q", tc.version, tc.order, got, tc.want)
+		}
+	}
+}
+
 func TestInstallerTargetByPVEVersion(t *testing.T) {
-	for _, version := range []string{"6.4-15", "7.4-20", "8.4.21", "9.3.1", "unknown"} {
-		legacy := version == "6.4-15"
+	for _, version := range []string{"5.4-15", "6.4-15", "7.4-20", "8.4.21", "9.3.1", "unknown"} {
+		legacy := version == "5.4-15" || version == "6.4-15"
 		for _, img := range []string{"windows_11.iso", "macos.iso.7z"} {
 			if _, _, err := installerTarget(img, version); (err != nil) != legacy {
 				t.Fatalf("%s %s: %v", version, img, err)
@@ -199,7 +214,7 @@ func TestInstallerTargetByPVEVersion(t *testing.T) {
 		}
 		const media = "Bliss-v16.9.7.iso"
 		osType, opts, err := installerTarget(media, version)
-		if err != nil || osType != "l26" || opts.pve6 != legacy {
+		if err != nil || osType != "l26" || opts.legacyEFI != legacy {
 			t.Fatalf("%s: %s %+v %v", version, osType, opts, err)
 		}
 		opts.virgl = true
