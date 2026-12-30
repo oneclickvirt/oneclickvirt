@@ -60,9 +60,11 @@ jobs:
         if [[ -n "$TRIGGER_SHA" && "$TRIGGER_SHA" != "$commit" ]]; then
           test "$(git rev-parse HEAD^)" = "$TRIGGER_SHA"
         fi
-        echo "commit=$commit" >> "$GITHUB_OUTPUT"
-        echo "tag=$tag" >> "$GITHUB_OUTPUT"
-        echo "date=${tag:1:8}" >> "$GITHUB_OUTPUT"
+        {
+          echo "commit=$commit"
+          echo "tag=$tag"
+          echo "date=${tag:1:8}"
+        } >> "$GITHUB_OUTPUT"
     - name: Validate no-db runtime configuration persistence
       run: |
         bash -n deploy/no-db-entrypoint.sh scripts/tests/no_db_entrypoint_test.sh
@@ -600,9 +602,10 @@ jobs:
           git commit -m "chore: update Docker image tags to ${{ needs.check-workflow-success.outputs.date }}"
           for attempt in 1 2 3; do
             if git push origin HEAD:main; then
-              echo "Successfully pushed local documentation updates"
+              echo "Successfully pushed local documentation updates on attempt $attempt"
               exit 0
             fi
+            if (( attempt == 3 )); then break; fi
             git fetch origin main
             git rebase origin/main
           done

@@ -236,10 +236,10 @@ jobs:
         set -euo pipefail
         for attempt in $(seq 1 30); do
           if mysql --protocol=TCP -u root -h 127.0.0.1 -P 3306 -e 'SELECT 1;' >/dev/null 2>&1; then
-            echo 'MySQL service TCP authentication is ready.'
+            echo "MySQL service TCP authentication is ready on attempt $attempt."
             exit 0
           fi
-          sleep 2
+          if (( attempt < 30 )); then sleep 2; fi
         done
         echo '::error::MySQL service failed TCP authentication within its readiness budget.'
         exit 1
