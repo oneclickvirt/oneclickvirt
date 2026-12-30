@@ -100,7 +100,7 @@ func TestAndroidVideoCompatibilityIsMediaSpecific(t *testing.T) {
 		if len(video.digest) != 64 {
 			t.Fatal(video.digest)
 		}
-		script := video.prepareMenu("/tmp/user's installer.iso", "/tmp/live.iso")
+		script := video.prepareMenu("/tmp/user's installer.iso", "/tmp/live.iso", false)
 		if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v", out, err)
 		}
@@ -149,7 +149,9 @@ esac
 	for _, mode := range []string{"788", "0x343"} {
 		dst := filepath.Join(dir, mode+".iso")
 		v := androidVideoMode{fmt.Sprintf("%x", sha256.Sum256([]byte("pinned"))), mode}
-		run := func() ([]byte, error) { return exec.Command("sh", "-c", v.prepareMenu(src, dst)).CombinedOutput() }
+		run := func() ([]byte, error) {
+			return exec.Command("sh", "-c", v.prepareMenu(src, dst, false)).CombinedOutput()
+		}
 		if out, err := run(); err != nil || strings.TrimSpace(string(out)) != "ready" {
 			t.Fatalf("menu %s: %s %v", mode, out, err)
 		}
@@ -182,6 +184,62 @@ esac
 				t.Fatal("unexpected layout accepted", string(out), err)
 			}
 		}
+	}
+}
+
+func TestPieManagedNetworkInit(t *testing.T) {
+	const upstream = "https://sourceforge.net/projects/android-x86/files/Release%20"
+	pie, _ := androidInstallerVideo(upstream + "9.0/android-x86_64-9.0-r2.iso")
+	oreo, _ := androidInstallerVideo(upstream + "8.1/android-x86_64-8.1-r6.iso")
+	if pie.menuName(true) == pie.menuName(false) || oreo.menuName(true) != oreo.menuName(false) {
+		t.Fatal("wrong ISO cache identity")
+	}
+	for _, tc := range []struct {
+		v             androidVideoMode
+		managed, seed bool
+	}{{pie, true, true}, {pie, false, false}, {oreo, true, false}, {oreo, false, false}} {
+		script := tc.v.prepareMenu("in.iso", "out.iso", tc.managed)
+		if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+		for _, needle := range []string{"nr_cpus=1 VIRT_WIFI=0 OCV_NET=1", "ocvnet.bin", "ro.adb.secure=1", "-map \"$work/initrd.img\" /initrd.img"} {
+			if strings.Contains(script, needle) != tc.seed {
+				t.Fatal(tc, needle)
+			}
+		}
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 unavailable")
+	}
+	// Reconstruct one small newc entry. Check the next header, alignment,
+	// first-boot guard and refusal to patch ambiguous or modified scripts.
+	test := `
+body = b"#!/bin/busybox sh\nmount_data\npost_detect\nexit 0\n"
+def archive(body):
+    fields = (0, 0o100750, 0, 0, 1, 0, len(body), 0, 0, 0, 0, 5, 0)
+    return (b"070701" + b"".join(b"%08x" % n for n in fields) + b"init\0\0" +
+            body + bytes(-len(body) % 4) + b"070701next")
+new = patch(archive(body))
+size = int(new[54:62],16)
+assert new[116:116+size] == body.replace(b"post_detect\n", b"post_detect\n"+seed)
+assert new[116+((size+3)&~3):].rstrip(b"\0") == b"070701next"
+assert b'[ ! -e data/misc ]' in seed and b"ro,nodev,nosuid,noexec" in seed
+assert b"stat -t /iso/ocvnet.bin" in seed and b"stat -c" not in seed
+for invalid in (archive(body*2), archive(body.replace(b"post_detect", b"other")), archive(body)[:128], b'bad'):
+    try:
+        patch(invalid)
+    except ValueError:
+        continue
+    raise AssertionError("invalid init accepted")
+sys.stdout.buffer.write(new[116:116+size])
+`
+	fixture := "__name__='test'\n" + pieNetworkInit + "\n" + test
+	out, err := exec.Command("python3", "-IS", "-c", fixture).CombinedOutput()
+	if err != nil {
+		t.Fatal(err, string(out))
+	}
+	if out, err := exec.Command("sh", "-n", "-c", string(out)).CombinedOutput(); err != nil {
+		t.Fatal(err, string(out))
 	}
 }
 

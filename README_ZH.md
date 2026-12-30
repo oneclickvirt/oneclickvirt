@@ -543,13 +543,15 @@ Sonoma 已进入恢复环境和安装器选盘界面，尚未验证安装完成�
 <details>
 <summary>Android</summary>
 
-ReDroid 截图展示客体主屏幕和内嵌网页控制台。记录中的 AMD64 测试批次有 8 个版本通过启动及查看器检查，该批测试早于当前全屏遮挡就绪检查。Android 16 因该宿主缺少所需的 ashmem 兼容能力而未启动。
+打开**网页控制台**即可操作 ReDroid。在具备 ashmem 兼容能力的 AMD64 宿主上，ReDroid 16.0.0 普通版已通过浏览器打开应用列表、进入设置并返回主屏。64 位专用版在 Android 服务重启后由主控恢复画面，启动期间仍出现过启动器和系统界面无响应。
 
 ![ReDroid 客体主屏幕](./.back/system-demos/redroid-home.webp)
 
 ![ReDroid 内嵌网页控制台](./.back/system-demos/redroid-web-console.png)
 
-Android-x86 图片仅展示 ISO 启动菜单。记录中的 QEMU 测试没有让 BlissOS 或 Android-x86 安装达到已确认可操作的桌面。
+下图展示 Android-x86 的 ISO 启动菜单。在嵌套虚拟化的 Proxmox VE 节点上，Android-x86 9.0-r2 经确认安装后从系统盘进入了设置向导。在托管 IPv4 NAT 下，VESA 安装模式无需 DHCP 即可使用预留地址。移除两张光盘后冷启动，地址保持不变，域名解析正常。首启时部分系统服务曾无响应，验证止于向导。
+
+BlissOS 16.9.7 FOSS 旧系统盘缺少 EFI 引导，使用兼容光盘的恢复入口启动后，手动处理系统界面无响应并选择 Launcher3，随后成功打开日历并返回桌面。另用空盘分别验证了标准安装和 A/B 双槽安装，两者均可移除光盘后从系统盘引导。
 
 ![Android-x86 9.0-r2 ISO 启动菜单](./.back/system-demos/android-x86-install-menu.webp)
 

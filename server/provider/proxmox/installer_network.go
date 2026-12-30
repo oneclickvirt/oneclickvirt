@@ -1,7 +1,10 @@
 package proxmox
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"net"
 	"net/netip"
@@ -96,15 +99,55 @@ func windowsNetworkAnswer(mac, ip, gateway string) string {
 
 const installerISOFolder = "/var/lib/vz/template/iso"
 
-// Build a separate non-bootable CD. Never rewrite a shared Windows ISO. The
-// content hash gives cleanup an ownership check independent of VMID reuse.
 func windowsNetworkMediaCommand(vmid int, answer string) string {
+	return installerNetworkMediaCommand(vmid, "printf '%s\\n' "+shellSingleQuote(answer)+" > \"$work/data/Autounattend.xml\"")
+}
+
+// Android 9 EthernetConfigStore reads IpConfigStore v3, with big-endian
+// integers and Java writeUTF strings. These keys and IPv4 literals are ASCII.
+func pieEthernetConfig(ip, gateway string) []byte {
+	var buf bytes.Buffer
+	number := func(n uint32) { buf.Write(binary.BigEndian.AppendUint32(nil, n)) }
+	field := func(s string) {
+		buf.Write(binary.BigEndian.AppendUint16(nil, uint16(len(s))))
+		buf.WriteString(s)
+	}
+	number(3)
+	field("ipAssignment")
+	field("STATIC")
+	field("linkAddress")
+	field(ip)
+	number(24)
+	field("gateway")
+	number(0)
+	number(1)
+	field(gateway)
+	for _, dns := range []string{"8.8.8.8", "8.8.4.4"} {
+		field("dns")
+		field(dns)
+	}
+	field("proxySettings")
+	field("NONE")
+	field("id")
+	field("eth0")
+	field("eos")
+	return buf.Bytes()
+}
+
+func pieNetworkMediaCommand(vmid int, ip, gateway string) string {
+	config := base64.StdEncoding.EncodeToString(pieEthernetConfig(ip, gateway))
+	return installerNetworkMediaCommand(vmid, "printf '%s' "+shellSingleQuote(config)+" | base64 -d > \"$work/data/ocvnet.bin\"")
+}
+
+// Build a separate non-bootable CD. Never put per-VM addresses in a shared
+// installer. The hash gives cleanup an ownership check independent of VMID reuse.
+func installerNetworkMediaCommand(vmid int, writeFile string) string {
 	return fmt.Sprintf(`set -eu
 cd %s
 work=$(mktemp -d .ocv-net.XXXXXXXX)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/data"
-printf '%%s\n' %s > "$work/data/Autounattend.xml"
+%s
 if command -v genisoimage >/dev/null 2>&1; then set -- genisoimage
 elif command -v xorriso >/dev/null 2>&1; then set -- xorriso -as mkisofs
 else exit 127
@@ -116,7 +159,7 @@ ln "$work/net.iso" "$file"
 if ! qm set %d --ide0 "local:iso/$file,media=cdrom"; then
   if config=$(qm config %d) && ! printf '%%s\n' "$config" | grep -Fq "$file"; then rm -f -- "$file"; fi
   exit 1
-fi`, shellSingleQuote(installerISOFolder), shellSingleQuote(answer), vmid, vmid, vmid)
+fi`, shellSingleQuote(installerISOFolder), writeFile, vmid, vmid, vmid)
 }
 
 func (p *ProxmoxProvider) attachWindowsNetwork(ctx context.Context, vmid int, ip, gateway string) {

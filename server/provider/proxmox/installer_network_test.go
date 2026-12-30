@@ -1,6 +1,8 @@
 package proxmox
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/xml"
 	"os/exec"
 	"strings"
@@ -23,6 +25,33 @@ func TestInstallerAddressIsOnlyReservedForManagedIPv4(t *testing.T) {
 		if _, _, ok := p.installerNAT(101, "nat_ipv4"); ok {
 			t.Fatal(g)
 		}
+	}
+}
+
+func TestPieEthernetNetworkMedia(t *testing.T) {
+	// Android 9 IpConfigStore version 3 with a /24 link, default route,
+	// two DNS servers, proxy NONE and string interface ID (not the v2 int).
+	want, err := hex.DecodeString("00000003" +
+		"000c697041737369676e6d656e740006535441544943" +
+		"000b6c696e6b41646472657373000a31302e3235302e302e3300000018" +
+		"0007676174657761790000000000000001000a31302e3235302e302e31" +
+		"0003646e730007382e382e382e380003646e730007382e382e342e34" +
+		"000d70726f787953657474696e677300044e4f4e45000269640004657468300003656f73")
+	got := pieEthernetConfig("10.250.0.3", "10.250.0.1")
+	if err != nil || string(got) != string(want) || len(got) > 256 {
+		t.Fatalf("%x %v", got, err)
+	}
+	cmd := pieNetworkMediaCommand(101, "10.250.0.3", "10.250.0.1")
+	for _, part := range []string{base64.StdEncoding.EncodeToString(want), "ocvnet.bin", "OCV_NET", "ocv-net-101-", "qm set 101 --ide0"} {
+		if !strings.Contains(cmd, part) {
+			t.Fatalf("missing %q", part)
+		}
+	}
+	if strings.Contains(cmd, "Autounattend") || strings.Contains(cmd, "--ide2") {
+		t.Fatal(cmd)
+	}
+	if out, e := exec.Command("sh", "-n", "-c", cmd).CombinedOutput(); e != nil {
+		t.Fatalf("%s %v", out, e)
 	}
 }
 

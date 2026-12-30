@@ -544,13 +544,15 @@ Sonoma reached Recovery and the installer disk-selection screen. Installation an
 <details>
 <summary>Android</summary>
 
-ReDroid screenshots show a guest home screen and the embedded Web Console. The recorded AMD64 test batch passed the startup and viewer checks for eight versions. That batch predates the current fullscreen-overlay readiness check. Android 16 did not start on that host because its ashmem compatibility requirement was unavailable.
+Open **Web Console** to control ReDroid. On an AMD64 host with ashmem compatibility, ReDroid 16.0.0 opened the app list and Settings and returned Home through the browser. On the 64-bit-only build, the controller restored video after an Android service restart. That build also showed intermittent Launcher and System UI stalls during startup.
 
 ![ReDroid guest home screen](./.back/system-demos/redroid-home.webp)
 
 ![ReDroid embedded Web Console](./.back/system-demos/redroid-web-console.png)
 
-The Android-x86 image shows the ISO boot menu only. BlissOS and Android-x86 installations did not reach a verified, usable desktop in the recorded QEMU tests.
+The screenshot below shows the Android-x86 ISO menu. On nested Proxmox VE, Android-x86 9.0-r2 reached the setup wizard after a confirmed disk installation. With managed IPv4 NAT, the VESA installer applied the reserved address without DHCP. After both CDs were removed, a cold boot preserved the address and DNS worked. Some system services stalled on first boot. This check stopped at the wizard.
+
+For BlissOS 16.9.7 FOSS, the recovery entry on the prepared DVD started an installed system with a missing EFI loader. After handling a System UI stall and selecting Launcher3 manually, we opened Calendar and returned Home. A separate installation test verified disk boot without the DVD for both standard and A/B installations.
 
 ![Android-x86 9.0-r2 ISO boot menu](./.back/system-demos/android-x86-install-menu.webp)
 

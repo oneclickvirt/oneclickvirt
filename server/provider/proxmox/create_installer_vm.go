@@ -3,6 +3,7 @@ package proxmox
 import (
 	"context"
 	"crypto/md5"
+	_ "embed"
 	"fmt"
 	"strings"
 	"time"
@@ -130,6 +131,9 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		return err
 	}
 
+	networkConfig := p.parseNetworkConfigFromInstanceConfig(config)
+	ip, gateway, managed := p.installerNAT(vmid, networkConfig.NetworkType)
+	pieNetwork := false
 	// Old Android-x86 guests can repeatedly restart SurfaceFlinger with a
 	// VirtIO GPU under nested KVM. Preserve the installer and all boot choices.
 	if compat, ok := androidInstallerVideo(imageURL); ok {
@@ -140,11 +144,13 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 				return err
 			}
 			updateProgress(35, "准备 Android-x86 标准显卡兼容启动菜单...")
-			name := "ocv-live-" + compat.digest[:16] + "-v2.iso"
-			script := compat.prepareMenu(isoPath, "/var/lib/vz/template/iso/"+name)
+			ethernet := compat.mode == "0x343" && managed && normalizedArch == "amd64" && !config.CopyMode
+			name := compat.menuName(ethernet)
+			script := compat.prepareMenu(isoPath, "/var/lib/vz/template/iso/"+name, ethernet)
 			output, menuErr := p.sshClient.ExecuteViaTempScript(script, nil, remaining)
 			if menuErr == nil && strings.TrimSpace(output) == "ready" {
 				isoFileName = name
+				pieNetwork = ethernet
 			} else {
 				global.APP_LOG.Info("保留原始 Android-x86 ISO，可在高级菜单选择 VESA 模式", zap.Int("vmid", vmid), zap.Error(menuErr))
 			}
@@ -195,7 +201,6 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		storage = "local"
 	}
 
-	networkConfig := p.parseNetworkConfigFromInstanceConfig(config)
 	if err := p.preflightIPv6Create(ctx, config, networkConfig.NetworkType); err != nil {
 		return err
 	}
@@ -208,7 +213,6 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 	}
 	createCmd := fmt.Sprintf("qm create %d --onboot 1 --agent 0 --cores %s --sockets 1 %s --memory %s --net0 %s --ostype %s --name %s %s", vmid, cpuFormatted, cpuOption, memoryFormatted, shellSingleQuote(net0Config), shellSingleQuote(ostype), shellSingleQuote(config.Name), kvmFlag)
 	createCmd += hardware.flags
-	ip, gateway, managed := p.installerNAT(vmid, networkConfig.NetworkType)
 	if managed {
 		createCmd += " --ipconfig0 " + shellSingleQuote("ip="+ip+"/24,gw="+gateway)
 	}
@@ -238,6 +242,13 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		cdromArg := fmt.Sprintf("local:iso/%s,media=cdrom", isoFileName)
 		if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --ide2 %s", vmid, shellSingleQuote(cdromArg))); err != nil {
 			return fmt.Errorf("挂载安装ISO失败: %w", err)
+		}
+	}
+	if pieNetwork {
+		updateProgress(65, "为 Android-x86 准备以太网配置盘...")
+		cmd := pieNetworkMediaCommand(vmid, ip, gateway)
+		if _, err := utils.ExecuteShellCommandTimeoutContext(ctx, p.sshClient, cmd, 30*time.Second); err != nil {
+			global.APP_LOG.Warn("Android-x86 网络配置盘不可用，请检查 DHCP 租约或手动配置地址", zap.Int("vmid", vmid), zap.Error(err))
 		}
 	}
 	if managed && normalizedArch == "amd64" && !config.CopyMode && supportsWindowsNetworkMedia(imageURL) {
@@ -318,11 +329,33 @@ func androidInstallerVideo(imageURL string) (androidVideoMode, bool) {
 	return androidVideoMode{}, false
 }
 
+//go:embed android_pie_network.py
+var pieNetworkInit string
+
+func (v androidVideoMode) menuName(ethernet bool) string {
+	suffix := "-v2.iso"
+	if ethernet && v.mode == "0x343" {
+		suffix = "-v4-nat.iso"
+	}
+	return "ocv-live-" + v.digest[:16] + suffix
+}
+
 // Keep Live first. The optional disk installer still requires the upstream
 // final confirmation before partitioning. Passing vga=... to that installer
 // directly produces a GRUB path like /android-9.0-r2/kernel0x343.
 // xorriso is optional. Never install host packages or modify the original ISO.
-func (v androidVideoMode) prepareMenu(source, dest string) string {
+func (v androidVideoMode) prepareMenu(source, dest string, ethernet bool) string {
+	// Pie renames eth0 to wifi_eth before Android's EthernetTracker can
+	// configure it. Keep the legacy menu for unmanaged networks and Oreo.
+	network := "net_args=''"
+	if ethernet && v.mode == "0x343" {
+		network = `net_args=' nr_cpus=1 VIRT_WIFI=0 OCV_NET=1'
+xorriso -osirrox on -indev "$src" -extract /initrd.img "$work/init.gz" >"$work/log" 2>&1
+python3 -IS - "$work/init.gz" "$work/initrd.img" <<'PY'
+` + pieNetworkInit + `
+PY
+set -- "$@" -map "$work/initrd.img" /initrd.img`
+	}
 	return prepareAndroidISO(source, dest, v.digest, "mode="+shellSingleQuote(v.mode)+`
 xorriso -osirrox on -indev "$src" -extract /isolinux/isolinux.cfg "$work/in" >"$work/log" 2>&1
 grep -qx 'label livem' "$work/in"
@@ -346,16 +379,17 @@ with gzip.GzipFile(sys.argv[2], "wb", mtime=0) as dest:
 PY
   set -- -map "$work/install.img" /install.img
 fi
-awk -v mode="$mode" '/^label livem$/ {
+`+network+`
+awk -v mode="$mode" -v net="$net_args" '/^label livem$/ {
   print "label ocvvesa"
   print "    menu label Live CD - Compatibility graphics (VESA)"
   print "    kernel /kernel"
-  print "    append initrd=/initrd.img root=/dev/ram0 quiet SRC= DATA= nomodeset vga=" mode " xforcevesa HWACCEL=0 maxcpus=1"
+  print "    append initrd=/initrd.img root=/dev/ram0 quiet SRC= DATA= nomodeset vga=" mode " xforcevesa HWACCEL=0 maxcpus=1" net
   print ""
   print "label ocvinstall"
   print "    menu label Install (VESA) - Erase disk after confirmation"
   print "    kernel /kernel"
-  print "    append initrd=/initrd.img root=/dev/ram0 AUTO_INSTALL=0 VESA=1 nomodeset xforcevesa HWACCEL=0 maxcpus=1"
+  print "    append initrd=/initrd.img root=/dev/ram0 AUTO_INSTALL=0 VESA=1 nomodeset xforcevesa HWACCEL=0 maxcpus=1" net
   print ""
 } { print }' "$work/in" >"$work/new"
 xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/new" /isolinux/isolinux.cfg "$@" -boot_image any replay >"$work/log" 2>&1
