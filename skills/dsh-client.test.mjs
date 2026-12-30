@@ -27,8 +27,12 @@ test('native page keeps mounted state across navigation; both roles can create a
     const request = endpoint(new Request('http://dsh.local/api/oneclickvirt.plugin', options)); pending.add(request)
     try { return await request } finally { pending.delete(request) }
   }
-  let plugin, dict
-  window.__ModuleLoader__ = { load: module => { plugin = module.factory(() => React) } }
+  let plugin, dict, unmounted = false, lateUpdates = 0
+  const observedReact = { ...React, useState(initial) {
+    const [value, update] = React.useState(initial)
+    return [value, next => { if (unmounted) lateUpdates++; return update(next) }]
+  } }
+  window.__ModuleLoader__ = { load: module => { plugin = module.factory(() => observedReact) } }
   window.eval(await readFile(new URL('./dsh-client.js', import.meta.url), 'utf8'))
   const uiContext = { get: name => name === 'pluginNavigation' ? { openBundle: name => openBundles.push(name) } : undefined, locale: { register: (_id, values) => { dict = values.en }, bind: () => key => dict[key] || key }, effect: fn => effects.push(fn()), layout: { selectPanel() {} }, slots: { inject: (_name, fn) => { fn(); return () => {} }, register: (config, component) => { slots.set(config.name, component); return () => {} } } }
   plugin.apply(uiContext)
@@ -47,7 +51,7 @@ test('native page keeps mounted state across navigation; both roles can create a
     input.dispatchEvent(new window.Event('change', { bubbles: true }))
   }
   const named = label => [...window.document.querySelectorAll('label')].find(node => node.firstChild?.textContent === label)?.querySelector('input,select')
-  t.after(async () => { await act(() => root.unmount()); for (const effect of effects.reverse()) await effect?.(); await Promise.allSettled([...pending]); window.close(); Object.assign(globalThis, { window: previous.window, document: previous.document, IS_REACT_ACT_ENVIRONMENT: previous.act }); await backend.close(); await rm(directory, { recursive: true, force: true }) })
+  t.after(async () => { if (!unmounted) await act(() => root.unmount()); for (const effect of effects.reverse()) await effect?.(); await Promise.allSettled([...pending]); window.close(); Object.assign(globalThis, { window: previous.window, document: previous.document, IS_REACT_ACT_ENVIRONMENT: previous.act }); await backend.close(); await rm(directory, { recursive: true, force: true }) })
   await settle(() => render(true))
   await waitFor(() => window.document.querySelector('[data-oneclickvirt-install-guide]'))
   await waitFor(() => window.document.querySelector('[data-plugin-update]'))
@@ -129,8 +133,27 @@ test('native page keeps mounted state across navigation; both roles can create a
     else { assert.equal(mobileCreate.body.imageId, 11); assert.equal(mobileCreate.body.memoryId, 'memory-8gb'); assert.equal(mobileCreate.body.diskId, 'disk-40gb') }
     const stored = window.localStorage.getItem('oneclickvirt.dsh.ui.v1')
     assert(!/fixture-password|device-token|test-admin-token|test-user-token/.test(stored))
-    await settle(() => click('Sign out')); assert(!window.document.body.textContent.includes('host-original'))
-    await settle()
+    await settle(() => click('Sign out'))
+    await waitFor(() => named('Username') && !window.document.querySelector('form button[type="submit"]').disabled)
+    assert(!window.document.body.textContent.includes('host-original'))
     assert.equal(window.document.querySelector('.ocv-error'), null, 'sign-out must not show a background polling error')
   }
+
+  // The DSH bridge may resolve after the host has disposed the root. Keep the
+  // response pending until cleanup so this case does not depend on CI timing.
+  const delayed = Promise.withResolvers(), originalFetch = window.fetch
+  let signal
+  window.fetch = (url, options) => {
+    if (JSON.parse(options.body || '{}').action !== 'captcha') return originalFetch(url, options)
+    signal = options.signal
+    return delayed.promise
+  }
+  await act(() => click('Load / refresh captcha'))
+  assert.equal(signal.aborted, false)
+  await act(() => root.unmount())
+  unmounted = true
+  assert.equal(signal.aborted, true)
+  delayed.resolve(Response.json({ data: { image: 'ignored', captchaId: 'late' } }))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(lateUpdates, 0, 'late bridge responses must not update a disposed React root')
 })

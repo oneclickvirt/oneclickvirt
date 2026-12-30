@@ -36,6 +36,8 @@ window.__ModuleLoader__.load({
     async function api(input, signal) {
       const response = await fetch('/api/oneclickvirt.plugin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal })
       const result = await response.json()
+      // A native bridge can finish reading the body after the page was disposed.
+      signal?.throwIfAborted()
       if (!response.ok) { const error = new Error(result.error?.message || 'OneClickVirt request failed'); error.code = result.error?.code; throw error }
       return result.data
     }
@@ -100,16 +102,20 @@ window.__ModuleLoader__.load({
       const call = (name, args = {}, signal = lifetime.current?.signal) => api({ action: 'call', name, args }, signal)
       const refreshStatus = async signal => { const revision = epoch.current, data = await api({ action: 'status' }, signal); if (!signal?.aborted && !signingOut.current && revision === epoch.current) adopt(data); return data }
       const execute = async work => {
-        if (locked.current) return
+        const signal = lifetime.current?.signal
+        if (locked.current || !signal || signal.aborted) return
         locked.current = true; setBusy(true); setError(''); setToast('')
         const revision = epoch.current
         try { return await work() }
         catch (e) {
-          if (!lifetime.current?.signal.aborted && revision === epoch.current) {
+          if (!signal.aborted && revision === epoch.current) {
             setError(e.message)
             if (['UNAUTHORIZED', 'LOGIN_REQUIRED', 'SESSION_CHANGED'].includes(e.code)) await refreshStatus(lifetime.current?.signal).catch(() => {})
           }
-        } finally { locked.current = false; setBusy(false) }
+        } finally {
+          locked.current = false
+          if (!signal.aborted) setBusy(false)
+        }
       }
       React.useEffect(() => {
         const controller = new AbortController(); lifetime.current = controller
@@ -198,12 +204,13 @@ window.__ModuleLoader__.load({
         })
       }
       const signOut = () => execute(async () => {
+        const signal = lifetime.current.signal
         signingOut.current = true; ++epoch.current; ++catalogRevision.current
         try {
-          const result = await api({ action: 'logout' }, lifetime.current.signal)
+          const result = await api({ action: 'logout' }, signal)
           adopt(result); setLogin(old => ({ ...old, password: '', token: '', captcha: '', captchaId: '' })); setCaptcha('')
           setError(result.remoteTokenRevoked ? '' : t('revokeWarning'))
-        } catch (e) { setError(e.message) }
+        } catch (e) { if (!signal.aborted) setError(e.message) }
         finally { signingOut.current = false }
       })
       const inspect = row => execute(async () => { const revision = epoch.current, data = await call('get_instance_detail', { instance_id: row.id }); if (revision === epoch.current) setDetail({ id: row.id, data }) })
