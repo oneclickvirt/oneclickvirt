@@ -814,7 +814,7 @@ func androidWebContainerName(instanceName string) string {
 // window can leave a working HTTP server with no device-side video service.
 // Racing the first adb connect with npm's discovery can start two scrcpy
 // servers for the same device, both trying to bind the same port.
-func redroidViewerEntrypoint(override int) string {
+func redroidViewerEntrypoint(override int, autoStartPinnedScrcpy ...bool) string {
 	// Bound the ADB calls as well as the sleeps. Keep the long-lived viewer
 	// outside the timeout so it can stay connected after a successful boot.
 	budget := utils.ResolveImageLifecycleTimeout(override, 3*time.Minute)
@@ -828,11 +828,9 @@ func redroidViewerEntrypoint(override int) string {
   fi
   sleep 2
 done`
-	return fmt.Sprintf(`timeout %d sh -c %s || {
-  echo "ReDroid ADB unavailable after %d seconds" >&2
-  exit 1
-}
-# The browser normally starts this server when the user selects a stream.
+	bootstrap := ""
+	if len(autoStartPinnedScrcpy) == 0 || autoStartPinnedScrcpy[0] {
+		bootstrap = `# The browser normally starts this server when the user selects a stream.
 # Start the pinned server here as well so creation readiness does not depend
 # on a first manual click. The viewer and the Android guest share a network
 # namespace, while adb forward keeps the device port private to the viewer.
@@ -843,7 +841,13 @@ timeout -k 1 4 adb forward --remove-all >/dev/null
 timeout -k 1 4 adb forward tcp:8001 tcp:8886 >/dev/null
 timeout -k 1 9 adb -s 127.0.0.1:5555 shell "CLASSPATH=/data/local/tmp/scrcpy-server.jar nohup app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true 2>&1 > /dev/null" >/dev/null 2>&1 &
 sleep 2
-exec npm start`, int(budget.Seconds()), shellSingleQuote(waitForADB), int(budget.Seconds()))
+`
+	}
+	return fmt.Sprintf(`timeout %d sh -c %s || {
+  echo "ReDroid ADB unavailable after %d seconds" >&2
+  exit 1
+}
+`+bootstrap+`exec npm start`, int(budget.Seconds()), shellSingleQuote(waitForADB), int(budget.Seconds()))
 }
 
 func (d *DockerProvider) startAndroidWebConsole(ctx context.Context, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, adbPort, webPort int) error {
@@ -872,7 +876,7 @@ func (d *DockerProvider) startAndroidWebConsole(ctx context.Context, config prov
 		parentLabel,
 		shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken),
 		shellSingleQuote(webImage),
-		shellSingleQuote(redroidViewerEntrypoint(int(dockerSpecialGuestBootTimeout(config).Seconds()))),
+		shellSingleQuote(redroidViewerEntrypoint(int(dockerSpecialGuestBootTimeout(config).Seconds()), webImage == defaultAndroidWebConsoleImage)),
 	)
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {

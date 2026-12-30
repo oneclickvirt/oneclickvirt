@@ -350,6 +350,12 @@ func TestAndroidProbeBoundsContainerProcesses(t *testing.T) {
 		!strings.Contains(redroidConsole.script, "exec node ") {
 		t.Fatal("ReDroid probes must not leave unbounded child processes")
 	}
+	customViewer := redroidViewerEntrypoint(0, false)
+	if strings.Contains(customViewer, "scrcpy-server.jar") ||
+		strings.Count(customViewer, "timeout -k 1 4 adb ") != 4 ||
+		!strings.HasSuffix(customViewer, "exec npm start") {
+		t.Fatal("custom ReDroid viewers must not depend on the pinned scrcpy image")
+	}
 	synctest.Test(t, func(t *testing.T) {
 		for _, probe := range []runtimeConsoleProbe{redroidConsole, emulatorConsole, idroidConsole, dockurrConsole} {
 			client := &consoleSequence{signals: []string{"guest-stopped"}}
