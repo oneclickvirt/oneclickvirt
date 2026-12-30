@@ -129,7 +129,7 @@ func TestIDroidLegacyBootFailuresAreNotedOnlyOnAffectedTags(t *testing.T) {
 			}
 		}
 	}
-	for _, tag := range []string{"latest", "v0.8", "v0.9", "v0.10", "v0.11.0", "v0.12.0", "v0.13.0", "v0.14.0"} {
+	for _, tag := range []string{"latest", "v0.8", "v0.9", "v0.10", "v0.11.0", "v0.12.0", "v0.13.0", "v0.14.0", "v0.14.1"} {
 		images := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:" + tag})
 		if len(images) != 2 {
 			t.Fatalf("iDroid tag %s should have Docker and OrbStack rows, got %#v", tag, images)
@@ -322,6 +322,7 @@ func TestDefaultImageURLsIncludeDockerRuntimeRefs(t *testing.T) {
 		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://ghcr.io/tiann/idroid:v0.13.0",
 		"docker://ghcr.io/tiann/idroid:v0.14.0",
+		"docker://ghcr.io/tiann/idroid:v0.14.1",
 		"docker://dockurr/macos:11",
 		"docker://dockurr/macos:12",
 		"docker://dockurr/macos:13",
@@ -354,6 +355,7 @@ func TestMergeDefaultImageURLsBackfillsNewBuiltInTypes(t *testing.T) {
 		"docker://ghcr.io/tiann/idroid:latest",
 		"docker://ghcr.io/tiann/idroid:v0.13.0",
 		"docker://ghcr.io/tiann/idroid:v0.14.0",
+		"docker://ghcr.io/tiann/idroid:v0.14.1",
 		"docker://dockurr/macos:15",
 		"https://download.testip.xyz/windows-virtio/virtio_zh-cn_windows_server_2019_x64_dvd_19d65722.iso",
 	} {
@@ -419,7 +421,7 @@ func TestMobileInstallerAndRuntimeCatalogCoversEveryPublishedVariant(t *testing.
 		"bliss": 64, "android-x86": 6, "macos-installer": 8,
 		"redroid/docker/amd64": 14, "redroid/docker/arm64": 14, "redroid/orbstack/amd64": 14, "redroid/orbstack/arm64": 14,
 		"emulator/docker/amd64": 10, "emulator/orbstack/amd64": 10,
-		"idroid/docker/arm64": 12, "idroid/orbstack/arm64": 12,
+		"idroid/docker/arm64": 13, "idroid/orbstack/arm64": 13,
 		"macos/docker/amd64": 6, "macos/orbstack/amd64": 6,
 		"dockurr-windows/docker/amd64": 24, "dockurr-windows/orbstack/amd64": 24,
 	} {
