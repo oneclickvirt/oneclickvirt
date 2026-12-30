@@ -157,7 +157,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 			return err
 		}
 		updateProgress(35, "准备 Bliss OS UEFI 安装和系统盘引导...")
-		name := "ocv-bliss-" + blissEFIDigest[:16] + "-v3.iso"
+		name := "ocv-bliss-" + blissEFIDigest[:16] + "-v4.iso"
 		script := prepareBlissEFI(isoPath, "/var/lib/vz/template/iso/"+name, blissEFIDigest)
 		output, prepareErr := p.sshClient.ExecuteViaTempScript(script, nil, remaining)
 		if prepareErr == nil && strings.TrimSpace(output) == "ready" {
@@ -381,18 +381,30 @@ xorriso -osirrox on -indev "$src" -extract /install.img "$work/stock.gz" -extrac
 python3 -IS - "$work" <<'PY'
 import gzip, pathlib, sys
 work = pathlib.Path(sys.argv[1])
-def patch(src, dst, old, new):
+def patch(src, dst, *changes):
     with gzip.open(work / src, "rb") as f:
         data = f.read()
-    if not data.startswith(b"070701") or len(new) > len(old) or data.count(old) != 1:
+    if not data.startswith(b"070701"):
         raise SystemExit("unexpected Bliss EFI installer layout")
+    for old, new in changes:
+        if len(new) > len(old) or data.count(old) != 1:
+            raise SystemExit("unexpected Bliss EFI installer layout")
+        data = data.replace(old, new.ljust(len(old)))
     with gzip.GzipFile(work / dst, "wb", mtime=0) as f:
-        f.write(data.replace(old, new.ljust(len(old))))
-patch("stock.gz", "install.img", b'\t\t\t*Grub2*)\n\t\t\t\tinstall_grub_efi $1',
-      b'\t1|*Grub2*)\n\t\t\t\tinstall_grub_efi $1')
+        f.write(data)
+patch("stock.gz", "install.img", (b'\t\t\t*Grub2*)\n\t\t\t\tinstall_grub_efi $1',
+      b'\t1|*Grub2*)\n\t\t\t\tinstall_grub_efi $1'),
+      # BusyBox wc scans both OTA slots, including sparse extents.
+      # Keep the original byte count fallback and the exact cpio offsets.
+      (b'''	# Get the current size of the file
+	final_size=$(wc -c < "$reference_file")
+	current_size=$(wc -c < "$existing_file")
+
+	# Calculate the remaining size to reach the final size''', b'''	final_size=$(stat -c %s "$reference_file" || wc -c < "$reference_file") || return 1
+	current_size=$(stat -c %s "$existing_file" || wc -c < "$existing_file") || return 1'''))
 # init re-execs under a controlling terminal. Ask once, export the
 # decision and never pre-fill the installer's separate "answer" field.
-patch("init.gz", "initrd.img", b'''if [ -n "$AUTO_INSTALL" ]; then
+patch("init.gz", "initrd.img", (b'''if [ -n "$AUTO_INSTALL" ]; then
 	echo -n "This will replace all operating-systems on this device with a read-only version of this OS. Are you sure you want to continue (y/n)? "
 	read answer
 	if [ "$answer" != "${answer#[Yy]}" ] ;then
@@ -410,7 +422,7 @@ else
  unset AUTO_INSTALL INSTALL
  echo "Booting Live"
 fi
-fi''')
+fi'''))
 menu = (work / "menu").read_text()
 anchor = 'add_entry "$live" quiet\n'
 if menu.count(anchor) != 1:

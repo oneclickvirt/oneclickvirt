@@ -291,7 +291,7 @@ func TestBlissEFIAutoAnswerAndRecoveryMenu(t *testing.T) {
 set -eu
 case "$*" in
  *"-extract /install.img"*)
-   printf '070701\nconfirm\n%s\nend' "$CASE" | gzip > "$7"
+   printf '070701\nconfirm\n%s\nsize\n%s\nend' "$CASE" "$SIZES" | gzip > "$7"
    printf '%s\n' 'add_entry "$live" quiet' 'add_entry "Installation" INSTALL=1' > "${10}"
    printf '070701\n%s\n' "$PROMPT" | gzip > "${13}";;
  *"-outdev "*)
@@ -313,6 +313,12 @@ esac
 	}
 	const choice = "\t\t\t*Grub2*)\n\t\t\t\tinstall_grub_efi $1"
 	t.Setenv("CASE", choice)
+	const sizes = `	# Get the current size of the file
+	final_size=$(wc -c < "$reference_file")
+	current_size=$(wc -c < "$existing_file")
+
+	# Calculate the remaining size to reach the final size`
+	t.Setenv("SIZES", sizes)
 	t.Setenv("PROMPT", `if [ -n "$AUTO_INSTALL" ]; then
 	echo -n "This will replace all operating-systems on this device with a read-only version of this OS. Are you sure you want to continue (y/n)? "
 	read answer
@@ -333,12 +339,32 @@ fi`)
 	}
 	payload, menu, found := strings.Cut(string(b), "end")
 	menu, prompt, hasPrompt := strings.Cut(menu, "070701\n")
-	if !found || !hasPrompt || len(payload) != len("070701\nconfirm\n"+choice+"\n") ||
+	if !found || !hasPrompt || len(payload) != len("070701\nconfirm\n"+choice+"\nsize\n"+sizes+"\n") ||
 		!strings.Contains(payload, "1|*Grub2*)") || strings.Contains(menu, "AUTO_INSTALL") ||
 		!strings.Contains(menu, "(hd0,gpt2)/android-2024-10-11/system.img") ||
 		!strings.Contains(menu, "SRC=/android-2024-10-11") ||
 		!strings.HasSuffix(menu, "fi\nadd_entry \"$live\" quiet\nadd_entry \"Installation\" INSTALL=1\n") {
 		t.Fatal(string(b))
+	}
+	_, measure, ok := strings.Cut(payload, "size\n")
+	if !ok || strings.Count(measure, "stat -c %s") != 2 {
+		t.Fatal("missing OTA measurements", measure)
+	}
+	for _, stat := range []string{`stat() { case "$3" in ref) echo 4294967296;; *) echo 4718592000;; esac; }`, "stat() { return 1; }"} {
+		cmd := exec.Command("sh", "-c", stat+`
+reference_file=ref
+existing_file=sys
+printf 'abc' > ref
+printf 'abcde' > sys
+`+measure+`printf '%s %s' "$final_size" "$current_size"`)
+		cmd.Dir = dir
+		want := "4294967296 4718592000"
+		if strings.Contains(stat, "return 1") {
+			want = "3 5"
+		}
+		if out, err := cmd.CombinedOutput(); err != nil || strings.Join(strings.Fields(string(out)), " ") != want {
+			t.Fatalf("OTA file sizes: %q %v, want %s", out, err, want)
+		}
 	}
 	// The second run gets only exported variables, exactly as with cttyhack.
 	if err := os.WriteFile(filepath.Join(dir, "init"), []byte(prompt+`printf 'state=%s,%s,%s' "$AUTO_INSTALL" "$INSTALL" "$answer"`), 0600); err != nil {
