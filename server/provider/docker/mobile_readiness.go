@@ -34,9 +34,11 @@ case "$windows" in
   *) windows=$(adb shell 'dumpsys window | grep -iE "mCurrentFocus=|mFocusedApp=" | head -2') || exit 1 ;;
 esac
 printf '%s\n' "$windows"
-case "$windows" in
-  *ImmersiveModeConfirmation*)
-    adb shell 'dumpsys window windows | grep -iE "^ *Window #[0-9]+ Window.*(ImmersiveModeConfirmation|Application Not Responding|Application Error)"' || exit 1 ;;
+window_dump=$(adb shell 'dumpsys window windows') || exit 1
+window_status=$(printf '%s\n' "$window_dump" | grep -iE "^ *Window #[0-9]+ Window.*(ImmersiveModeConfirmation|Application Not Responding|Application Error)" || true)
+printf '%s\n' "$window_status"
+case "$window_status" in
+  *Application\ Not\ Responding*|*Application\ Error*) exit 1 ;;
 esac
 `
 

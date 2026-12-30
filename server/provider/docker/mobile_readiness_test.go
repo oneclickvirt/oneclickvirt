@@ -54,11 +54,12 @@ adb() {
         getprop) echo 1 ;;
         "dumpsys window displays "*) echo "$DISPLAYS" ;;
         "dumpsys window |"*) echo "$FULL" ;;
+        "dumpsys window windows"*) echo "$WINDOWS" ;;
         *) return 1 ;;
     esac
 }
 `+strings.TrimSuffix(emulatorConsole.script, emulatorVNCCheck))
-			cmd.Env = append(cmd.Environ(), "DISPLAYS="+tc.displays, "FULL="+tc.full)
+			cmd.Env = append(cmd.Environ(), "DISPLAYS="+tc.displays, "FULL="+tc.full, "WINDOWS=")
 			output, err := cmd.Output()
 			if err != nil || emulatorDesktopReady(string(output)) != tc.ready {
 				t.Fatalf("window probe: %q, %v", output, err)
@@ -434,19 +435,20 @@ func TestAndroidTutorialWindowStack(t *testing.T) {
     "dumpsys window displays "*)
       echo 'mCurrentFocus=Window{4b916cf u0 ImmersiveModeConfirmation}'
       echo 'mFocusedApp=ActivityRecord{bbc2a32 u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity t10}' ;;
-    "dumpsys window windows "*)
-      printf '%s\n' "$WINDOWS" | sh -c "cat ${2#dumpsys window windows}" ;;
+    "dumpsys window windows"*) printf '%s\n' "$WINDOWS" ;;
     *) exit 2 ;;
   esac
 }
 `
 	const tutorial = "  Window #4 Window{4b916cf u0 ImmersiveModeConfirmation}:"
 	const dialog = "  Window #7 Window{985f94 u0 Application Not Responding: com.android.systemui}:"
-	for _, windows := range []string{tutorial, tutorial + "\n" + dialog, dialog + "\n" + tutorial, ""} {
+	const launcher = "  Window #8 Window{485c u0 com.google.android.apps.nexuslauncher/.NexusLauncherActivity}:"
+	for _, windows := range []string{tutorial, tutorial + "\n" + dialog, dialog + "\n" + tutorial, dialog, tutorial + "\n" + launcher, launcher + "\n" + dialog, ""} {
 		cmd := exec.Command("sh", "-c", script+strings.TrimSuffix(emulatorConsole.script, emulatorVNCCheck))
 		cmd.Env = append(cmd.Environ(), "WINDOWS="+windows)
 		output, err := cmd.Output()
-		if (err == nil && emulatorDesktopReady(string(output))) != (windows == tutorial) {
+		want := windows == tutorial || windows == tutorial+"\n"+launcher
+		if (err == nil && emulatorDesktopReady(string(output))) != want {
 			t.Errorf("unexpected window stack result for %q: %q %v", windows, output, err)
 		}
 	}
