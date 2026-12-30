@@ -121,15 +121,16 @@ timeout -k 1 4 adb connect 127.0.0.1:5555`
 	return fmt.Sprintf("%s exec %s timeout -k 1 14 sh -c %s", cli, shellSingleQuote(name), shellSingleQuote(script))
 }
 
-// A busy guest can briefly foreground Launcher while Android prepares
-// an ANR dialog. Compare timestamps on the guest itself. Old Android builds
-// without the events buffer still have the foreground and window checks.
-const androidCrashCheck = `events=$(adb shell 'date +%s; logcat -b events -v epoch -d -s am_anr am_crash 2>/dev/null | tail -n 24') || exit 1
+// Launcher can be focused before Android draws the ANR dialog. The framework
+// itself reports as "system", separately from System UI. Filter on the guest
+// before bounding the output so unrelated crashes cannot evict this signal.
+// Older builds without the events buffer still have the window checks.
+const androidCrashCheck = `events=$(adb shell 'date +%s; logcat -b events -v epoch -d -s am_anr am_crash 2>/dev/null |
+  grep -E "am_(anr|crash)[[:space:]]*:[[:space:]]*\[[0-9]+,[0-9]+,(system|system_server|com\.(android\.(systemui|launcher[0-9]*)|google\.android\.apps\.nexuslauncher))," |
+  tail -n 24') || exit 1
 printf '%s\n' "$events" | awk '
   NR == 1 { now = $1 + 0; next }
-  /am_(anr|crash).*\[[0-9]+,[0-9]+,com\.(android\.(systemui|launcher[0-9]*)|google\.android\.apps\.nexuslauncher),/ {
-    if (now > 0 && $1 + 0 >= now - 90 && $1 + 0 <= now + 1) exit 1
-  }
+  now > 0 && $1 + 0 >= now - 90 && $1 + 0 <= now + 1 { exit 1 }
 ' || { echo "Android UI failure during startup"; exit 1; }
 `
 

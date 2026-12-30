@@ -79,11 +79,23 @@ func TestAndroidDelaysReadinessWhileANRDialogIsPending(t *testing.T) {
 		{"  990.125  531  1667 I am_anr  : [0,732,com.android.systemui,43,executing service]", false},
 		{"  995.012  500  1600 I am_crash: [0,732,com.android.launcher3,43]", false},
 		{"  999.010  500  1600 I am_anr: [0,123,com.google.android.apps.nexuslauncher,43]", false},
+		{"  999.010  578  1848 I am_anr  : [0,578,system,818462217,Timed out while trying to bind]", false},
+		{"  999.010  578  1848 I am_crash: [578,0,system_server,43]", false},
+		{"  909.010  578  1848 I am_anr  : [0,578,system,43]", true},
+		{"  999.010  578  1848 I am_anr  : [0,578,system.helper,43]", true},
+		{"  999.010  578  1848 I am_anr  : [0,578,com.android.phone,43,waiting for system]", true},
+		{"  955.123  578  1848 I am_anr  : [0,578,system,43]" +
+			strings.Repeat("\n  960.000  578  1234 I am_crash: [0,100,com.example.app,43]", 30), false},
 		{"  900.125  531  1667 I am_anr  : [0,732,com.android.systemui,43,executing service]", true},
 		{"  998.120  531  1667 I am_anr  : [0,732,com.android.phone,43]", true},
 		{"", true},
 	} {
-		cmd := exec.Command("sh", "-c", `adb() { echo 1000; echo "$EVENT"; }
+		// Run the actual guest pipeline, including its output limit.
+		cmd := exec.Command("sh", "-c", `adb() (
+  date() { echo 1000; }
+  logcat() { printf '%s\n' "$EVENT"; }
+  eval "$2"
+)
 `+androidCrashCheck)
 		cmd.Env = append(cmd.Environ(), "EVENT="+tc.event)
 		if err := cmd.Run(); (err == nil) != tc.ready {
@@ -328,9 +340,13 @@ func TestDockurrViewerFailsClosed(t *testing.T) {
 
 func TestAndroidProbeBoundsContainerProcesses(t *testing.T) {
 	// BusyBox timeout does not kill a shell's descendants. Each ADB
-	// invocation must have its own timeout, including during bootstrap.
-	if strings.Count(redroidViewerEntrypoint(0), "timeout -k 1 4 adb ") != 4 ||
+	// invocation must have its own timeout, including viewer bootstrap and
+	// the automatic scrcpy server launch.
+	if strings.Count(redroidViewerEntrypoint(0), "timeout -k 1 4 adb ") != 6 ||
 		strings.Count(redroidConsole.script, "timeout -k 1 4 adb ") != 5 ||
+		!strings.Contains(redroidViewerEntrypoint(0), "scrcpy-server.jar") ||
+		!strings.Contains(redroidViewerEntrypoint(0), "app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true") ||
+		!strings.Contains(redroidViewerEntrypoint(0), "exec npm start") ||
 		!strings.Contains(redroidConsole.script, "exec node ") {
 		t.Fatal("ReDroid probes must not leave unbounded child processes")
 	}

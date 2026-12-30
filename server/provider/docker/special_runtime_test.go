@@ -355,16 +355,19 @@ func TestViewerStartsAfterADBIsConnected(t *testing.T) {
 		// once scheduled, but a busy race build can delay exec past four seconds.
 		// Check the per-call limit without timing the build host's scheduler.
 		"timeout": `if [ "$1" = "-k" ]; then
-    [ "$2 $3 $4" = "1 4 adb" ] || exit 2
+    case "$2 $3 $4" in
+      "1 4 adb"|"1 9 adb"|"1 20 adb") ;;
+      *) exit 2 ;;
+    esac
     shift 3
     exec "$@"
 fi
 exec "$REAL_TIMEOUT" "$@"`,
 		"adb": `echo "$*" >> "$TRACE"
-case "$1" in
-connect) exit 0;;
--s) if [ "$4" = service ]; then echo "Service display: found"
-  elif [ "$3" = shell ]; then
+	case "$1" in
+	connect|push|forward) exit 0;;
+	-s) if [ "$4" = service ]; then echo "Service display: found"
+	  elif [ "$3" = shell ] && [ "$4" = getprop ]; then
     if [ -f "$TRACE.boot" ]; then printf '1\r\n'; else touch "$TRACE.boot"; echo 0; fi
   elif [ -f "$TRACE.tried" ]; then echo device; else touch "$TRACE.tried";echo offline;fi;;
 esac`,
@@ -376,14 +379,24 @@ esac`,
 		}
 	}
 	cmd := exec.Command("sh", "-c", redroidViewerEntrypoint(0))
-	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TRACE="+filepath.Join(dir, "trace"), "REAL_TIMEOUT="+deadline)
+	jar := filepath.Join(dir, "scrcpy-server.jar")
+	if err := os.WriteFile(jar, []byte("fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "TRACE="+filepath.Join(dir, "trace"), "REAL_TIMEOUT="+deadline, "SCRCPY_SERVER_JAR="+jar)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "trace"))
 	connect := "connect 127.0.0.1:5555\n-s 127.0.0.1:5555 get-state\n"
-	if err != nil || string(body) != connect+strings.Repeat(connect+"-s 127.0.0.1:5555 shell getprop sys.boot_completed\n", 2)+"-s 127.0.0.1:5555 shell service check display\nstart\n" {
-		t.Fatalf("unexpected launch order: %q (%v)", body, err)
+	trace := string(body)
+	if err != nil || !strings.HasPrefix(trace, connect+strings.Repeat(connect+"-s 127.0.0.1:5555 shell getprop sys.boot_completed\n", 2)+"-s 127.0.0.1:5555 shell service check display\n") ||
+		!strings.Contains(trace, "push "+jar+" /data/local/tmp/scrcpy-server.jar\n") ||
+		!strings.Contains(trace, "forward --remove-all\n") ||
+		!strings.Contains(trace, "forward tcp:8001 tcp:8886\n") ||
+		!strings.Contains(trace, "-s 127.0.0.1:5555 shell CLASSPATH="+"/data/local/tmp/scrcpy-server.jar nohup app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true") ||
+		!strings.HasSuffix(trace, "start\n") {
+		t.Fatalf("unexpected launch order: %q (%v)", trace, err)
 	}
 }
 

@@ -832,6 +832,17 @@ done`
   echo "ReDroid ADB unavailable after %d seconds" >&2
   exit 1
 }
+# The browser normally starts this server when the user selects a stream.
+# Start the pinned server here as well so creation readiness does not depend
+# on a first manual click. The viewer and the Android guest share a network
+# namespace, while adb forward keeps the device port private to the viewer.
+server_jar="${SCRCPY_SERVER_JAR:-/root/ws-scrcpy/vendor/Genymobile/scrcpy/scrcpy-server.jar}"
+[ -f "$server_jar" ] || { echo "scrcpy server jar missing from viewer" >&2; exit 1; }
+timeout -k 1 20 adb push "$server_jar" /data/local/tmp/scrcpy-server.jar >/dev/null
+timeout -k 1 4 adb forward --remove-all >/dev/null
+timeout -k 1 4 adb forward tcp:8001 tcp:8886 >/dev/null
+timeout -k 1 9 adb -s 127.0.0.1:5555 shell "CLASSPATH=/data/local/tmp/scrcpy-server.jar nohup app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true 2>&1 > /dev/null" >/dev/null 2>&1 &
+sleep 2
 exec npm start`, int(budget.Seconds()), shellSingleQuote(waitForADB), int(budget.Seconds()))
 }
 
