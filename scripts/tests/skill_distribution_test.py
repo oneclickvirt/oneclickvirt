@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import install_skill as installer
 from package_skill import package
+from generate_skills import generate_skill_md
 
 
 def tar_bytes(name, data, link=None):
@@ -31,6 +32,17 @@ def tar_bytes(name, data, link=None):
             member.size = len(data)
         archive.addfile(member, None if link else io.BytesIO(data))
     return output.getvalue()
+
+
+class GeneratedInstructionsTests(unittest.TestCase):
+    def test_viewer_and_disk_recovery_in_both_languages(self):
+        for lang, dimensions, limit in (("en", "valid display dimensions", "1800 seconds"),
+                                         ("zh", "有效的屏幕分辨率", "1800 秒")):
+            with self.subTest(lang=lang):
+                generated = generate_skill_md("v20261021-061200", [], [], [], lang)
+                self.assertIn("Boot installed BlissOS 16.9.7", generated)
+                self.assertIn(dimensions, generated)
+                self.assertIn(limit, generated)
 
 
 class DistributionTests(unittest.TestCase):
