@@ -363,7 +363,10 @@ exec "$REAL_TIMEOUT" "$@"`,
 		"adb": `echo "$*" >> "$TRACE"
 case "$1" in
 connect) exit 0;;
--s) if [ -f "$TRACE.tried" ]; then echo device; else touch "$TRACE.tried";echo offline;fi;;
+-s) if [ "$4" = service ]; then echo "Service display: found"
+  elif [ "$3" = shell ]; then
+    if [ -f "$TRACE.boot" ]; then printf '1\r\n'; else touch "$TRACE.boot"; echo 0; fi
+  elif [ -f "$TRACE.tried" ]; then echo device; else touch "$TRACE.tried";echo offline;fi;;
 esac`,
 		"sleep": "exit 0",
 		"npm":   `echo "$*" >> "$TRACE"`,
@@ -378,7 +381,8 @@ esac`,
 		t.Fatalf("%v: %s", err, out)
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "trace"))
-	if err != nil || string(body) != strings.Repeat("connect 127.0.0.1:5555\n-s 127.0.0.1:5555 get-state\n", 2)+"start\n" {
+	connect := "connect 127.0.0.1:5555\n-s 127.0.0.1:5555 get-state\n"
+	if err != nil || string(body) != connect+strings.Repeat(connect+"-s 127.0.0.1:5555 shell getprop sys.boot_completed\n", 2)+"-s 127.0.0.1:5555 shell service check display\nstart\n" {
 		t.Fatalf("unexpected launch order: %q (%v)", body, err)
 	}
 }

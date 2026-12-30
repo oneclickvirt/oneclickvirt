@@ -14,6 +14,7 @@ type runtimeConsoleProbe struct {
 	reconnectOffline        string
 	retryFirmwareByID       string
 	boundADB                bool
+	recoverScrcpy           bool
 	ready                   func(string) bool
 }
 
@@ -39,23 +40,89 @@ case "$windows" in
 esac
 `
 
-// BusyBox timeout signals its direct child only, so every viewer ADB call
-// also needs an independent deadline. node checks the shared namespace.
-var redroidConsole = runtimeConsoleProbe{
-	label:    "ReDroid Web Console",
-	boundADB: true,
-	script: strings.ReplaceAll(androidWindowCheck, "adb shell", "timeout -k 1 4 adb -s 127.0.0.1:5555 shell") + `exec node -e 'const req = require("http").get("http://127.0.0.1:8000/", res => {
-  res.resume()
-  if (res.statusCode !== 200) process.exitCode = 1
-})
-req.setTimeout(4000, () => req.destroy(new Error("viewer timeout")))'`,
-	ready: func(output string) bool { return androidWindowReady(output, false) },
+// BusyBox timeout signals its direct child only. Bound each ADB call and
+// keep the viewer checks in the shared network namespace.
+func redroidProbe(image string) runtimeConsoleProbe {
+	checks := androidWindowCheck
+	viewer := redroidHTTPCheck
+	if image == defaultAndroidWebConsoleImage {
+		// Android can have a launcher and HTTP 200 even after a System UI
+		// timeout or before the device-side scrcpy server is accepting video.
+		checks += androidCrashCheck
+		viewer += redroidWebSocketCheck
+	}
+	return runtimeConsoleProbe{
+		label:         "ReDroid Web Console",
+		recoverScrcpy: image == defaultAndroidWebConsoleImage,
+		boundADB:      true,
+		script: strings.ReplaceAll(checks, "adb shell", "timeout -k 1 4 adb -s 127.0.0.1:5555 shell") +
+			"exec node -e '" + viewer + "'",
+		ready: func(output string) bool { return androidWindowReady(output, false) },
+	}
 }
 
-// A busy emulator can briefly foreground Launcher while Android prepares
+const redroidHTTPCheck = `const http = require("http")
+function fail(msg) { console.error(msg); process.exit(1) }
+const req = http.get("http://127.0.0.1:8000/", res => {
+  res.resume()
+  if (res.statusCode !== 200) fail("viewer HTTP " + res.statusCode)
+})
+req.on("error", () => fail("viewer unavailable"))
+req.setTimeout(4000, () => fail("viewer timeout"))
+`
+
+// A stale scrcpy server still returns 101 after Android restarts system_server,
+// then fails in DisplayManager. Require the pinned ws8 initial packet (14-byte
+// magic, 64-byte device name, display count, display ID, width and height).
+// No video or control command is sent. The pinned Node 21 viewer bundles ws.
+const redroidWebSocketCheck = `const WS = globalThis.WebSocket || require("ws")
+const stream = new WS("ws://127.0.0.1:8886/")
+stream.binaryType = "arraybuffer"
+let received = false
+function unavailable() { fail("scrcpy display unavailable") }
+const timer = setTimeout(unavailable, 3500)
+stream.onerror = unavailable
+stream.onclose = () => { if (!received) unavailable() }
+stream.onmessage = event => {
+  if (received) return
+  if (!(event.data instanceof ArrayBuffer)) unavailable()
+  const b = Buffer.from(event.data)
+  if (b.length < 94 || b.toString("ascii", 0, 14) !== "scrcpy_initial" ||
+      b.readInt32BE(78) < 1 || b.readInt32BE(82) !== 0 ||
+      b.readInt32BE(86) <= 0 || b.readInt32BE(90) <= 0) unavailable()
+  received = true
+  clearTimeout(timer)
+  stream.close()
+}
+`
+
+// Only the bundled server in the viewer's private Android device can be
+// restarted. Require its exact argv and a start time older than system_server.
+// Never match by PID alone or terminate another app_process.
+const redroidStaleServer = `system=$(pidof system_server) || exit 1
+case "$system" in ""|*[!0-9]*) exit 1;; esac
+started=$(awk '{print $22}' "/proc/$system/stat") || exit 1
+for pid in $(pidof app_process); do
+  args=$(tr '\000' ' ' < "/proc/$pid/cmdline") || continue
+  [ "$args" = "app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true " ] || continue
+  since=$(awk '{print $22}' "/proc/$pid/stat") || continue
+  [ "$since" -gt 0 ] && [ "$since" -lt "$started" ] || continue
+  kill -TERM "$pid" && echo stale
+  break
+done`
+
+func redroidRecoveryCommand(cli, name string) string {
+	script := `stale=$(timeout -k 1 4 adb -s 127.0.0.1:5555 shell ` + shellSingleQuote(redroidStaleServer) + `) || exit 1
+[ "$(printf '%s' "$stale" | tr -d '\r')" = stale ] || exit 1
+timeout -k 1 4 adb disconnect 127.0.0.1:5555 >/dev/null
+timeout -k 1 4 adb connect 127.0.0.1:5555`
+	return fmt.Sprintf("%s exec %s timeout -k 1 14 sh -c %s", cli, shellSingleQuote(name), shellSingleQuote(script))
+}
+
+// A busy guest can briefly foreground Launcher while Android prepares
 // an ANR dialog. Compare timestamps on the guest itself. Old Android builds
 // without the events buffer still have the foreground and window checks.
-const emulatorCrashCheck = `events=$(adb shell 'date +%s; logcat -b events -v epoch -d -s am_anr am_crash 2>/dev/null | tail -n 24') || exit 1
+const androidCrashCheck = `events=$(adb shell 'date +%s; logcat -b events -v epoch -d -s am_anr am_crash 2>/dev/null | tail -n 24') || exit 1
 printf '%s\n' "$events" | awk '
   NR == 1 { now = $1 + 0; next }
   /am_(anr|crash).*\[[0-9]+,[0-9]+,com\.(android\.(systemui|launcher[0-9]*)|google\.android\.apps\.nexuslauncher),/ {
@@ -83,7 +150,7 @@ var emulatorConsole = runtimeConsoleProbe{
   echo "adb: device offline"
   exit 0
 }
-` + androidWindowAfterBoot + emulatorCrashCheck + emulatorVNCCheck,
+` + androidWindowAfterBoot + androidCrashCheck + emulatorVNCCheck,
 	// Only the private ADB server of a single, offline emulator may be
 	// reconnected. Never reset an online, unauthorized or extra device.
 	reconnectOffline: `devices=$(adb -H 127.0.0.1 -P 5037 devices) || exit 1
@@ -240,7 +307,7 @@ esac
 	last := ""
 	previousOK := false
 	var offlineSince time.Time
-	firmwareRetries := 0
+	firmwareRetries, scrcpyRetries := 0, 0
 	retryDelays := []time.Duration{2 * time.Minute, 6 * time.Minute}
 	for ctx.Err() == nil {
 		output, err := utils.ExecuteShellCommandTimeoutContext(ctx, client, command, 16*time.Second)
@@ -282,7 +349,12 @@ esac
 		} else {
 			offlineSince = time.Time{}
 		}
-		ready := err == nil && probe.ready(last)
+		streamFailed := probe.recoverScrcpy && strings.HasSuffix(last, "scrcpy display unavailable")
+		if streamFailed && scrcpyRetries < 2 && probe.ready(last) {
+			scrcpyRetries++
+			_, _ = utils.ExecuteShellCommandTimeoutContext(ctx, client, redroidRecoveryCommand(cli, name), 16*time.Second)
+		}
+		ready := err == nil && !streamFailed && probe.ready(last)
 		if ready && previousOK {
 			return nil
 		}

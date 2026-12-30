@@ -151,6 +151,22 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		}
 	}
 
+	if isBlissEFIMedia(imageURL) {
+		remaining, err := proxmoxInstallerStepTimeout(imageImportDeadline, 5*time.Minute, false)
+		if err != nil {
+			return err
+		}
+		updateProgress(35, "准备 Bliss OS UEFI 安装和系统盘引导...")
+		name := "ocv-bliss-" + blissEFIDigest[:16] + "-v3.iso"
+		script := prepareBlissEFI(isoPath, "/var/lib/vz/template/iso/"+name, blissEFIDigest)
+		output, prepareErr := p.sshClient.ExecuteViaTempScript(script, nil, remaining)
+		if prepareErr == nil && strings.TrimSpace(output) == "ready" {
+			isoFileName = name
+		} else {
+			global.APP_LOG.Info("保留原始 Bliss OS ISO，请手动安装并选择 Grub2 EFI", zap.Int("vmid", vmid), zap.Error(prepareErr))
+		}
+	}
+
 	kvmAvailable := !p.kvmUnavailable
 	if err := global.GetDB().Model(&providerModel.Provider{}).Where("id = ?", p.config.ID).Update("pve_kvm_available", &kvmAvailable).Error; err != nil {
 		global.APP_LOG.Warn("更新KVM可用性状态失败", zap.Error(err))
@@ -307,16 +323,7 @@ func androidInstallerVideo(imageURL string) (androidVideoMode, bool) {
 // directly produces a GRUB path like /android-9.0-r2/kernel0x343.
 // xorriso is optional. Never install host packages or modify the original ISO.
 func (v androidVideoMode) prepareMenu(source, dest string) string {
-	return "set -eu\nsrc=" + shellSingleQuote(source) + "\ndst=" + shellSingleQuote(dest) + "\nexpected=" + shellSingleQuote(v.digest) + "\nmode=" + shellSingleQuote(v.mode) + `
-command -v xorriso >/dev/null 2>&1 || exit 0
-actual=$(sha256sum < "$src")
-[ "${actual%% *}" = "$expected" ] || exit 0
-if [ -s "$dst" ] && [ -s "$dst.sha256" ]; then
-  cached=$(sha256sum < "$dst")
-  if [ "$cached" = "$(cat "$dst.sha256")" ]; then echo ready; exit 0; fi
-fi
-work=$(mktemp -d "${dst}.build.XXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+	return prepareAndroidISO(source, dest, v.digest, "mode="+shellSingleQuote(v.mode)+`
 xorriso -osirrox on -indev "$src" -extract /isolinux/isolinux.cfg "$work/in" >"$work/log" 2>&1
 grep -qx 'label livem' "$work/in"
 grep -qx 'label auto_install' "$work/in"
@@ -352,7 +359,86 @@ awk -v mode="$mode" '/^label livem$/ {
   print ""
 } { print }' "$work/in" >"$work/new"
 xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/new" /isolinux/isolinux.cfg "$@" -boot_image any replay >"$work/log" 2>&1
-test -s "$work/live.iso"
+`)
+}
+
+const blissEFIDigest = "735cb962ec6bd92b62eb82a812831a38d79a0dfdf12b7973d2d0f7ab001ba68e"
+
+func isBlissEFIMedia(raw string) bool {
+	const media = "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso"
+	return strings.TrimSuffix(strings.SplitN(raw, "?", 2)[0], "/download") == media
+}
+
+// This release's auto installer supplies "1" to the EFI menu, which only
+// handles named choices. Accept its affirmative answer for Grub2 without
+// changing explicit Skip, rEFInd, the disk confirmation or the OTA choice.
+// Also let the DVD boot a previously installed, non-OTA disk with an empty
+// ESP. Never mount a guest filesystem or run its installer on the host.
+func prepareBlissEFI(source, dest, digest string) string {
+	return prepareAndroidISO(source, dest, digest, `
+command -v python3 >/dev/null 2>&1 || exit 0
+xorriso -osirrox on -indev "$src" -extract /install.img "$work/stock.gz" -extract /efi/boot/android.cfg "$work/menu" -extract /initrd.img "$work/init.gz" >"$work/log" 2>&1
+python3 -IS - "$work" <<'PY'
+import gzip, pathlib, sys
+work = pathlib.Path(sys.argv[1])
+def patch(src, dst, old, new):
+    with gzip.open(work / src, "rb") as f:
+        data = f.read()
+    if not data.startswith(b"070701") or len(new) > len(old) or data.count(old) != 1:
+        raise SystemExit("unexpected Bliss EFI installer layout")
+    with gzip.GzipFile(work / dst, "wb", mtime=0) as f:
+        f.write(data.replace(old, new.ljust(len(old))))
+patch("stock.gz", "install.img", b'\t\t\t*Grub2*)\n\t\t\t\tinstall_grub_efi $1',
+      b'\t1|*Grub2*)\n\t\t\t\tinstall_grub_efi $1')
+# init re-execs under a controlling terminal. Ask once, export the
+# decision and never pre-fill the installer's separate "answer" field.
+patch("init.gz", "initrd.img", b'''if [ -n "$AUTO_INSTALL" ]; then
+	echo -n "This will replace all operating-systems on this device with a read-only version of this OS. Are you sure you want to continue (y/n)? "
+	read answer
+	if [ "$answer" != "${answer#[Yy]}" ] ;then
+		echo "Booting in Live Mode instead"
+	else
+		echo "Starting Installer"
+		INSTALL=1
+	fi
+fi''', b'''if [ -n "$AUTO_INSTALL" ] && [ "$HAS_CTTY" != Yes ]; then
+echo -n "Erase the target disk and install BlissOS? (y/n) "
+if IFS= read -r ocv_reply && { [ "$ocv_reply" = y ] || [ "$ocv_reply" = Y ]; }; then
+ export INSTALL=1
+ echo "Starting Installer"
+else
+ unset AUTO_INSTALL INSTALL
+ echo "Booting Live"
+fi
+fi''')
+menu = (work / "menu").read_text()
+anchor = 'add_entry "$live" quiet\n'
+if menu.count(anchor) != 1:
+    raise SystemExit("unexpected Bliss EFI menu")
+boot = """if [ -f (hd0,gpt2)/android-2024-10-11/system.img -a -f (hd0,gpt2)/android-2024-10-11/kernel -a -f (hd0,gpt2)/android-2024-10-11/initrd.img ]; then
+    add_boot_entry "/android-2024-10-11" "Boot installed BlissOS 16.9.7" quiet SRC=/android-2024-10-11
+fi
+"""
+(work / "new").write_text(menu.replace(anchor, boot + anchor))
+PY
+xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/install.img" /install.img -map "$work/new" /efi/boot/android.cfg -map "$work/initrd.img" /initrd.img -boot_image any replay >"$work/log" 2>&1
+`)
+}
+
+// Build only from byte-for-byte known media. Publish the derived ISO after
+// a successful build and recheck both input and output on cache hits.
+func prepareAndroidISO(source, dest, digest, transform string) string {
+	return "set -eu\nsrc=" + shellSingleQuote(source) + "\ndst=" + shellSingleQuote(dest) + "\nexpected=" + shellSingleQuote(digest) + `
+command -v xorriso >/dev/null 2>&1 || exit 0
+actual=$(sha256sum < "$src")
+[ "${actual%% *}" = "$expected" ] || exit 0
+if [ -s "$dst" ] && [ -s "$dst.sha256" ]; then
+  cached=$(sha256sum < "$dst")
+  if [ "$cached" = "$(cat "$dst.sha256")" ]; then echo ready; exit 0; fi
+fi
+work=$(mktemp -d "${dst}.build.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+` + transform + `test -s "$work/live.iso"
 sha256sum < "$work/live.iso" > "$work/digest"
 mv -f -- "$work/live.iso" "$dst"
 mv -f -- "$work/digest" "$dst.sha256"

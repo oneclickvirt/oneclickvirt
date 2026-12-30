@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"net/http"
@@ -16,7 +17,11 @@ import (
 	"time"
 
 	"oneclickvirt/utils"
+
+	"github.com/gorilla/websocket"
 )
+
+var redroidConsole = redroidProbe(defaultAndroidWebConsoleImage)
 
 type consoleSequence struct {
 	utils.ShellExecutor
@@ -62,7 +67,7 @@ adb() {
 	}
 }
 
-func TestEmulatorDelaysReadinessWhileANRDialogIsPending(t *testing.T) {
+func TestAndroidDelaysReadinessWhileANRDialogIsPending(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("requires sh")
 	}
@@ -78,7 +83,7 @@ func TestEmulatorDelaysReadinessWhileANRDialogIsPending(t *testing.T) {
 		{"", true},
 	} {
 		cmd := exec.Command("sh", "-c", `adb() { echo 1000; echo "$EVENT"; }
-`+emulatorCrashCheck)
+`+androidCrashCheck)
 		cmd.Env = append(cmd.Environ(), "EVENT="+tc.event)
 		if err := cmd.Run(); (err == nil) != tc.ready {
 			t.Errorf("event %q: %v", tc.event, err)
@@ -134,7 +139,7 @@ func (c *consoleSequence) ExecuteWithTimeout(command string, _ time.Duration) (s
 		}
 		return "not-resumable", nil
 	}
-	if strings.Contains(command, "reconnect offline") {
+	if strings.Contains(command, "reconnect offline") || strings.Contains(command, "adb disconnect 127.0.0.1:5555") {
 		c.reconnects = append(c.reconnects, command)
 		return "viewer-ready", nil // should never count towards the two required samples
 	}
@@ -323,8 +328,8 @@ func TestDockurrViewerFailsClosed(t *testing.T) {
 func TestAndroidProbeBoundsContainerProcesses(t *testing.T) {
 	// BusyBox timeout does not kill a shell's descendants. Each ADB
 	// invocation must have its own timeout, including during bootstrap.
-	if strings.Count(redroidViewerEntrypoint(0), "timeout -k 1 4 adb ") != 2 ||
-		strings.Count(redroidConsole.script, "timeout -k 1 4 adb ") != 4 ||
+	if strings.Count(redroidViewerEntrypoint(0), "timeout -k 1 4 adb ") != 4 ||
+		strings.Count(redroidConsole.script, "timeout -k 1 4 adb ") != 5 ||
 		!strings.Contains(redroidConsole.script, "exec node ") {
 		t.Fatal("ReDroid probes must not leave unbounded child processes")
 	}
@@ -443,6 +448,132 @@ func TestAndroidTutorialWindowStack(t *testing.T) {
 		output, err := cmd.Output()
 		if (err == nil && emulatorDesktopReady(string(output))) != (windows == tutorial) {
 			t.Errorf("unexpected window stack result for %q: %q %v", windows, output, err)
+		}
+	}
+}
+
+func TestRedroidViewerRequiresWorkingStream(t *testing.T) {
+	if err := exec.Command("node", "-e", "globalThis.WebSocket || require(\"ws\")").Run(); err != nil {
+		t.Skip("requires Node with WebSocket or ws")
+	}
+	if !strings.Contains(redroidConsole.script, "am_anr") || !strings.Contains(redroidConsole.script, redroidWebSocketCheck) {
+		t.Fatal("default viewer lost the UI crash or stream check")
+	}
+	custom := redroidProbe("custom/viewer:1")
+	if custom.recoverScrcpy || strings.Contains(custom.script, "8886") || !strings.Contains(custom.script, redroidHTTPCheck) {
+		t.Fatal("custom viewer incorrectly requires the bundled scrcpy port")
+	}
+	for _, tc := range []struct {
+		name                         string
+		status                       int
+		socket, valid, custom, ready bool
+	}{
+		{"ok", 200, true, true, false, true},
+		{"viewer without stream", 200, false, false, false, false},
+		{"bad handshake", 200, true, false, false, false},
+		{"no display packet", 200, true, true, false, false},
+		{"zero dimensions", 200, true, true, false, false},
+		{"invalid header", 200, true, true, false, false},
+		{"stream without viewer", 503, true, true, false, false},
+		{"custom HTTP viewer", 200, false, false, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+			}))
+			defer page.Close()
+			stream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !tc.socket {
+					w.WriteHeader(200)
+					return
+				}
+				if !tc.valid {
+					w.Header().Set("Connection", "Upgrade")
+					w.Header().Set("Upgrade", "websocket")
+					w.Header().Set("Sec-WebSocket-Accept", "bad")
+					w.WriteHeader(101)
+					return
+				}
+				var up websocket.Upgrader
+				conn, err := up.Upgrade(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.Close()
+				if tc.name == "no display packet" {
+					return
+				}
+				b := make([]byte, 179)
+				copy(b, "scrcpy_initial")
+				binary.BigEndian.PutUint32(b[78:], 1)
+				binary.BigEndian.PutUint32(b[86:], 720)
+				if tc.name != "zero dimensions" {
+					binary.BigEndian.PutUint32(b[90:], 1280)
+				}
+				if tc.name == "invalid header" {
+					b[0] = 0
+				}
+				if err := conn.WriteMessage(websocket.BinaryMessage, b); err != nil {
+					t.Error(err)
+				}
+				_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+				if _, _, err := conn.ReadMessage(); err == nil {
+					t.Error("probe sent input to the viewer")
+				}
+			}))
+			defer stream.Close()
+			script := redroidHTTPCheck
+			if !tc.custom {
+				script += redroidWebSocketCheck
+			}
+			script = strings.NewReplacer("http://127.0.0.1:8000", page.URL, "ws://127.0.0.1:8886", "ws"+strings.TrimPrefix(stream.URL, "http")).Replace(script)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, "node", "-e", script).CombinedOutput()
+			if ctx.Err() != nil || (err == nil) != tc.ready {
+				t.Fatalf("expected ready=%t: %s %v", tc.ready, out, err)
+			}
+		})
+	}
+}
+
+func TestRedroidRecoveryIsScoped(t *testing.T) {
+	const good = "1\nmCurrentFocus=Window{abc u0 com.android.launcher3/.Launcher}"
+	const broken = good + "\nscrcpy display unavailable"
+	synctest.Test(t, func(t *testing.T) {
+		pending := "1\nmCurrentFocus=null\nscrcpy display unavailable"
+		client := &consoleSequence{signals: []string{pending, good, broken, broken, broken, good, good}}
+		if err := waitRuntimeConsole(t.Context(), client, "docker", "test-viewer", 8000, redroidConsole, 3*time.Minute); err != nil ||
+			len(client.reconnects) != 2 || client.calls != 7 || !strings.Contains(client.reconnects[0], "docker exec 'test-viewer' timeout") {
+			t.Fatalf("reconnects %d, samples %d: %v", len(client.reconnects), client.calls, err)
+		}
+	})
+	dir := t.TempDir()
+	for _, pid := range []string{"3", "7"} {
+		if err := os.Mkdir(filepath.Join(dir, pid), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const server = "app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true"
+	for _, tc := range []struct {
+		argv, since, want string
+	}{{server, "100", "TERM 7\nstale\n"}, {server, "200", ""}, {server, "300", ""}, {server + " extra", "100", ""}, {"app_process / other", "55", ""}} {
+		for path, data := range map[string]string{
+			"3/stat":    strings.Repeat("0 ", 21) + "200\n",
+			"7/stat":    strings.Repeat("0 ", 21) + tc.since + "\n",
+			"7/cmdline": strings.ReplaceAll(tc.argv, " ", "\x00") + "\x00",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, path), []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cmd := exec.Command("sh", "-c", `pidof() { if [ "$1" = system_server ]; then echo 3; else echo 7; fi; }
+kill() { echo "TERM $2"; }
+`+strings.ReplaceAll(redroidStaleServer, "/proc/", "./"))
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != tc.want {
+			t.Fatalf("%+v: %q %v", tc, out, err)
 		}
 	}
 }

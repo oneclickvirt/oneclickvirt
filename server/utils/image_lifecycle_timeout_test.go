@@ -35,6 +35,11 @@ func TestMobileGuestBootFallbacksAreProviderAndImageSpecific(t *testing.T) {
 		{"docker", "docker://ghcr.io/tiann/idroid", 2 * time.Hour},
 		{"orbstack", "idroid-latest", 2 * time.Hour},
 		{"docker", "docker://redroid/redroid:12.0.0-latest", 3 * time.Minute},
+		{"docker", "docker://redroid/redroid:16.0.0-latest", 30 * time.Minute},
+		{"orbstack", "docker://redroid/redroid:16.0.0_64only-latest?mirror=test", 30 * time.Minute},
+		{"docker", "android-16.0.0_64only-latest", 30 * time.Minute},
+		{"docker", "docker://redroid/redroid:16.0.0-latest-custom", 3 * time.Minute},
+		{"docker", "docker://other/redroid:16.0.0-latest", time.Minute},
 		{"docker", "docker://other/guest?name=ghcr.io/tiann/idroid", time.Minute},
 		{"docker", "docker://dockurr/windows:10l", 5 * time.Minute},
 		{"orbstack", "docker://dockurr/macos:14", 5 * time.Minute},
@@ -44,6 +49,17 @@ func TestMobileGuestBootFallbacksAreProviderAndImageSpecific(t *testing.T) {
 	} {
 		if got := DefaultImageLifecycleTimeouts(tc.backend, "container", tc.image).GuestBoot; got != tc.wait {
 			t.Errorf("%s %s boot fallback = %s, want %s", tc.backend, tc.image, got, tc.wait)
+		}
+	}
+}
+
+func TestRedroid16BootBudget(t *testing.T) {
+	for _, image := range []string{"android-16.0.0-latest", "docker://redroid/redroid:16.0.0_64only-latest"} {
+		for _, tc := range []struct{ override, want int }{{0, 1800}, {123, 123}, {-1, 1800}} {
+			got := CreateTaskLifecycleTimeoutSeconds("docker", "container", image, 40, 50, tc.override, 0)
+			if got != 2*(40+50+tc.want)+45*60 {
+				t.Errorf("wrong viewer and guest budget for %s override %d: %d", image, tc.override, got)
+			}
 		}
 	}
 }

@@ -810,7 +810,8 @@ func androidWebContainerName(instanceName string) string {
 	return "ocv-viewer-" + strings.Trim(instanceName, "-")
 }
 
-// Start the device tracker only once ADB has a single connected device.
+// adbd can appear well before system_server. Starting scrcpy during this
+// window can leave a working HTTP server with no device-side video service.
 // Racing the first adb connect with npm's discovery can start two scrcpy
 // servers for the same device, both trying to bind the same port.
 func redroidViewerEntrypoint(override int) string {
@@ -819,7 +820,10 @@ func redroidViewerEntrypoint(override int) string {
 	budget := utils.ResolveImageLifecycleTimeout(override, 3*time.Minute)
 	const waitForADB = `while :; do
   timeout -k 1 4 adb connect 127.0.0.1:5555 >/dev/null 2>&1
-  if state=$(timeout -k 1 4 adb -s 127.0.0.1:5555 get-state 2>/dev/null) && [ "$state" = device ]; then
+  if state=$(timeout -k 1 4 adb -s 127.0.0.1:5555 get-state 2>/dev/null) && [ "$state" = device ] &&
+     boot=$(timeout -k 1 4 adb -s 127.0.0.1:5555 shell getprop sys.boot_completed 2>/dev/null) &&
+     [ "$(printf '%s' "$boot" | tr -d '\r')" = 1 ] &&
+     timeout -k 1 4 adb -s 127.0.0.1:5555 shell service check display | grep -q "display: found"; then
     exit 0
   fi
   sleep 2
@@ -857,13 +861,13 @@ func (d *DockerProvider) startAndroidWebConsole(ctx context.Context, config prov
 		parentLabel,
 		shellSingleQuote("oneclickvirt.create-token="+config.ContainerCreateToken),
 		shellSingleQuote(webImage),
-		shellSingleQuote(redroidViewerEntrypoint(config.GuestBootTimeoutSeconds)),
+		shellSingleQuote(redroidViewerEntrypoint(int(dockerSpecialGuestBootTimeout(config).Seconds()))),
 	)
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
 		return fmt.Errorf("创建 Android Web Console 容器失败: %w; output: %s", err, utils.TruncateString(output, 1600))
 	}
-	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, containerName, webPort, redroidConsole, dockerSpecialGuestBootTimeout(config)); err != nil {
+	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, containerName, webPort, redroidProbe(webImage), dockerSpecialGuestBootTimeout(config)); err != nil {
 		return err
 	}
 	if err := persistAndroidWebConsoleMetadata(config, webPort); err != nil {

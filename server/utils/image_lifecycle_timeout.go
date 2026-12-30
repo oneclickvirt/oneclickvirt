@@ -64,6 +64,11 @@ func DefaultImageLifecycleTimeouts(providerType, instanceType string, imageURL .
 			case strings.HasPrefix(url, "docker://dockurr/windows:"), strings.HasPrefix(url, "docker://dockurr/macos:"):
 				// The installer serves its progress page before the guest OS boots.
 				defaults.GuestBoot = 5 * time.Minute
+			case url == "docker://redroid/redroid:16.0.0-latest", url == "docker://redroid/redroid:16.0.0_64only-latest",
+				url == "android-16.0.0-latest", url == "android-16.0.0_64only-latest":
+				// On nested hosts Android 16 may restart system_server while
+				// the launcher is loading, well after ADB becomes reachable.
+				defaults.GuestBoot = 30 * time.Minute
 			case strings.HasPrefix(url, "docker://redroid/redroid:"):
 				defaults.GuestBoot = 3 * time.Minute
 			default:
@@ -108,7 +113,8 @@ func CreateTaskLifecycleTimeoutSeconds(providerType, instanceType, imageURL stri
 	bootTimeout := ResolveImageLifecycleTimeout(guestBootOverride, defaults.GuestBoot)
 	imageImportBudget := importTimeout
 	instanceInitBudget := initTimeout
-	if (normalizedProviderType == "docker" || normalizedProviderType == "orbstack") && strings.Contains(normalizedImageURL, "redroid") {
+	if (normalizedProviderType == "docker" || normalizedProviderType == "orbstack") &&
+		(strings.Contains(normalizedImageURL, "redroid") || strings.HasPrefix(normalizedImageURL, "android-") && !strings.HasPrefix(normalizedImageURL, "android-emulator-")) {
 		// ReDroid also imports the Android browser-viewer image after the guest
 		// runtime image and creates a second provider-side viewer container.
 		// Both operations use their matching image lifecycle overrides.

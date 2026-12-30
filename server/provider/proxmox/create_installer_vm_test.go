@@ -273,3 +273,101 @@ func TestMacOSCPUFeaturesFollowHost(t *testing.T) {
 		t.Fatal(intel)
 	}
 }
+
+func TestBlissEFIAutoAnswerAndRecoveryMenu(t *testing.T) {
+	const url = "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso"
+	if !isBlissEFIMedia(url+"/download?mirror=1") || !isBlissEFIMedia(url) ||
+		isBlissEFIMedia(strings.Replace(url, "FOSS", "Gapps", 1)) || isBlissEFIMedia(url+".other") {
+		t.Fatal("Bliss EFI patch must target the verified release only")
+	}
+	for _, dep := range []string{"python3", "gzip", "sha256sum"} {
+		if _, err := exec.LookPath(dep); err != nil {
+			t.Skipf("%s unavailable", dep)
+		}
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	const fake = `#!/bin/sh
+set -eu
+case "$*" in
+ *"-extract /install.img"*)
+   printf '070701\nconfirm\n%s\nend' "$CASE" | gzip > "$7"
+   printf '%s\n' 'add_entry "$live" quiet' 'add_entry "Installation" INSTALL=1' > "${10}"
+   printf '070701\n%s\n' "$PROMPT" | gzip > "${13}";;
+ *"-outdev "*)
+   gzip -dc "$6" > "$4"
+   cat "$9" >> "$4"
+   gzip -dc "${12}" >> "$4";;
+ *) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "xorriso"), []byte(fake), 0755); err != nil {
+		t.Fatal(err)
+	}
+	src, dst := filepath.Join(dir, "user's disk.iso"), filepath.Join(dir, "fixed.iso")
+	if err := os.WriteFile(src, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(pin string) ([]byte, error) {
+		return exec.Command("sh", "-c", prepareBlissEFI(src, dst, pin)).CombinedOutput()
+	}
+	const choice = "\t\t\t*Grub2*)\n\t\t\t\tinstall_grub_efi $1"
+	t.Setenv("CASE", choice)
+	t.Setenv("PROMPT", `if [ -n "$AUTO_INSTALL" ]; then
+	echo -n "This will replace all operating-systems on this device with a read-only version of this OS. Are you sure you want to continue (y/n)? "
+	read answer
+	if [ "$answer" != "${answer#[Yy]}" ] ;then
+		echo "Booting in Live Mode instead"
+	else
+		echo "Starting Installer"
+		INSTALL=1
+	fi
+fi`)
+	pin := fmt.Sprintf("%x", sha256.Sum256([]byte("original")))
+	if out, err := run(pin); err != nil || strings.TrimSpace(string(out)) != "ready" {
+		t.Fatalf("Bliss EFI preparation: %s %v", out, err)
+	}
+	b, err := os.ReadFile(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, menu, found := strings.Cut(string(b), "end")
+	menu, prompt, hasPrompt := strings.Cut(menu, "070701\n")
+	if !found || !hasPrompt || len(payload) != len("070701\nconfirm\n"+choice+"\n") ||
+		!strings.Contains(payload, "1|*Grub2*)") || strings.Contains(menu, "AUTO_INSTALL") ||
+		!strings.Contains(menu, "(hd0,gpt2)/android-2024-10-11/system.img") ||
+		!strings.Contains(menu, "SRC=/android-2024-10-11") ||
+		!strings.HasSuffix(menu, "fi\nadd_entry \"$live\" quiet\nadd_entry \"Installation\" INSTALL=1\n") {
+		t.Fatal(string(b))
+	}
+	// The second run gets only exported variables, exactly as with cttyhack.
+	if err := os.WriteFile(filepath.Join(dir, "init"), []byte(prompt+`printf 'state=%s,%s,%s' "$AUTO_INSTALL" "$INSTALL" "$answer"`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"Y\n", "y\n", "n\n", "N\n", "\n", "yes\n", "1\n", " y\n", "y", ""} {
+		cmd := exec.Command("sh", "-c", "unset HAS_CTTY INSTALL answer\nexport AUTO_INSTALL=0\n"+prompt+"exec env HAS_CTTY=Yes sh ./init")
+		cmd.Dir = dir
+		cmd.Stdin = strings.NewReader(answer)
+		out, err := cmd.CombinedOutput()
+		want := "state=,,"
+		if answer == "y\n" || answer == "Y\n" {
+			want = "state=0,1,"
+		}
+		if err != nil || strings.Count(string(out), "(y/n)") != 1 || !strings.HasSuffix(string(out), want) {
+			t.Fatalf("confirmation %q: %q %v", answer, out, err)
+		}
+	}
+	if out, err := run(blissEFIDigest); err != nil || len(out) != 0 {
+		t.Fatal("reused derivative for an unverified source", string(out), err)
+	}
+	t.Setenv("CASE", choice+choice)
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(pin); err == nil || !strings.Contains(string(out), "unexpected Bliss EFI installer") {
+		t.Fatal("ambiguous patch applied", string(out), err)
+	}
+	if b, err := os.ReadFile(src); err != nil || string(b) != "original" {
+		t.Fatal("input modified")
+	}
+}
