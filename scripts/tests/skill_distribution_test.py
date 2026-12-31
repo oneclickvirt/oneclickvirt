@@ -43,6 +43,8 @@ class GeneratedInstructionsTests(unittest.TestCase):
                 self.assertIn("Boot installed BlissOS 16.9.7", generated)
                 self.assertIn("OCV_NET", generated)
                 self.assertIn("ipconfig0", generated)
+                self.assertIn("boot logo" if lang == "en" else "启动标志", generated)
+                self.assertIn("Home Swipe", generated)
                 self.assertIn(dimensions, generated)
                 self.assertIn(limit, generated)
 
