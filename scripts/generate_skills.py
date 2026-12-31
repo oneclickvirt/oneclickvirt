@@ -356,6 +356,13 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
     lines.append(t(overview_text_en, overview_text_zh))
     lines.append("")
     lines.append(t(
+        "In DSH, **Plugin settings** controls sidebar visibility and **About this project** links to installation guides and repositories. "
+        "Both work while signed out. Have the user enter credentials on the **Sign in** tab to connect the controller.",
+        "在 DSH 里，未连接主控时可直接打开“插件设置”调整侧栏显示，或打开“关于本项目”查看安装文档和仓库链接。"
+        "连接主控时请切回“登录”，由用户在插件内填写凭据。"
+    ))
+    lines.append("")
+    lines.append(t(
         "Before creation, super administrators can use `list_images` to check image status and boot notes. "
         "An archive marked `bootWarning=requires_cgroup_v1` fails to boot on cgroup v2-only hosts. "
         "Select a compatible host or a newer image. For `bootWarning=idroid_display_unavailable`, ARM64 boot tests produced no display. Prefer iDroid v0.8 or newer. Check the selected archive, provider and architecture individually. Do not infer a warning from the OS version. A missing warning does not guarantee compatibility. "

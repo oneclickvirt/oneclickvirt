@@ -332,6 +332,8 @@ Requires DSH `>=0.2.2-rc.1` and Node.js 22.6 or newer. In Desktop, open **Plugin
 
 The command above installs into the Web profile. To install from the public repository, run `dsh plugin --profile web add github:oneclickvirt/oneclickvirt`.
 
+Before signing in, use **Sign in** to connect to the controller, **Plugin settings** to toggle the sidebar entry and check the plugin version, or **About this project** to find installation guides and repository links.
+
 Open **OneClickVirt** in the sidebar and sign in to an existing deployment. Administrators and users can manage instances within their existing permissions, select node images and resource specifications, edit display aliases, and inspect tasks and monitoring. Switching DSH pages preserves this page. Remembered password sign-in creates a device API token; signing out clears it and revokes that device token. Existing API tokens keep their own expiry and are not revoked on sign-out. Passwords are never saved.
 
 The same native tools work in CLI/CI with `ONE_CLICK_VIRT_API_URL` and `ONE_CLICK_VIRT_API_TOKEN`; no Web UI or MCP binary is required. macOS, Windows and Linux use the same plugin. Installation does not change the running controller, database or hypervisor. See the [full guide](https://www.spiritlhl.net/en/guide/oneclickvirt/oneclickvirt_advanced_install.html#deepseek-harness-plugin) for installation, updates and credential storage.

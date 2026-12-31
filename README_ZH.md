@@ -331,6 +331,8 @@ dsh plugin --profile web add dsh-plugin-oneclickvirt
 
 上方命令用于 Web 配置。从公开仓库安装可执行 `dsh plugin --profile web add github:oneclickvirt/oneclickvirt`。
 
+未登录时，**登录** 页用于连接主控，**插件设置** 页可调整侧栏显示并查看插件版本，**关于本项目** 页提供安装文档和仓库链接。
+
 从侧栏打开 **OneClickVirt**，登录已部署的平台。管理员与普通用户按原有权限管理实例、选择节点镜像和资源规格、修改备注别名、查看任务与监控。切换 DSH 页面后保留当前页面。账号密码登录并保持登录时会创建设备专用 API Token，退出时清除并撤销；已有 API Token 沿用其有效期，退出不撤销。密码不保存。
 
 CLI／CI 可通过 `ONE_CLICK_VIRT_API_URL` 和 `ONE_CLICK_VIRT_API_TOKEN` 使用同一套原生工具，无需 Web 页面或额外 MCP 程序。插件支持 macOS、Windows 与 Linux，安装不会修改现有主控、数据库或虚拟化节点。安装、更新与凭据存储详见 [完整说明](https://www.spiritlhl.net/guide/oneclickvirt/oneclickvirt_advanced_install.html#deepseek-harness-plugin)。
