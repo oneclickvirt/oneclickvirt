@@ -39,7 +39,7 @@
 
       <el-alert
         v-if="info.capability?.reason"
-        :title="info.capability.reason"
+        :title="deploymentReason"
         type="info"
         :closable="false"
         show-icon
@@ -197,7 +197,7 @@
             </p>
           </div>
           <div
-            v-for="command in info.capability?.commands || []"
+            v-for="command in manualCommands"
             :key="command.key"
             class="command-item"
           >
@@ -297,7 +297,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['update:modelValue'])
-const { t } = useI18n()
+const { t, te } = useI18n()
 const visible = computed({
   get: () => props.modelValue,
   set: value => emit('update:modelValue', value)
@@ -350,7 +350,20 @@ const rollbackOptions = computed(() => {
 const isOperationActive = computed(() => ['scheduled', 'staging', 'applying'].includes(operation.value?.status))
 const selectedUpdateRelease = computed(() => updateReleases.value.find(release => release.tag === selectedUpdateVersion.value))
 const manualCommandReleases = computed(() => (info.value.releases || []).filter(release => release.tag))
-const hasVersionedCommands = computed(() => (info.value.capability?.commands || []).some(command => command.command?.includes('<版本号>')))
+const localLabel = (key, fallback) => te(key) ? t(key) : fallback
+const deploymentReason = computed(() => {
+  const capability = info.value.capability
+  return capability?.reason && localLabel(`home.footer.deploymentReasons.${capability.mode}`, capability.reason)
+})
+const manualCommands = computed(() => (info.value.capability?.commands || []).map(command => {
+  const key = `home.footer.manualCommands.${command.key}`
+  return {
+    ...command,
+    label: localLabel(`${key}.label`, command.label),
+    description: localLabel(`${key}.description`, command.description)
+  }
+}))
+const hasVersionedCommands = computed(() => manualCommands.value.some(command => command.command?.includes('<版本号>')))
 
 const markUpdateVersionSelected = () => {
   updateVersionSelectedByUser.value = true

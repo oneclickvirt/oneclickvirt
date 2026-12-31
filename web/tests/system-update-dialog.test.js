@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
+import { createI18n } from 'vue-i18n'
+import en from '../src/i18n/locales/en-US/public/home.js'
+import zh from '../src/i18n/locales/zh-CN/public/home.js'
 import { createActionLock } from '../src/utils/actionLock.js'
 import { createRequestGeneration } from '../src/utils/requestGeneration.js'
 
@@ -33,7 +36,7 @@ function setup(overrides = {}) {
     getUpdateInfo: async () => ({ data: {} }), getRollbackVersions: async () => ({ data: {} }),
     ...overrides
   }
-  vm.runInNewContext(source + '\nglobalThis.api = { loadInfo, startPolling, stopPolling, invalidateDialog, submitUpdate, submitRollback, submitRestart, resolvedCommand, hasUnresolvedVersion, markUpdateVersionSelected, markManualCommandVersionSelected, selectedUpdateVersion, manualCommandVersion, selectedRollback, info, loading, actionLoading, operation, reconnecting }', scope)
+  vm.runInNewContext(source + '\nglobalThis.api = { loadInfo, startPolling, stopPolling, invalidateDialog, submitUpdate, submitRollback, submitRestart, resolvedCommand, manualCommands, deploymentReason, hasUnresolvedVersion, markUpdateVersionSelected, markManualCommandVersionSelected, selectedUpdateVersion, manualCommandVersion, selectedRollback, info, loading, actionLoading, operation, reconnecting }', scope)
   return { ...scope.api, timers, props, messages, successes, unmount: () => unmount() }
 }
 
@@ -205,6 +208,28 @@ test('automatic command and update targets follow refreshed releases until user 
   await ui.loadInfo()
   assert.equal(ui.selectedUpdateVersion.value, 'v20261231-003715')
   assert.equal(ui.manualCommandVersion.value, 'v20261230-093531')
+  ui.unmount()
+})
+
+test('manual commands follow the panel language without changing the command or hiding unknown server guidance', () => {
+  const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: { home: en }, zh: { home: zh } } })
+  const ui = setup({ useI18n: () => i18n.global })
+  const docker = { key: 'docker-pull-full', label: '拉取镜像', description: '内置数据库', command: "docker pull 'oneclickvirt/oneclickvirt:<版本号>'" }
+  const extension = { key: 'custom', label: 'Other', description: 'From server', command: 'custom' }
+  ui.info.value = { capability: { mode: 'docker', reason: '容器部署', commands: [docker, extension] } }
+  ui.manualCommandVersion.value = 'v20261231-010457'
+  assert.match(ui.deploymentReason.value, /Commands tab/)
+  assert.match(ui.manualCommands.value[0].label, /built-in database/)
+  assert.match(ui.manualCommands.value[0].description, /original data volumes/)
+  assert.equal(ui.manualCommands.value[1].description, extension.description)
+  const command = ui.resolvedCommand(ui.manualCommands.value[0])
+  i18n.global.locale.value = 'zh'
+  assert.match(ui.deploymentReason.value, /重建容器/)
+  assert.match(ui.manualCommands.value[0].label, /内置数据库/)
+  assert.equal(ui.resolvedCommand(ui.manualCommands.value[0]), command)
+  assert.equal(docker.label, '拉取镜像')
+  ui.info.value.capability.mode = 'custom'
+  assert.equal(ui.deploymentReason.value, '容器部署')
   ui.unmount()
 })
 

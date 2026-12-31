@@ -70,6 +70,52 @@ export default {
     rollbackTab: 'Rollback',
     commandsTab: 'Commands',
     selectVersion: 'Select target version',
+    deploymentReasons: {
+      docker: 'Use the Commands tab to pull the image, then recreate the container with its original settings and volumes.',
+      compose: 'Use the Commands tab to rebuild and recreate the API and web services with Docker Compose.',
+      source: 'Build the release and run migrations from your source directory. The Commands tab provides the build command.',
+      embedded: 'This installation has no managed systemd service. Update it using the original image or package.',
+      disabled: 'The administrator disabled panel updates with ONECLICKVIRT_UPDATE_ENABLED=false.',
+      unknown: 'The deployment type is unknown. Host changes and installer commands are unavailable.'
+    },
+    manualCommands: {
+      'script-upgrade': {
+        label: 'Upgrade with the original installer',
+        description: 'For managed systemd installations only. The installer backs up the current version and handles recovery if the upgrade fails.'
+      },
+      'script-rollback': {
+        label: 'Roll back with the original installer',
+        description: 'For managed systemd installations only. Rollback replaces the controller and web files. It does not reverse database migrations.'
+      },
+      restart: {
+        label: 'Restart the controller and reload configured proxies',
+        description: 'Restarts the managed systemd service and reloads only the reverse proxies listed in ONECLICKVIRT_PROXY_SERVICES.'
+      },
+      'docker-list': {
+        label: 'List container names and images',
+        description: 'Check the container name and whether the image uses a built-in database or the no-db variant.'
+      },
+      'docker-inspect': {
+        label: 'Save the container configuration',
+        description: 'Replace oneclickvirt with your container name if different. Keep this file private. It includes environment variables, ports, networks and mounts.'
+      },
+      'docker-pull-full': {
+        label: 'Pull the image with a built-in database',
+        description: 'For GHCR, use ghcr.io/oneclickvirt/oneclickvirt in place of the Docker Hub image name. After pulling, recreate the container with the original data volumes, environment and ports.'
+      },
+      'docker-pull-no-db': {
+        label: 'Pull the no-db image',
+        description: 'For GHCR, use ghcr.io/oneclickvirt/oneclickvirt in place of the Docker Hub image name. After pulling, recreate the container with the original external database settings, storage volume, environment and ports.'
+      },
+      compose: {
+        label: 'Rebuild the API and web services with Compose',
+        description: 'Run this in the repository directory containing docker-compose.yaml. It checks out the selected release and recreates only api and web, preserving the mysql_data volume.'
+      },
+      source: {
+        label: 'Build the controller and frontend from source',
+        description: 'Run this from the repository root. Deploy the build output and restart the services using your existing process manager.'
+      }
+    },
     manualCommandVersion: 'Manual command target version',
     manualCommandVersionHint: 'Choose the release to pull or build. After pulling a Docker image, recreate the container with its original configuration.',
     selectRollbackVersion: 'Select a rollback release or local backup',

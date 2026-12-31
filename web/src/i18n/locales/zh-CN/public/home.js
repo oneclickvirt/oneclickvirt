@@ -70,6 +70,52 @@ export default {
     rollbackTab: '回退',
     commandsTab: '命令',
     selectVersion: '选择目标版本',
+    deploymentReasons: {
+      docker: '请在“命令”页拉取镜像，再按原配置和挂载卷重建容器。',
+      compose: '请使用“命令”页中的 Docker Compose 命令构建并重建 API 和 Web 服务。',
+      source: '请在源码目录完成构建和数据库迁移，可在“命令”页复制构建命令。',
+      embedded: '未检测到受控的 systemd 服务，请沿用原镜像或软件包升级。',
+      disabled: '管理员已通过 ONECLICKVIRT_UPDATE_ENABLED=false 禁用面板更新。',
+      unknown: '无法识别部署方式，面板不会修改宿主机或提供安装命令。'
+    },
+    manualCommands: {
+      'script-upgrade': {
+        label: '使用原安装脚本升级',
+        description: '仅适用于受控的 systemd 安装。安装器会备份当前版本，并在升级失败时执行恢复流程。'
+      },
+      'script-rollback': {
+        label: '使用原安装脚本回退到指定版本',
+        description: '仅适用于受控的 systemd 安装。回退只替换主控和 Web 文件，数据库迁移不会自动撤销。'
+      },
+      restart: {
+        label: '重启主控并重载已配置的反向代理',
+        description: '仅重启受控的 systemd 服务并重载 ONECLICKVIRT_PROXY_SERVICES 中指定的反向代理。'
+      },
+      'docker-list': {
+        label: '查看容器名称和镜像',
+        description: '请确认容器名和当前镜像类型，区分内置数据库版和 no-db 版。'
+      },
+      'docker-inspect': {
+        label: '导出容器配置',
+        description: '若容器名不是 oneclickvirt，请先替换。导出的文件包含环境变量、端口、网络和挂载信息，请妥善保管。'
+      },
+      'docker-pull-full': {
+        label: '拉取内置数据库版镜像',
+        description: '使用 GHCR 时，请将 Docker Hub 镜像名改为 ghcr.io/oneclickvirt/oneclickvirt。拉取后，务必按原数据卷、环境变量和端口配置重建容器。'
+      },
+      'docker-pull-no-db': {
+        label: '拉取 no-db 版镜像',
+        description: '使用 GHCR 时，请将 Docker Hub 镜像名改为 ghcr.io/oneclickvirt/oneclickvirt。拉取后，务必按原外部数据库配置、存储卷、环境变量和端口重建容器。'
+      },
+      compose: {
+        label: '使用 Compose 构建并重建 API 和 Web 服务',
+        description: '请在包含 docker-compose.yaml 的仓库目录执行。命令切换到所选版本，仅重建 api 和 web，保留 mysql_data 数据卷。'
+      },
+      source: {
+        label: '从源码构建主控和前端',
+        description: '请在仓库根目录执行。构建完成后，仍需按原进程管理方式部署产物并重启服务。'
+      }
+    },
     manualCommandVersion: '手动命令目标版本',
     manualCommandVersionHint: '选择要拉取或构建的发布版本。Docker 拉取后仍需按原配置重建容器。',
     selectRollbackVersion: '选择回退版本或本地备份',
