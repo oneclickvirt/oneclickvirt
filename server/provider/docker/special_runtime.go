@@ -314,12 +314,7 @@ func (d *DockerProvider) createDockurrWindowsRuntime(ctx context.Context, config
 	defer release()
 	// Older Dockurr builds terminate QEMU after 30 seconds even while
 	// nested UEFI is still starting. Only wrap the known tini entrypoint.
-	var watchdog time.Duration
-	probe := fmt.Sprintf("%s image inspect --format '{{json .Config.Entrypoint}}' %s; %s",
-		d.runtime.CLI, shellSingleQuote(image.Image), dockerVirtualizationProbeScript())
-	if result, err := d.sshClient.ExecuteWithTimeout(probe, 10*time.Second); err == nil {
-		watchdog = dockurrWindowsBootWatchdog(result, config.GuestBootTimeoutSeconds)
-	}
+	host := d.probeDockurrHost(image.Image)
 	var password string
 	if dockurrUnattendedDesktop(image) {
 		if config.SetupResult == nil || config.CopyMode || config.ContainerCreateToken == "" {
@@ -335,7 +330,7 @@ func (d *DockerProvider) createDockurrWindowsRuntime(ctx context.Context, config
 		// classes without cmd.exe or XML metacharacters.
 		password = rand.Text() + "aA1"
 	}
-	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort, webPort, volumeName, watchdog)
+	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort, webPort, volumeName, host)
 	updateProgress(75, "启动 Dockurr Windows 与受控浏览器控制台...")
 	output, err := utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
@@ -405,34 +400,102 @@ func dockurrWindowsDataVolumeName(instanceName string) string {
 	return name
 }
 
-func dockurrWindowsBootWatchdog(probe string, override int) time.Duration {
-	entrypoint, features, ok := strings.Cut(strings.TrimSpace(probe), "\n")
-	fields := strings.Fields(features)
-	if !ok || strings.TrimSpace(entrypoint) != `["/usr/bin/tini","-s","/run/entry.sh"]` || len(fields) != 3 {
-		return 0
+type dockurrHost struct {
+	knownEntrypoint bool
+	nested          bool
+	invariantTSC    bool
+	xsaves          bool
+}
+
+func (d *DockerProvider) probeDockurrHost(image string) dockurrHost {
+	probe := fmt.Sprintf("%s image inspect --format '{{json .Config.Entrypoint}}' %s; %s",
+		d.runtime.CLI, shellSingleQuote(image), dockerVirtualizationProbeScript())
+	result, err := d.sshClient.ExecuteWithTimeout(probe, 10*time.Second)
+	if err != nil {
+		global.APP_LOG.Warn("探测 Dockurr 入口和宿主 CPU 失败，保留默认配置", zap.Error(err))
+		return dockurrHost{}
 	}
-	if fields[0] != "1" && !utils.ValidImageLifecycleTimeout(override) {
+	return parseDockurrHost(result)
+}
+
+func parseDockurrHost(probe string) dockurrHost {
+	entrypoint, features, ok := strings.Cut(strings.TrimSpace(probe), "\n")
+	if !ok {
+		features = entrypoint
+		entrypoint = ""
+	}
+	fields := strings.Fields(features)
+	if len(fields) != 3 {
+		return dockurrHost{}
+	}
+	return dockurrHost{
+		knownEntrypoint: strings.TrimSpace(entrypoint) == `["/usr/bin/tini","-s","/run/entry.sh"]`,
+		nested:          fields[0] == "1",
+		invariantTSC:    fields[1] == "1",
+		xsaves:          fields[2] == "1",
+	}
+}
+
+func (host dockurrHost) windowsBootWatchdog(override int) time.Duration {
+	if !host.knownEntrypoint || (!host.nested && !utils.ValidImageLifecycleTimeout(override)) {
 		return 0
 	}
 	return utils.ResolveImageLifecycleTimeout(override, 5*time.Minute)
 }
 
-// QEMU_TIMEOUT controls shutdown, not the firmware watchdog. Change only
-// the exact upstream watchdog invocation in memory. If upstream changes
-// the script, execute its original entrypoint without rewriting any files.
-func dockurrWindowsEntrypoint(watchdog time.Duration) string {
-	return fmt.Sprintf(`entry=/run/entry.sh
-if ! grep -Fqx 'waitForBoot "$pid" 30 &' "$entry"; then exec "$entry"; fi
-script=$(sed 's/^waitForBoot "\$pid" 30 &$/waitForBoot "$pid" %d \&/' "$entry")
-exec /bin/bash -c "$script" "$entry"`, int(watchdog.Seconds()))
+// Dockurr checks the memory budget again after downloading and extracting the
+// installer. The cgroup charge includes clean file cache from the ISO. Keep
+// the upstream host-availability, cgroup-limit, reserve and guest minimum checks.
+const dockurrCacheLoader = `ocvDiscountFileCache() {
+  local stat=/sys/fs/cgroup/memory.stat prefix="" cache=file reclaim
+  if [ ! -r /sys/fs/cgroup/memory.max ]; then
+    stat=/sys/fs/cgroup/memory/memory.stat
+    prefix=total_
+    cache=cache
+  fi
+  [ -r "$stat" ] || return 0
+  reclaim=$(awk -v p="$prefix" -v file="$cache" '
+    { n[$1]=$2 }
+    END {
+      clean = n[p file] - n[p "shmem"] - n[p "file_mapped"] - n[p "mapped_file"]
+      clean -= n[p "file_dirty"] + n[p "file_writeback"] + n[p "dirty"] + n[p "writeback"]
+      printf "%.0f", clean
+    }' "$stat") || return 0
+  if [[ "$reclaim" =~ ^[0-9]+$ ]] && (( reclaim <= current )); then
+    current=$((current - reclaim))
+  fi
+}
+. /dev/stdin <<< "$(awk '$0 == "    local available=$(( limit - current ))" {print "    ocvDiscountFileCache"} {print}' utils.sh)"`
+
+// Modify only the known helpers in memory. Unknown versions keep their own
+// checks. QEMU_TIMEOUT controls shutdown, not the firmware boot watchdog.
+func dockurrEntrypoint(watchdog time.Duration) string {
+	script := `entry=/run/entry.sh
+script=$(cat "$entry")
+helpers="$(dirname "$entry")/utils.sh"
+if [ -r "$helpers" ] && grep -Fqx '. utils.sh      # Load functions' "$entry" &&
+   grep -Fqx '    local available=$(( limit - current ))' "$helpers" &&
+   ! grep -q 'memory.stat' "$helpers"; then
+  loader=$(cat <<'OCV_LOADER'
+` + dockurrCacheLoader + `
+OCV_LOADER
+)
+  script=${script/". utils.sh"/"$loader"}
+fi
+`
+	if watchdog > 0 {
+		script += fmt.Sprintf(`script=$(sed 's/^waitForBoot "\$pid" 30 &$/waitForBoot "$pid" %d \&/' <<< "$script")
+`, int(watchdog.Seconds()))
+	}
+	return script + `exec /bin/bash -c "$script" "$entry"`
 }
 
-func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort, webPort int, volumeName string, watchdog time.Duration) string {
+func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort, webPort int, volumeName string, host dockurrHost) string {
 	runtime := shellSingleQuote(image.Image)
 	action := "run -d"
 	bootstrap := "exec /run/entry.sh"
-	if watchdog > 0 {
-		bootstrap = dockurrWindowsEntrypoint(watchdog)
+	if host.knownEntrypoint {
+		bootstrap = dockurrEntrypoint(host.windowsBootWatchdog(config.GuestBootTimeoutSeconds))
 	}
 	if dockurrUnattendedDesktop(image) {
 		action = "create"
@@ -445,7 +508,7 @@ test -n "$PASSWORD"
 export PASSWORD
 ` + bootstrap
 	}
-	if watchdog > 0 || dockurrUnattendedDesktop(image) {
+	if host.knownEntrypoint || dockurrUnattendedDesktop(image) {
 		networkFlags += " --entrypoint /usr/bin/tini"
 		runtime += " -s -- /bin/bash -ec " + shellSingleQuote(bootstrap)
 	}
@@ -836,10 +899,12 @@ done`
 # namespace, while adb forward keeps the device port private to the viewer.
 server_jar="${SCRCPY_SERVER_JAR:-/root/ws-scrcpy/vendor/Genymobile/scrcpy/scrcpy-server.jar}"
 [ -f "$server_jar" ] || { echo "scrcpy server jar missing from viewer" >&2; exit 1; }
-timeout -k 1 20 adb push "$server_jar" /data/local/tmp/scrcpy-server.jar >/dev/null
-timeout -k 1 4 adb forward --remove-all >/dev/null
-timeout -k 1 4 adb forward tcp:8001 tcp:8886 >/dev/null
-timeout -k 1 9 adb -s 127.0.0.1:5555 shell "CLASSPATH=/data/local/tmp/scrcpy-server.jar nohup app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true 2>&1 > /dev/null" >/dev/null 2>&1 &
+timeout -k 1 20 adb push "$server_jar" /data/local/tmp/scrcpy-server.jar >/dev/null || exit 1
+timeout -k 1 4 adb forward --remove-all >/dev/null || exit 1
+timeout -k 1 4 adb forward tcp:8001 tcp:8886 >/dev/null || exit 1
+# Detach on Android, not in the viewer. Wait for adbd to accept the launch
+# before npm starts discovery, without tying the server lifetime to adb.
+timeout -k 1 9 adb -s 127.0.0.1:5555 shell "CLASSPATH=/data/local/tmp/scrcpy-server.jar nohup app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true </dev/null >/dev/null 2>&1 &" || exit 1
 sleep 2
 `
 	}
@@ -885,7 +950,11 @@ func (d *DockerProvider) startAndroidWebConsole(ctx context.Context, config prov
 	if err := waitRuntimeConsole(ctx, d.sshClient, d.runtime.CLI, containerName, webPort, redroidProbe(webImage), dockerSpecialGuestBootTimeout(config)); err != nil {
 		return err
 	}
-	if err := persistAndroidWebConsoleMetadata(config, webPort); err != nil {
+	viewer := "custom"
+	if webImage == defaultAndroidWebConsoleImage {
+		viewer = "ws-scrcpy"
+	}
+	if err := persistDockerViewerMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort), viewer); err != nil {
 		return fmt.Errorf("保存 Android Web Console 元数据失败: %w", err)
 	}
 	global.APP_LOG.Info("Android Web Console 已启动",
@@ -897,11 +966,11 @@ func (d *DockerProvider) startAndroidWebConsole(ctx context.Context, config prov
 	return nil
 }
 
-func persistAndroidWebConsoleMetadata(config provider.InstanceConfig, webPort int) error {
-	return persistDockerWebConsoleMetadata(config, fmt.Sprintf("http://127.0.0.1:%d/", webPort))
+func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL string) error {
+	return persistDockerViewerMetadata(config, webURL, "")
 }
 
-func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL string) error {
+func persistDockerViewerMetadata(config provider.InstanceConfig, webURL, viewer string) error {
 	instanceID, err := strconv.ParseUint(strings.TrimSpace(config.Metadata["instance_id"]), 10, 32)
 	if err != nil || instanceID == 0 {
 		return fmt.Errorf("缺少有效 instance_id")
@@ -930,13 +999,17 @@ func persistDockerWebConsoleMetadata(config provider.InstanceConfig, webURL stri
 		}
 	}
 	transport := strings.ToLower(strings.TrimSpace(dockerProviderConsoleTransport(config)))
-	console["web"] = map[string]interface{}{
+	web := map[string]interface{}{
 		"protocol":  consoleProtocolWebMetadata,
 		"url":       webURL,
 		"transport": transport,
 		"managed":   true,
 		"updatedAt": time.Now().UTC().Format(time.RFC3339),
 	}
+	if viewer != "" {
+		web["viewer"] = viewer
+	}
+	console["web"] = web
 	root["console"] = console
 	data, err := json.Marshal(root)
 	if err != nil {
@@ -1149,13 +1222,13 @@ func (d *DockerProvider) createDockerMacOSRuntime(ctx context.Context, config pr
 	}
 	defer release()
 
-	nestedVirtualizedHost, invariantTSC, xsaves := d.detectDockerMacOSHostCPU()
-	if nestedVirtualizedHost {
+	host := d.probeDockurrHost(image.Image)
+	if host.nested {
 		global.APP_LOG.Info("检测到嵌套虚拟化宿主，macOS guest 使用单核启动配置以避免多核时钟停滞",
 			zap.String("instance", utils.TruncateString(config.Name, 64)),
-			zap.Bool("invariantTSC", invariantTSC))
+			zap.Bool("invariantTSC", host.invariantTSC))
 	}
-	command := dockerMacOSRunCommand(d.runtime.CLI, config, image, networkFlags, webPort, volumeName, nestedVirtualizedHost, invariantTSC, xsaves)
+	command := dockerMacOSRunCommand(d.runtime.CLI, config, image, networkFlags, webPort, volumeName, host)
 	updateProgress(80, "启动 macOS 虚拟机和受控浏览器控制台...")
 	output, err := d.sshClient.ExecuteWithTimeout(command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
@@ -1169,24 +1242,6 @@ func (d *DockerProvider) createDockerMacOSRuntime(ctx context.Context, config pr
 		return fmt.Errorf("保存 macOS Web Console 元数据失败: %w", err)
 	}
 	return nil
-}
-
-// Dockurr macOS can stall before XNU handoff when a VM runs nested KVM with
-// several guest CPUs. Keep the host's configured resource allowance intact,
-// but expose one vCPU to the macOS guest on virtualized hosts. QEMU's invariant
-// TSC flag is enabled only when the host reports a stable TSC.
-func (d *DockerProvider) detectDockerMacOSHostCPU() (nestedVirtualizedHost bool, invariantTSC bool, xsaves bool) {
-	probe := dockerVirtualizationProbeScript()
-	output, err := d.sshClient.ExecuteWithTimeout(probe, 10*time.Second)
-	if err != nil {
-		global.APP_LOG.Warn("探测 macOS 宿主虚拟化能力失败，保留请求的 guest CPU 配置", zap.Error(err))
-		return false, false, false
-	}
-	fields := strings.Fields(output)
-	if len(fields) != 3 {
-		return false, false, false
-	}
-	return fields[0] == "1", fields[1] == "1", fields[2] == "1"
 }
 
 func dockerVirtualizationProbeScript() string {
@@ -1204,16 +1259,21 @@ func macOSDataVolumeName(instanceName string) string {
 	return name
 }
 
-func dockerMacOSRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, webPort int, volumeName string, nestedVirtualizedHost, invariantTSC, xsaves bool) string {
+func dockerMacOSRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, webPort int, volumeName string, host dockurrHost) string {
+	runtime := shellSingleQuote(image.Image)
+	if host.knownEntrypoint {
+		networkFlags += " --entrypoint /usr/bin/tini"
+		runtime += " -s -- /bin/bash -ec " + shellSingleQuote(dockurrEntrypoint(0))
+	}
 	return fmt.Sprintf("%s run -d --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN%s%s -p %s -v %s:/storage %s",
 		cli,
 		shellSingleQuote(config.Name),
 		networkFlags,
 		dockerSpecialResourceFlags(config),
-		dockerSpecialMacOSEnvFlags(config, image.Version, nestedVirtualizedHost, invariantTSC, xsaves),
+		dockerSpecialMacOSEnvFlags(config, image.Version, host.nested, host.invariantTSC, host.xsaves),
 		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8006/tcp", webPort)),
 		shellSingleQuote(volumeName),
-		shellSingleQuote(image.Image))
+		runtime)
 }
 
 func dockerSpecialResourceFlags(config provider.InstanceConfig) string {

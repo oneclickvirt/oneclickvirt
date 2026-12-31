@@ -544,6 +544,70 @@ func TestWebConsoleTicketIsInstanceScopedAndRevocable(t *testing.T) {
 	}
 }
 
+func TestScrcpyOnlyBootstrapsBundledViewer(t *testing.T) {
+	const page = `<title>WS scrcpy</title><script defer="defer" src="bundle.js"></script>`
+	for _, tc := range []struct {
+		viewer, path, media, body string
+		want                      bool
+	}{
+		{"ws-scrcpy", "/", "text/html; charset=UTF-8", page, true},
+		{"ws-scrcpy", "/index.html", "text/html", page, true},
+		{"", "/", "text/html", page, false},
+		{"ws-scrcpy", "/", "text/html", "<title>Other viewer</title>", false},
+		{"ws-scrcpy", "/", "application/json", page, false},
+		{"ws-scrcpy", "/bundle.js", "text/javascript", page, false},
+	} {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", tc.media)
+			_, _ = io.WriteString(w, tc.body)
+		}))
+		base, _ := url.Parse(upstream.URL)
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Params = gin.Params{{Key: "path", Value: tc.path}}
+		c.Request = httptest.NewRequestWithContext(t.Context(), "GET", "/console/web/ticket"+tc.path, nil)
+		serveViewer(c, base, &http.Transport{}, tc.viewer)
+		upstream.Close()
+		body := recorder.Body.String()
+		if recorder.Code != 200 || strings.Contains(body, scrcpyStreamBootstrap) != tc.want ||
+			(!tc.want && body != tc.body) || (tc.want && strings.Index(body, "history.replaceState") >= strings.Index(body, "bundle.js")) {
+			t.Fatalf("unexpected viewer response for %+v: %s", tc, body)
+		}
+	}
+}
+
+func TestScrcpyUsesTicketWebSocket(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("requires Node.js")
+	}
+	script := strings.TrimSuffix(strings.TrimPrefix(scrcpyStreamBootstrap, "<script>"), "</script>")
+	check := `const assert = require("node:assert/strict")
+for (const scheme of ["http:", "https:"]) {
+  const location = new URL(scheme + "//panel.test:8443/prefix/console/web/ticket/?token=private")
+  const history = {replaceState: (_, __, hash) => { location.hash = hash }}
+  const window = {VideoDecoder: class {}}
+  function load() {` + script + `}
+  load()
+  const stream = new URLSearchParams(location.hash.slice(2))
+  const ws = new URL(stream.get("ws"))
+  assert.equal(ws.protocol, scheme === "https:" ? "wss:" : "ws:")
+  assert.equal(ws.host, location.host)
+  assert.equal(ws.pathname, location.pathname)
+  assert.equal(ws.searchParams.has("token"), false)
+  assert.equal(ws.searchParams.get("action"), "proxy-adb")
+  assert.equal(ws.searchParams.get("remote"), "tcp:8886")
+  assert.equal(stream.get("udid"), "127.0.0.1:5555")
+  assert.equal(stream.get("player"), "webcodecs")
+  location.hash = "#!action=custom"
+  load()
+  assert.equal(location.hash, "#!action=custom")
+}`
+	if out, err := exec.CommandContext(t.Context(), node, "-e", check).CombinedOutput(); err != nil {
+		t.Fatalf("invalid scrcpy viewer bootstrap: %v\n%s", err, out)
+	}
+}
+
 func TestViewerProxyIsolationAndIDroidRewriting(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, h := range []string{"Cookie", "Authorization", "Referer", "X-Api-Key", "X-Auth-Token"} {
@@ -570,7 +634,7 @@ func TestViewerProxyIsolationAndIDroidRewriting(t *testing.T) {
 	for _, h := range []string{"Cookie", "Authorization", "Referer", "X-Api-Key", "X-Auth-Token"} {
 		c.Request.Header.Set(h, "private")
 	}
-	serveViewer(c, base, &http.Transport{}, true)
+	serveViewer(c, base, &http.Transport{}, "idroid")
 	for _, h := range []string{"Location", "Set-Cookie", "Clear-Site-Data", "ETag"} {
 		if recorder.Header().Get(h) != "" {
 			t.Errorf("forwarded %s", h)

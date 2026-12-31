@@ -462,6 +462,7 @@
   "execHint": "使用 DSH 原生 OpenSSH 提供方为本次登录注册实例，使用本机 SSH 密钥或 Agent。请在 DSH 中选择执行主机、核对指纹，并允许 DSH 准备远端运行环境后再使用工具。",
   "removeExecHint": "即将断开这台执行主机，正在执行的工具可能中断，实例将保留。",
   "execRegistered": "已注册，请在 DSH 中选择执行主机并核对 SSH 指纹后连接。",
+  "execRegisteredChat": "执行主机已注册。请在 DSH 中选择主机并核对 SSH 指纹，连接后再运行工具。当前对话未切换。",
   "execRemoved": "执行主机已断开。",
   "ports": "端口映射",
   "protocol": "协议",

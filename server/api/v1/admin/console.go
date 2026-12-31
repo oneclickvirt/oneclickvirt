@@ -58,6 +58,7 @@ type consoleTarget struct {
 	webSSH         *viewerSSH
 	webAssets      chan struct{}
 	webAutoConnect bool
+	webViewer      string
 	webExpiresAt   time.Time
 	terminal       bool
 	proxmoxVNC     bool
@@ -163,6 +164,7 @@ func parseJSONNumber(value interface{}) int {
 
 type discoveredConsole struct {
 	webManaged     bool
+	webViewer      string
 	protocol       string
 	nativeProtocol string
 	host           string
@@ -238,6 +240,7 @@ func parseDiscoveredConsole(raw string) discoveredConsole {
 	result.webTransport = strings.ToLower(getString("webTransport", "web_transport"))
 	if web, ok := console["web"].(map[string]interface{}); ok {
 		result.webManaged, _ = web["managed"].(bool)
+		result.webViewer, _ = web["viewer"].(string)
 		for _, key := range []string{"url", "webURL", "web_url", "consoleURL", "console_url"} {
 			if rawURL, ok := web[key].(string); ok && strings.TrimSpace(rawURL) != "" {
 				result.webURL = strings.TrimSpace(rawURL)
@@ -578,7 +581,8 @@ func resolveInstanceConsoleTargets(instanceID, userID uint, admin bool) ([]conso
 	// graphical container or an RDP-capable VM on non-standard ports without
 	// trusting a guest-port convention or the stored instance type.
 	var detected detectedConsoleEndpoints
-	if !metadata.managedMobileViewer(inst, p) {
+	managedMobile := metadata.managedMobileViewer(inst, p)
+	if !managedMobile {
 		candidates := mergeConsoleEndpointCandidates(probe.endpointCandidates, collectInstanceConsoleEndpointCandidates(inst, p), mappedConsoleEndpoints(inst, p))
 		detected = detectConsoleEndpointCandidates(instanceID, candidates)
 	}
@@ -599,6 +603,12 @@ func resolveInstanceConsoleTargets(instanceID, userID uint, admin bool) ([]conso
 			// Follow the current control channel, including after SSH/Agent migration.
 			target.webTransport = transport
 			target.webAutoConnect = strings.HasPrefix(strings.ToLower(inst.Image), "android-emulator-")
+			if managedMobile && !target.webAutoConnect && utils.NormalizeOSType(inst.OSType) == "android" &&
+				(metadata.webViewer == "ws-scrcpy" || metadata.webViewer == "") {
+				// Older managed viewers have no identifier. The proxy also checks
+				// the pinned viewer's HTML before starting a stream.
+				target.webViewer = "ws-scrcpy"
+			}
 			target.available = true
 		}
 		add(target)

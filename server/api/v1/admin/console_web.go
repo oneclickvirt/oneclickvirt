@@ -109,7 +109,11 @@ func proxyInstanceConsoleWeb(c *gin.Context, instanceID, userID uint, admin bool
 		}
 		upstream = viewerAssetTransport{transport}
 	}
-	serveViewer(c, base, upstream, isIDroid)
+	viewer := target.webViewer
+	if isIDroid {
+		viewer = "idroid"
+	}
+	serveViewer(c, base, upstream, viewer)
 }
 
 func isViewerAsset(r *http.Request) bool {
@@ -141,7 +145,7 @@ func (t viewerAssetTransport) RoundTrip(r *http.Request) (*http.Response, error)
 	return t.RoundTripper.RoundTrip(retry)
 }
 
-func serveViewer(c *gin.Context, base *url.URL, transport http.RoundTripper, isIDroid bool) {
+func serveViewer(c *gin.Context, base *url.URL, transport http.RoundTripper, viewer string) {
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(request *httputil.ProxyRequest) {
 			req := request.Out
@@ -171,7 +175,7 @@ func serveViewer(c *gin.Context, base *url.URL, transport http.RoundTripper, isI
 			response.Header.Del("Clear-Site-Data")
 			response.Header.Set("Cache-Control", "private, no-store")
 			response.Header.Set("Referrer-Policy", "no-referrer")
-			if isIDroid && c.Param("path") == "/stream.mjpg" && response.StatusCode == http.StatusOK {
+			if viewer == "idroid" && c.Param("path") == "/stream.mjpg" && response.StatusCode == http.StatusOK {
 				mediaType, params, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 				if mediaType == "multipart/x-mixed-replace" && params["boundary"] == "frame" && response.Header.Get("Content-Encoding") == "" {
 					response.Body = &idroidStream{ReadCloser: response.Body, source: bufio.NewReader(response.Body)}
@@ -180,8 +184,8 @@ func serveViewer(c *gin.Context, base *url.URL, transport http.RoundTripper, isI
 					response.Header.Set("X-Accel-Buffering", "no")
 				}
 			}
-			if isIDroid && (c.Param("path") == "/" || c.Param("path") == "/index.html") && response.StatusCode == http.StatusOK {
-				return rewriteIDroidPanel(response)
+			if viewer != "" && (c.Param("path") == "/" || c.Param("path") == "/index.html") && response.StatusCode == http.StatusOK {
+				return rewriteViewerPanel(response, viewer)
 			}
 			return nil
 		},
@@ -196,22 +200,51 @@ func serveViewer(c *gin.Context, base *url.URL, transport http.RoundTripper, isI
 	proxy.ServeHTTP(c.Writer, c.Request)
 }
 
-// iDroid uses root-relative paths in its standalone panel. Rewrite only
-// known string literals in the small HTML entrypoint. MJPEG stays streamed.
-func rewriteIDroidPanel(r *http.Response) error {
+// ws-scrcpy normally opens its stream in a new tab. Set the same fragment
+// before its deferred bundle runs. Resolve the WebSocket against the ticket
+// path in the browser, including any reverse-proxy prefix and TLS termination.
+const scrcpyStreamBootstrap = `<script>
+if (!location.hash) {
+  const ws = new URL("./", location.href)
+  ws.protocol = location.protocol === "https:" ? "wss:" : "ws:"
+  const udid = "127.0.0.1:5555"
+  ws.search = new URLSearchParams({action: "proxy-adb", remote: "tcp:8886", udid})
+  const player = window.VideoDecoder ? "webcodecs" :
+    window.MediaSource && MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"') ? "mse" : "tinyh264"
+  const stream = new URLSearchParams({action: "stream", udid, player, ws: ws.href, fitToScreen: "true"})
+  history.replaceState(null, "", "#!" + stream)
+}
+</script>`
+
+// Only transform the small HTML entrypoint. MJPEG and WebSockets stay streamed.
+func rewriteViewerPanel(r *http.Response, viewer string) error {
 	const limit = 1 << 20
+	if viewer == "ws-scrcpy" {
+		mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if mediaType != "text/html" || r.Header.Get("Content-Encoding") != "" || r.ContentLength > limit {
+			return nil
+		}
+	}
 	defer r.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		return err
 	}
 	if len(data) > limit {
-		return fmt.Errorf("iDroid viewer entrypoint is too large")
+		return fmt.Errorf("viewer entrypoint is too large")
 	}
 	html := string(data)
-	for _, endpoint := range []string{"stream.mjpg", "frame.jpg", "api/status", "api/touch", "api/key", "api/swipe"} {
-		for _, quote := range []string{"'", string('"'), string(rune(96))} {
-			html = strings.ReplaceAll(html, quote+"/"+endpoint+quote, quote+"./"+endpoint+quote)
+	switch viewer {
+	case "ws-scrcpy":
+		const title = "<title>WS scrcpy</title>"
+		if strings.Contains(html, `src="bundle.js"`) {
+			html = strings.Replace(html, title, title+scrcpyStreamBootstrap, 1)
+		}
+	case "idroid":
+		for _, endpoint := range []string{"stream.mjpg", "frame.jpg", "api/status", "api/touch", "api/key", "api/swipe"} {
+			for _, quote := range []string{"'", string('"'), string(rune(96))} {
+				html = strings.ReplaceAll(html, quote+"/"+endpoint+quote, quote+"./"+endpoint+quote)
+			}
 		}
 	}
 	r.Body = io.NopCloser(strings.NewReader(html))

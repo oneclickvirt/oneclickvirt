@@ -368,6 +368,10 @@ exec "$REAL_TIMEOUT" "$@"`,
 	case "$1" in
 	connect|push|forward) exit 0;;
 	-s) if [ "$4" = service ]; then echo "Service display: found"
+	  elif [ "$3" = shell ] && [ "${4#CLASSPATH=}" != "$4" ]; then
+	    case "$4" in *" </dev/null >/dev/null 2>&1 &") ;; *) exit 2;; esac
+	    [ -z "$REJECT_LAUNCH" ] || exit 1
+	    echo accepted >> "$TRACE"
 	  elif [ "$3" = shell ] && [ "$4" = getprop ]; then
     if [ -f "$TRACE.boot" ]; then printf '1\r\n'; else touch "$TRACE.boot"; echo 0; fi
   elif [ -f "$TRACE.tried" ]; then echo device; else touch "$TRACE.tried";echo offline;fi;;
@@ -401,6 +405,7 @@ esac`,
 		"forward --remove-all",
 		"forward tcp:8001 tcp:8886",
 		"-s 127.0.0.1:5555 shell CLASSPATH=/data/local/tmp/scrcpy-server.jar nohup app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true",
+		"accepted",
 		"start",
 	}
 	previousCommand := -1
@@ -420,6 +425,16 @@ esac`,
 	if err != nil || strings.Count(trace, bootCheck) < 2 || firstBootCheck >= displayIndex || !strings.HasSuffix(trace, "start\n") {
 		t.Fatalf("unexpected launch order: %q (%v)", trace, err)
 	}
+
+	rejected := exec.Command("sh", "-c", redroidViewerEntrypoint(0))
+	rejected.Env = append(cmd.Env, "REJECT_LAUNCH=1")
+	if err := rejected.Run(); err == nil {
+		t.Fatal("viewer started despite a rejected ADB launch")
+	}
+	body, err = os.ReadFile(filepath.Join(dir, "trace"))
+	if err != nil || strings.Count(string(body), "shell CLASSPATH=") != 2 || strings.Count(string(body), "\nstart\n") != 1 {
+		t.Fatalf("rejected launch must not start npm: %q (%v)", body, err)
+	}
 }
 
 func TestDockurrMacOSUsesBoundedWebPortPersistentDataAndScopedCleanup(t *testing.T) {
@@ -429,7 +444,7 @@ func TestDockurrMacOSUsesBoundedWebPortPersistentDataAndScopedCleanup(t *testing
 	}
 	config := provider.InstanceConfig{Name: "mac-test", CPU: "8", Memory: "10g", Disk: "100G", ContainerCreateToken: "create-token"}
 	volume := macOSDataVolumeName(config.Name)
-	command := dockerMacOSRunCommand("docker", config, image, " --label create-token", 38042, volume, false, false, false)
+	command := dockerMacOSRunCommand("docker", config, image, " --label create-token", 38042, volume, dockurrHost{knownEntrypoint: true})
 	for _, want := range []string{"--device=/dev/kvm", "--device=/dev/net/tun", "--cap-add=NET_ADMIN", "-p '127.0.0.1:38042:8006/tcp'", "-v '" + volume + "':/storage", "'VERSION=14'", "'DISK_TYPE=sata'", "'CPU_CORES=8'", "'RAM_SIZE=10g'", "'DISK_SIZE=100G'"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("missing %q in %s", want, command)
@@ -464,7 +479,7 @@ func TestDockurrMacOSAcceptsOnlyDocumentedVersionSelectors(t *testing.T) {
 func TestDockurrMacOSNestedKVMUsesSingleGuestCPUAndInvariantTSC(t *testing.T) {
 	image := &dockerSpecialRuntimeImage{Kind: "macos", Image: "dockurr/macos:latest", Version: "14"}
 	config := provider.InstanceConfig{Name: "mac-nested", CPU: "8", Memory: "10g", Disk: "100G"}
-	command := dockerMacOSRunCommand("docker", config, image, " --label create-token", 38042, macOSDataVolumeName(config.Name), true, true, false)
+	command := dockerMacOSRunCommand("docker", config, image, " --label create-token", 38042, macOSDataVolumeName(config.Name), dockurrHost{knownEntrypoint: true, nested: true, invariantTSC: true})
 	for _, want := range []string{"'CPU_CORES=1'", "'CPU_FLAGS=-xsaves,+invtsc'", "'VERSION=14'", "--cpus='8'"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("missing nested macOS setting %q in %s", want, command)
@@ -541,7 +556,7 @@ func TestWindowsInstallerSecretStaging(t *testing.T) {
 func TestDockurrUnattendedWindowsEditions(t *testing.T) {
 	for _, tag := range []string{"10", "10l", "10e", "11", "11l", "11e", "latest", "xp", "7u", "2022", "custom"} {
 		image, _ := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/windows:" + tag})
-		cmd := dockerDockurrWindowsRunCommand("docker", provider.InstanceConfig{Name: "win"}, image, "", 0, 40211, "data", 5*time.Minute)
+		cmd := dockerDockurrWindowsRunCommand("docker", provider.InstanceConfig{Name: "win"}, image, "", 0, 40211, "data", dockurrHost{knownEntrypoint: true, nested: true})
 		want := strings.Contains(" 10 10l 10e 11 11l 11e latest ", " "+tag+" ")
 		for _, part := range []string{"docker create ", "USERNAME=OCVUser", "cat /run/.ocv-password", "AutoAdminLogon", "UserAuthentication"} {
 			if strings.Contains(cmd, part) != want {
@@ -579,7 +594,7 @@ func TestDockurrWindowsSelectedVersionReachesTheGuest(t *testing.T) {
 		t.Fatalf("WDS launch unexpectedly received a Dockurr-only VERSION: %q", flags)
 	}
 	volume := dockurrWindowsDataVolumeName(config.Name)
-	command = dockerDockurrWindowsRunCommand("docker", config, image, " --label test=one", 33896, 40041, volume, 0)
+	command = dockerDockurrWindowsRunCommand("docker", config, image, " --label test=one", 33896, 40041, volume, dockurrHost{})
 	for _, want := range []string{"'VERSION=10l'", "'dockurr/windows:latest'", "0.0.0.0:33896:3389/tcp", "127.0.0.1:40041:8006/tcp", "'" + volume + "':/storage", "oneclickvirt.web-console=dockurr-windows", "CPU_CORES=4", "RAM_SIZE=8g", "DISK_SIZE=64g"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("missing %q in Dockurr run command %s", want, command)
@@ -588,7 +603,7 @@ func TestDockurrWindowsSelectedVersionReachesTheGuest(t *testing.T) {
 	if strings.Contains(command, "/sbin/init") || strings.Contains(command, "--privileged") {
 		t.Fatalf("Dockurr Windows was launched using the legacy WDS command: %s", command)
 	}
-	command = dockerDockurrWindowsRunCommand("docker", config, image, "", 0, 40041, volume, 0)
+	command = dockerDockurrWindowsRunCommand("docker", config, image, "", 0, 40041, volume, dockurrHost{})
 	if strings.Contains(command, ":3389/") || !strings.Contains(command, "127.0.0.1:40041:8006/tcp") {
 		t.Fatalf("unexpected port exposure without an RDP mapping: %s", command)
 	}
@@ -627,7 +642,7 @@ func TestDockurrFirmwareWatchdogOnlyWrapsKnownBootScript(t *testing.T) {
 		{known + "0 0 0", 822, 822 * time.Second}, {known + "1 0 0", 172801, 5 * time.Minute},
 		{"other\n1 1 0", 120, 0}, {"", 120, 0},
 	} {
-		if got := dockurrWindowsBootWatchdog(tc.probe, tc.override); got != tc.want {
+		if got := parseDockurrHost(tc.probe).windowsBootWatchdog(tc.override); got != tc.want {
 			t.Fatalf("%q watchdog = %v", tc.probe, got)
 		}
 	}
@@ -637,13 +652,76 @@ func TestDockurrFirmwareWatchdogOnlyWrapsKnownBootScript(t *testing.T) {
 		if err := os.WriteFile(path, []byte(script), 0700); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command("bash", "-ec", strings.ReplaceAll(dockurrWindowsEntrypoint(5*time.Minute), "/run/entry.sh", shellSingleQuote(path)))
+		cmd := exec.Command("bash", "-ec", strings.ReplaceAll(dockurrEntrypoint(5*time.Minute), "/run/entry.sh", shellSingleQuote(path)))
 		if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != "19 "+tc.want {
 			t.Fatalf("watchdog output %q: %v", out, err)
 		}
 		if original, err := os.ReadFile(path); err != nil || string(original) != script {
 			t.Fatal("upstream entrypoint changed")
 		}
+	}
+}
+
+func TestDockurrISOPageCacheAccounting(t *testing.T) {
+	const entry = `#!/bin/bash
+set -Eeuo pipefail
+. utils.sh      # Load functions
+getMemoryInfo
+`
+	const helper = `getMemoryInfo() {
+    local current=4900 limit=5000
+    local available=$(( limit - current ))
+    echo "$available"
+}
+return 0
+`
+	for _, tc := range []struct {
+		name, stat, want    string
+		legacy, upstreamFix bool
+	}{
+		{"clean ISO pages", "file 4500\nfile_mapped 20\nfile_dirty 10\nfile_writeback 5\nshmem 15\n", "4550", false, false},
+		{"v1 totals", "total_cache 4500\ntotal_dirty 30\ntotal_writeback 10\ntotal_mapped_file 10\n", "4550", true, false},
+		{"anonymous pressure", "anon 4900\n", "100", false, false},
+		{"changing sample", "file 5100\n", "100", false, false},
+		{"missing statistics", "", "100", false, false},
+		{"upstream fixed", "file 4500\n", "100", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, data string) {
+				t.Helper()
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("entry.sh", entry)
+			source := helper
+			if tc.upstreamFix {
+				source = "# accounts for memory.stat\n" + source
+			}
+			write("utils.sh", source)
+			stat := "memory.stat"
+			if tc.legacy {
+				if err := os.Mkdir(filepath.Join(dir, "memory"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				stat = "memory/memory.stat"
+			} else {
+				write("memory.max", "5000")
+			}
+			if tc.stat != "" {
+				write(stat, tc.stat)
+			}
+			launch := strings.NewReplacer("/run/entry.sh", "./entry.sh", "/sys/fs/cgroup/", "./").Replace(dockurrEntrypoint(0))
+			cmd := exec.CommandContext(t.Context(), "bash", "-ec", launch)
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil || strings.TrimSpace(string(out)) != tc.want {
+				t.Fatalf("available = %q, want %s: %v", out, tc.want, err)
+			}
+			if original, err := os.ReadFile(filepath.Join(dir, "utils.sh")); err != nil || string(original) != source {
+				t.Fatal("changed upstream helpers on disk")
+			}
+		})
 	}
 }
 

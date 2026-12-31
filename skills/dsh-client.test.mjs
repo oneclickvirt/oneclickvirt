@@ -6,7 +6,7 @@ import os from 'node:os'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { fixture } from './dsh-fixture.mjs'
-import { apply } from './dsh-plugin.mjs'
+import { apply, renderToolOutput } from './dsh-plugin.mjs'
 test('native page keeps mounted state across navigation; both roles can create and edit aliases without leaking browser credentials', async t => {
   const backend = await fixture(), directory = await mkdtemp(path.join(os.tmpdir(), 'ocv-client-'))
   const effects = [], slots = new Map(), openBundles = [], remoteCalls = []; let endpoint
@@ -282,13 +282,20 @@ test('native page keeps mounted state across navigation; both roles can create a
     const container = window.document.createElement('div')
     window.document.body.append(container)
     const tool = createRoot(container)
-    const showTool = (key, text) => settle(() => tool.render(React.createElement(slots.get('oneclickvirt_' + key), {
-      toolName: 'oneclickvirt_' + key, phase: 'result', t: key => dict[key] || key,
+    const showTool = (key, text, labels = dict) => settle(() => tool.render(React.createElement(slots.get('oneclickvirt_' + key), {
+      toolName: 'oneclickvirt_' + key, phase: 'result', t: key => labels[key] || key,
       block: { call: { argsRaw: '{"instance_id":7}' }, content: [{ type: 'text', text }] },
     })))
     await showTool('tasks', 'Tasks: 1\n• #31 · running · step.getInstanceInfo')
     assert.match(container.textContent, /Tasks · 1/)
     assert.doesNotMatch(container.textContent, /step\.getInstanceInfo/)
+    const zh = JSON.parse(await readFile(new URL('./zh.json', import.meta.url), 'utf8'))
+    await showTool('register_exec_host', renderToolOutput('register_exec_host', { name: '研发环境 · #7', handle: 'ocv-test-7' }), zh)
+    assert.match(container.textContent, /研发环境 · #7 .*ocv-test-7.*核对 SSH 指纹.*当前对话未切换/)
+    assert.doesNotMatch(container.textContent, /Registered|Select the host/)
+    await showTool('unregister_exec_host', renderToolOutput('unregister_exec_host', { instanceId: 7 }), zh)
+    assert.match(container.textContent, /执行主机已断开。 · #7/)
+    assert.doesNotMatch(container.textContent, /Disconnected execution host/)
     await showTool('list_ports', JSON.stringify({list: [{id: 7, name: 'demo', password: 'must-not-leak', webURL: 'private-ticket'}]}))
     await settle(() => container.querySelector('button').click())
     assert.match(container.textContent, /demo/)

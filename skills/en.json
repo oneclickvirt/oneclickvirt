@@ -462,6 +462,7 @@
   "execHint": "Register this instance for the current login with the native DSH OpenSSH provider. It uses your SSH key or agent. Select the host in DSH, verify its fingerprint and allow DSH to prepare its remote runtime before running tools.",
   "removeExecHint": "Disconnect this execution host. Running tools may be interrupted. The instance will remain intact.",
   "execRegistered": "Registered. Select the host in DSH to connect and verify its fingerprint.",
+  "execRegisteredChat": "Registered. Select the host in DSH, verify its fingerprint and wait for the connection before running tools. The current chat is unchanged.",
   "execRemoved": "Execution host disconnected.",
   "ports": "Port mappings",
   "protocol": "Protocol",
