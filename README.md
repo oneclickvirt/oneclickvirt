@@ -567,7 +567,7 @@ Android Emulator reached the app list and Settings in a Play Store 12 test. A pe
 <details>
 <summary>iOS / iDroid</summary>
 
-This ARM64 instance runs iDroid v0.13.0. Open **Web Console**, select **Settings**, then use **Home Swipe** to return to the home screen.
+This ARM64 instance runs iDroid v0.13.0. Open **Web Console**, select **Settings**, then use **Home Swipe** to return to the home screen. The latest recorded ARM64 check used iDroid v0.14.1 and confirmed the browser viewer after restart.
 
 ![iDroid home screen in the panel](./.back/system-demos/idroid-panel.webp)
 
@@ -578,6 +578,8 @@ The images below show the viewer in detail.
 ![iDroid home screen in the browser viewer](./.back/system-demos/idroid-home.webp)
 
 ![iDroid Web Console](./.back/system-demos/idroid-web-console.jpg)
+
+![iDroid v0.14.1 Web Console after restart](./.back/system-demos/idroid-web-console-v0.14.1.webp)
 
 </details>
 

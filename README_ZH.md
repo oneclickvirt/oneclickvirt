@@ -566,7 +566,7 @@ Android Emulator 的 Play Store 12 测试进入了应用列表和设置页面。
 <details>
 <summary>iOS / iDroid</summary>
 
-在 ARM64 节点上运行 iDroid v0.13.0。打开实例的**网页控制台**，点击 **Settings**，再用 **Home Swipe** 回到主屏幕。
+在 ARM64 节点上运行 iDroid v0.13.0。打开实例的**网页控制台**，点击 **Settings**，再用 **Home Swipe** 回到主屏幕。最近一次 ARM64 核验使用 iDroid v0.14.1，并确认重启后浏览器查看器仍正常。
 
 ![面板中的 iDroid 主屏幕](./.back/system-demos/idroid-panel.webp)
 
@@ -577,6 +577,8 @@ Android Emulator 的 Play Store 12 测试进入了应用列表和设置页面。
 ![iDroid 浏览器查看器中的主屏幕](./.back/system-demos/idroid-home.webp)
 
 ![iDroid 网页控制台](./.back/system-demos/idroid-web-console.jpg)
+
+![iDroid v0.14.1 重启后的网页控制台](./.back/system-demos/idroid-web-console-v0.14.1.webp)
 
 </details>
 
