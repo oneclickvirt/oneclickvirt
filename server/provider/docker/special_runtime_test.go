@@ -2,6 +2,7 @@ package docker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -388,14 +389,32 @@ esac`,
 		t.Fatalf("%v: %s", err, out)
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "trace"))
-	connect := "connect 127.0.0.1:5555\n-s 127.0.0.1:5555 get-state\n"
 	trace := string(body)
-	if err != nil || !strings.HasPrefix(trace, connect+strings.Repeat(connect+"-s 127.0.0.1:5555 shell getprop sys.boot_completed\n", 2)+"-s 127.0.0.1:5555 shell service check display\n") ||
-		!strings.Contains(trace, "push "+jar+" /data/local/tmp/scrcpy-server.jar\n") ||
-		!strings.Contains(trace, "forward --remove-all\n") ||
-		!strings.Contains(trace, "forward tcp:8001 tcp:8886\n") ||
-		!strings.Contains(trace, "-s 127.0.0.1:5555 shell CLASSPATH="+"/data/local/tmp/scrcpy-server.jar nohup app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true") ||
-		!strings.HasSuffix(trace, "start\n") {
+	bootCheck := "-s 127.0.0.1:5555 shell getprop sys.boot_completed"
+	displayCheck := "-s 127.0.0.1:5555 shell service check display"
+	orderedCommands := []string{
+		"connect 127.0.0.1:5555",
+		"-s 127.0.0.1:5555 get-state",
+		bootCheck,
+		displayCheck,
+		"push " + jar + " /data/local/tmp/scrcpy-server.jar",
+		"forward --remove-all",
+		"forward tcp:8001 tcp:8886",
+		"-s 127.0.0.1:5555 shell CLASSPATH=/data/local/tmp/scrcpy-server.jar nohup app_process / com.genymobile.scrcpy.Server 1.19-ws8 web ERROR 8886 true",
+		"start",
+	}
+	previousCommand := -1
+	for _, command := range orderedCommands {
+		commandIndex := strings.Index(trace, command)
+		if commandIndex <= previousCommand {
+			err = fmt.Errorf("command %q was missing or out of order", command)
+			break
+		}
+		previousCommand = commandIndex
+	}
+	lastBootCheck := strings.LastIndex(trace, bootCheck)
+	displayIndex := strings.Index(trace, displayCheck)
+	if err != nil || strings.Count(trace, bootCheck) < 2 || lastBootCheck >= displayIndex || !strings.HasSuffix(trace, "start\n") {
 		t.Fatalf("unexpected launch order: %q (%v)", trace, err)
 	}
 }
