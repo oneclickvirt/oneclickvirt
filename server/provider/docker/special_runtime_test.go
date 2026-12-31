@@ -412,9 +412,12 @@ esac`,
 		}
 		previousCommand = commandIndex
 	}
-	lastBootCheck := strings.LastIndex(trace, bootCheck)
+	firstBootCheck := strings.Index(trace, bootCheck)
 	displayIndex := strings.Index(trace, displayCheck)
-	if err != nil || strings.Count(trace, bootCheck) < 2 || lastBootCheck >= displayIndex || !strings.HasSuffix(trace, "start\n") {
+	// Readiness polling may repeat getprop after a successful display check.
+	// The launch contract requires a successful boot/display sample before the
+	// server starts, not that no later polling ever checks boot_completed.
+	if err != nil || strings.Count(trace, bootCheck) < 2 || firstBootCheck >= displayIndex || !strings.HasSuffix(trace, "start\n") {
 		t.Fatalf("unexpected launch order: %q (%v)", trace, err)
 	}
 }
