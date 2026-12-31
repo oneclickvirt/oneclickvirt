@@ -9,8 +9,28 @@ import { fixture } from './dsh-fixture.mjs'
 import { apply } from './dsh-plugin.mjs'
 test('native page keeps mounted state across navigation; both roles can create and edit aliases without leaking browser credentials', async t => {
   const backend = await fixture(), directory = await mkdtemp(path.join(os.tmpdir(), 'ocv-client-'))
-  const effects = [], slots = new Map(), openBundles = []; let endpoint
-  apply({ effect: fn => effects.push(fn()), inject: (names, fn) => { if (names[0] === 'connection') fn({ connection: { fetch: { register: route => { endpoint = route.fetch } } } }) } }, { stateDir: directory, environment: {} })
+  const effects = [], slots = new Map(), openBundles = [], remoteCalls = []; let endpoint
+  const execAdapter = {
+    async register() { return async () => {} },
+    async connect(id, signal, confirm) {
+      if (!await confirm({ hostname: '203.0.113.7', port: 22007, keys: [{ type: 'ssh-ed25519', fingerprint: 'SHA256:lab' }] })) {
+        throw Object.assign(new Error('untrusted'), { code: 'EXEC_HOST_SSH_HOST_KEY_UNTRUSTED' })
+      }
+      return { sandbox: { enforcement: 'full' } }
+    },
+  }
+  const nativeWorkspace = {
+    async locate(id, path) { return { path } },
+    async register(path, title) { return { id: 'native-work', title } },
+  }
+  const dshRemote = {
+    apiVersion: 1,
+    listMachines: async () => ({ machines: [], currentId: 'existing-remote' }),
+    upsertMachine: async patch => { remoteCalls.push({ method: 'upsertMachine', patch }); return { machine: { id: patch.id, hostKeyMode: patch.hostKeyMode, passwordSet: true, credentialBackend: 'keychain' }, warnings: [] } },
+    removeMachine: async id => { remoteCalls.push({ method: 'removeMachine', id }) },
+    pickRemoteWorkspace: async options => { remoteCalls.push({ method: 'pickRemoteWorkspace', options }); return { title: 'OneClickVirt Web VM', remotePath: options.remotePath, workspace: { id: 'workspace-7', title: 'OneClickVirt Web VM' } } },
+  }
+  apply({ effect: fn => effects.push(fn()), inject: (names, fn) => { if (names[0] === 'connection') fn({ connection: { fetch: { register: route => { endpoint = route.fetch } } } }) } }, { stateDir: directory, environment: {}, dshRemote, execAdapter, nativeWorkspace })
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://dsh.local', runScripts: 'outside-only', pretendToBeVisual: true }), window = dom.window
   const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT }
   globalThis.window = window; globalThis.document = window.document; globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -34,7 +54,7 @@ test('native page keeps mounted state across navigation; both roles can create a
   } }
   window.__ModuleLoader__ = { load: module => { plugin = module.factory(() => observedReact) } }
   window.eval(await readFile(new URL('./dsh-client.js', import.meta.url), 'utf8'))
-  const uiContext = { get: name => name === 'pluginNavigation' ? { openBundle: name => openBundles.push(name) } : undefined, locale: { register: (_id, values) => { dict = values.en }, bind: () => key => dict[key] || key }, effect: fn => effects.push(fn()), layout: { selectPanel() {} }, slots: { inject: (_name, fn) => { fn(); return () => {} }, register: (config, component) => { slots.set(config.name, component); return () => {} } } }
+  const uiContext = { get: name => name === 'pluginNavigation' ? { openBundle: name => openBundles.push(name) } : undefined, locale: { register: (_id, values) => { dict = values.en }, bind: () => key => dict[key] || key }, effect: fn => effects.push(fn()), layout: { selectPanel() {} }, slots: { inject: (_name, fn) => { fn(); return () => {} }, register: (config, component) => { slots.set(config.name === 'tool.call.toolview' ? config.key : config.name, component); return () => {} } } }
   plugin.apply(uiContext)
   const { createRoot } = await import('react-dom/client')
   const root = createRoot(window.document.getElementById('root'))
@@ -100,15 +120,19 @@ test('native page keeps mounted state across navigation; both roles can create a
     await settle(() => window.document.querySelector('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })))
     await waitFor(() => window.document.body.textContent.includes(role + ' · ' + role) || window.document.querySelector('.ocv-error'))
     assert(window.document.body.textContent.includes(role + ' · ' + role), window.document.querySelector('.ocv-error')?.textContent || 'login not completed')
-    for (let attempt = 0; attempt < 30 && !window.document.body.textContent.includes('cpuUsage') && !window.document.querySelector('.ocv-error'); attempt++) await settle()
+    const dashboardMetric = role === 'admin' ? 'CPU usage' : 'Used quota'
+    await waitFor(() => window.document.body.textContent.includes(dashboardMetric))
     assert.equal(window.document.querySelector('.ocv-error'), null, 'overview request must validate')
-    assert(window.document.body.textContent.includes('cpuUsage'), 'overview loaded')
+    assert(window.document.querySelector('.ocv-overview-grid').textContent.includes(dashboardMetric), 'overview loaded as labeled metrics')
+    assert(window.document.querySelector('.ocv-overview-grid').textContent.includes(role === 'admin' ? '12.56%' : 'Snapshot slots'))
+    if (role === 'admin') assert(window.document.querySelector('.ocv-overview-grid').textContent.includes('23m 58s'), 'controller uptime is concise and keeps its field aligned')
+    assert(!window.document.querySelector('.ocv-raw[open]'))
     await settle(() => click('Check health'))
     await waitFor(() => window.document.querySelector('section[aria-label="Details"]'))
     await openTab('Plugin settings')
     assert(settingsToggle())
     assert(!window.document.querySelector('section[aria-label="Details"]'))
-    assert(!window.document.body.textContent.includes('cpuUsage'))
+    assert(!window.document.body.textContent.includes('CPU usage'))
     await openTab('About this project')
     assert(!settingsToggle())
     assert(window.document.querySelector('[data-oneclickvirt-about]'))
@@ -116,15 +140,85 @@ test('native page keeps mounted state across navigation; both roles can create a
     await settle(() => click('Instances'))
     await waitFor(() => window.document.body.textContent.includes('host-original'))
     assert(window.document.body.textContent.includes('host-original'))
+    await settle(() => click(backend.state.instances[0].alias || 'host-original'))
+    await waitFor(() => window.document.querySelector('section[aria-label="Details"]'))
+    assert(window.document.querySelector('.ocv-data-grid'), 'instance detail uses structured fields')
+    assert(window.document.querySelector('.ocv-raw') && !window.document.querySelector('.ocv-raw[open]'), 'raw JSON stays collapsed')
+    await settle(() => click('Open console'))
+    await waitFor(() => window.document.querySelector('.ocv-console-frame'))
+    const frame = window.document.querySelector('.ocv-console-frame')
+    assert.match(frame.src, /\/api\/v1\/(admin|user)\/instances\/7\/console\/web\/test-ticket\/$/)
+    assert(!window.document.body.textContent.includes('test-ticket'), 'console ticket is absent from visible chat or page text')
+    await settle(() => window.document.querySelector('.ocv-console-modal button').click())
+    await settle(() => click('Create native DSH workspace'))
+    await settle(() => click('Create remote workspace'))
+    await waitFor(() => window.document.querySelector('[role="dialog"]')?.textContent.includes('SHA256:lab'))
+    assert(named('Remote directory').disabled, 'the directory cannot change during fingerprint verification')
+    await settle(() => click('Fingerprint verified, connect'))
+    await waitFor(() => window.document.body.textContent.includes('remote host supports restricted commands'))
+    assert(!window.document.querySelector('[role="dialog"]'))
+    assert(elements('Prepare DSH Remote workspace').length === 1)
+    await settle(() => click('Prepare DSH Remote workspace'))
+    assert(window.document.querySelector('[role="dialog"]'))
+    assert.match(window.document.querySelector('[role="dialog"]').textContent, /secure credential store/i)
+    assert.equal(named('Remote directory').value, '/home/ocv')
+    assert.equal(window.document.querySelector('[role="dialog"] input[type="checkbox"]').checked, false)
+    await settle(() => window.document.querySelector('[role="dialog"] input[type="checkbox"]').click())
+    await settle(() => click('Create remote workspace'))
+    await waitFor(() => window.document.body.textContent.includes('current chat was not switched'))
+    const remoteSave = remoteCalls.find(call => call.method === 'upsertMachine')
+    assert.equal(remoteSave.patch.password, 'guest-password')
+    assert.equal(remoteSave.patch.encryptPassword, true)
+    assert.equal(remoteCalls.find(call => call.method === 'pickRemoteWorkspace').options.remotePath, '/home/ocv')
+    assert(!window.document.body.textContent.includes('guest-password'), 'SSH password never appears in the browser UI')
+    await settle(() => click('Port mappings'))
+    await waitFor(() => window.document.body.textContent.includes('22007 → 22'))
+    await settle(() => click('Snapshots'))
+    await waitFor(() => window.document.body.textContent.includes('baseline'))
+    await settle(() => click('Create snapshot'))
+    assert.equal(named('Snapshot name').value, '')
+    await settle(() => change(named('Snapshot name'), 'before-upgrade'))
+    await settle(() => click('Confirm operation'))
+    await waitFor(() => window.document.body.textContent.includes('Submitted.') && window.document.body.textContent.includes('Create Snapshot'))
+    assert.equal(backend.state.requests.filter(row => row.method === 'POST' && row.route.endsWith('/instances/7/snapshots')).at(-1).body.name, 'before-upgrade')
+    await settle(() => click('Instances'))
+    await waitFor(() => window.document.body.textContent.includes('host-original'))
+    await settle(() => click(backend.state.instances[0].alias || 'host-original'))
+    await waitFor(() => window.document.querySelector('section[aria-label="Details"]'))
+    await settle(() => click('Snapshots'))
+    await waitFor(() => window.document.body.textContent.includes('before-upgrade'))
     await settle(() => elements('Display alias')[0].click())
     await settle(() => change(window.document.querySelector('[role="dialog"] input'), 'New alias'))
     await settle(() => click('Confirm operation'))
     await waitFor(() => backend.state.instances[0].alias === 'New alias' && !elements('Sign out')[0].disabled)
     assert.equal(backend.state.instances[0].alias, 'New alias')
+    await settle(() => click('Nodes'))
+    await waitFor(() => window.document.body.textContent.includes('Mobile'))
+    assert(window.document.querySelector('.ocv-table table'), 'nodes render in a table')
+    await settle(() => click('Details'))
+    await waitFor(() => window.document.querySelector('section[aria-label="Details"]'))
+    assert(window.document.querySelector('.ocv-data-grid'), 'node detail uses labeled fields')
+    assert.equal(window.document.querySelector('.ocv-raw[open]'), null)
+    if (role === 'admin') {
+      assert.match(window.document.querySelector('.ocv-data-grid').textContent, /Node memory \(MB\)/)
+      await settle(() => click('Check health'))
+      await waitFor(() => window.document.body.textContent.includes('Healthy'))
+      assert.equal(window.document.querySelector('.ocv-error'), null)
+      await settle(() => click('Monitoring'))
+      await waitFor(() => window.document.querySelector('.ocv-data-grid')?.textContent.includes('Healthy'))
+    }
+    await settle(() => click('Tasks'))
+    await waitFor(() => window.document.body.textContent.includes('Installer started. Open the console to finish setup.'))
+    assert(window.document.querySelector('.ocv-table table'))
+    assert(!window.document.querySelector('pre'), 'no task JSON')
+    await settle(() => elements('Details').at(-1).click())
+    await waitFor(() => window.document.querySelector('.ocv-steps')?.textContent.includes('Preparing disk'))
+    assert.doesNotMatch(window.document.body.textContent, /private output|private command|taskData/)
+    await settle(() => click('Close'))
     const panel = window.document.querySelector('.ocv')
     await settle(() => render(false)); assert.equal(window.document.querySelector('[data-oneclickvirt-keeper]').hidden, true)
     await settle(() => render(true)); assert.equal(window.document.querySelector('.ocv'), panel)
-    assert.equal(window.document.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Instances')
+    assert.equal(window.document.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Tasks')
     await settle(() => click('Create instance'))
     await settle(() => change(named('Node'), '3'))
     for (let attempt = 0; attempt < 30 && named('Image').disabled; attempt++) await settle()
@@ -140,8 +234,12 @@ test('native page keeps mounted state across navigation; both roles can create a
     assert.equal(imageMinimums[0].getAttribute('data-image-minimum'), 'memory')
     assert.match(imageMinimums[0].textContent, /512 MB/)
     assert.equal(named('Image').value, '9', 'selected image')
-    if (role === 'user') await settle(() => { for (const [label, value] of [['CPU cores', 'cpu-1'], ['Memory (MB)', 'memory-1'], ['Disk (GB)', 'disk-1'], ['Bandwidth (Mbps)', 'bandwidth-1']]) change(named(label), value) })
+    if (role === 'user') await settle(() => { for (const [label, value] of [['CPU cores', 'cpu-1'], ['Memory specification', 'memory-1'], ['Disk specification', 'disk-1'], ['Bandwidth (Mbps)', 'bandwidth-1']]) change(named(label), value) })
     await settle(() => { const form = named('Image').closest('form'); form.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })) })
+    const review = window.document.querySelector('[role="dialog"]')
+    assert.match(review.textContent, /debian-12/)
+    assert.doesNotMatch(review.textContent, /cpu-1|memory-1|disk-1/)
+    await settle(() => click('Confirm operation'))
     await waitFor(() => window.document.body.textContent.includes('Submitted.') || window.document.querySelector('.ocv-error'))
     assert(window.document.body.textContent.includes('Submitted.'), window.document.querySelector('.ocv-error')?.textContent || JSON.stringify(backend.state.requests.at(-1)))
     assert.equal(window.document.querySelector('[role="tab"][aria-selected="true"]').textContent, 'Tasks')
@@ -159,16 +257,47 @@ test('native page keeps mounted state across navigation; both roles can create a
     assert.match(window.document.body.textContent, /8192 MB.*40960 MB/)
     const createButton = () => [...window.document.querySelectorAll('.ocv form button[type="submit"]')].at(-1)
     assert.equal(createButton().disabled, true, 'iDroid must not submit below its resource minimum')
-    if (role === 'admin') await settle(() => { change(named('Memory (MB)'), '8192'); change(named('Disk (GB)'), '40') })
-    else await settle(() => { for (const [label, value] of [['CPU cores', 'cpu-1'], ['Memory (MB)', 'memory-8gb'], ['Disk (GB)', 'disk-40gb'], ['Bandwidth (Mbps)', 'bandwidth-1']]) change(named(label), value) })
+    await settle(() => click('Use image minimums'))
+    if (role === 'admin') {
+      assert.equal(named('Memory (MB)').value, '8192')
+      assert.equal(named('Disk (GB)').value, '40')
+    } else {
+      assert.equal(named('Memory specification').value, 'memory-8gb')
+      assert.equal(named('Disk specification').value, 'disk-40gb')
+      await settle(() => { change(named('CPU cores'), 'cpu-1'); change(named('Bandwidth (Mbps)'), 'bandwidth-1') })
+    }
     assert.equal(createButton().disabled, false, 'iDroid submission becomes available at its minimum')
-    await settle(() => createButton().closest('form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true })))
+    await settle(() => createButton().click())
+    assert.match(window.document.querySelector('[role="dialog"]').textContent, /iDroid ARM64/)
+    await settle(() => click('Cancel'))
+    assert.equal(named('Image').value, '11')
+    await settle(() => createButton().click())
+    await settle(() => click('Confirm operation'))
     await waitFor(() => window.document.body.textContent.includes('Submitted.') || window.document.querySelector('.ocv-error'))
     assert(window.document.body.textContent.includes('Submitted.'), window.document.querySelector('.ocv-error')?.textContent)
     const mobileCreate = backend.state.requests.filter(request => request.method === 'POST' && request.route === '/' + role + '/instances').at(-1)
     assert.equal(role === 'admin' ? mobileCreate.body.provider_id : mobileCreate.body.providerId, 4)
     if (role === 'admin') { assert.equal(mobileCreate.body.instance_type, 'container'); assert.equal(mobileCreate.body.image, 'idroid-arm64'); assert.equal(mobileCreate.body.memory, 8192); assert.equal(mobileCreate.body.disk, 40) }
     else { assert.equal(mobileCreate.body.imageId, 11); assert.equal(mobileCreate.body.memoryId, 'memory-8gb'); assert.equal(mobileCreate.body.diskId, 'disk-40gb') }
+    const container = window.document.createElement('div')
+    window.document.body.append(container)
+    const tool = createRoot(container)
+    const showTool = (key, text) => settle(() => tool.render(React.createElement(slots.get('oneclickvirt_' + key), {
+      toolName: 'oneclickvirt_' + key, phase: 'result', t: key => dict[key] || key,
+      block: { call: { argsRaw: '{"instance_id":7}' }, content: [{ type: 'text', text }] },
+    })))
+    await showTool('tasks', 'Tasks: 1\n• #31 · running · step.getInstanceInfo')
+    assert.match(container.textContent, /Tasks · 1/)
+    assert.doesNotMatch(container.textContent, /step\.getInstanceInfo/)
+    await showTool('list_ports', JSON.stringify({list: [{id: 7, name: 'demo', password: 'must-not-leak', webURL: 'private-ticket'}]}))
+    await settle(() => container.querySelector('button').click())
+    assert.match(container.textContent, /demo/)
+    assert.doesNotMatch(container.textContent, /must-not-leak|private-ticket|\{"list"/)
+    assert.match(container.textContent, /Instances #7/)
+    await settle(() => container.querySelector('section > div button').click())
+    await waitFor(() => window.document.querySelector('section[aria-label="Details"]')?.textContent.includes('host-original'))
+    await settle(() => tool.unmount())
+    container.remove()
     const stored = window.localStorage.getItem('oneclickvirt.dsh.ui.v1')
     assert(!/fixture-password|device-token|test-admin-token|test-user-token/.test(stored))
     await openTab('Plugin settings')

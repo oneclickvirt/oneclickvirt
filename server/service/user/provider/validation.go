@@ -8,6 +8,7 @@ import (
 
 	"oneclickvirt/constant"
 	"oneclickvirt/global"
+	"oneclickvirt/model/common"
 	providerModel "oneclickvirt/model/provider"
 	systemModel "oneclickvirt/model/system"
 	"oneclickvirt/service/auth"
@@ -184,7 +185,7 @@ func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemI
 
 	// 验证镜像是否设置了最低要求
 	if minMemoryMB <= 0 || minDiskMB <= 0 {
-		return fmt.Errorf("镜像未设置最低硬件要求，请联系管理员")
+		return common.NewError(common.CodeBadRequest, "镜像未设置最低硬件要求，请联系管理员")
 	}
 
 	if cpuSpec.Cores < minCPUCores {
@@ -192,8 +193,8 @@ func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemI
 		if image.InstanceType == "container" {
 			instanceTypeDesc = "容器"
 		}
-		return fmt.Errorf("%s镜像 %s 最少需要%d核CPU，当前选择%d核不足",
-			instanceTypeDesc, image.Name, minCPUCores, cpuSpec.Cores)
+		return common.NewError(common.CodeBadRequest, fmt.Sprintf("%s镜像 %s 最少需要%d核CPU，当前选择%d核不足",
+			instanceTypeDesc, image.Name, minCPUCores, cpuSpec.Cores))
 	}
 
 	// 验证内存要求
@@ -202,8 +203,8 @@ func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemI
 		if image.InstanceType == "container" {
 			instanceTypeDesc = "容器"
 		}
-		return fmt.Errorf("%s镜像 %s 最少需要%dMB内存，当前选择%dMB不足",
-			instanceTypeDesc, image.Name, minMemoryMB, memorySpec.SizeMB)
+		return common.NewError(common.CodeBadRequest, fmt.Sprintf("%s镜像 %s 最少需要%dMB内存，当前选择%dMB不足",
+			instanceTypeDesc, image.Name, minMemoryMB, memorySpec.SizeMB))
 	}
 
 	// 验证磁盘要求
@@ -212,8 +213,8 @@ func (s *Service) validateInstanceMinimumRequirements(image *systemModel.SystemI
 		if image.InstanceType == "container" {
 			instanceTypeDesc = "容器"
 		}
-		return fmt.Errorf("%s镜像 %s 最少需要%dMB硬盘，当前选择%dMB不足",
-			instanceTypeDesc, image.Name, minDiskMB, diskSpec.SizeMB)
+		return common.NewError(common.CodeBadRequest, fmt.Sprintf("%s镜像 %s 最少需要%dMB硬盘，当前选择%dMB不足",
+			instanceTypeDesc, image.Name, minDiskMB, diskSpec.SizeMB))
 	}
 
 	global.APP_LOG.Debug("实例最低硬件要求验证通过",

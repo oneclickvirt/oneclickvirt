@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto'
+import { isIP } from 'node:net'
+import { createHash, randomUUID } from 'node:crypto'
 import os from 'node:os'
 import { SessionStore } from './dsh-store.mjs'
 
@@ -10,24 +11,41 @@ function deviceScopes(role) {
   const admin = ADMIN_ROLES.has(role)
   const area = admin ? 'admin' : 'user'
   const scopes = [
-    'GET /api/v1/user/info', 'GET /api/v1/user/images/filtered', 'GET /api/v1/user/instance-config',
+    'GET /api/v1/user/info', 'GET /api/v1/user/providers', 'GET /api/v1/user/images/filtered', 'GET /api/v1/user/instance-config',
     'DELETE /api/v1/user/api-tokens/*',
     `GET /api/v1/${area}/dashboard`, `GET /api/v1/${area}/tasks`, `/api/v1/${area}/instances`,
+    `POST /api/v1/${area}/tasks/*`,
   ]
   if (admin) {
     scopes.push('GET /api/v1/admin/providers', 'POST /api/v1/admin/providers/*', 'GET /api/v1/config')
     if (role === 'admin') scopes.push('GET /api/v1/admin/system-images')
-  } else scopes.push('GET /api/v1/user/providers/available')
+  } else scopes.push('GET /api/v1/user/instance-type-permissions')
   return scopes
 }
-const secretKey = /(?:password|passwd|privatekey|sshkey|secret|token|apikey|accesskey|authorization|cookie|taskdata)/i
+const secretKey = /(?:^config$|^userData$|^cloudInit$|weburl|consoleurl|passphrase|credential|sshconfig|password|passwd|privatekey|sshkey|secret|token|apikey|accesskey|authorization|cookie|taskdata)/i
 export class VirtError extends Error {
   constructor(code, message, status = 400) { super(message); this.code = code; this.status = status }
 }
 export function redact(value, secrets = []) {
   if (Array.isArray(value)) return value.map(item => redact(item, secrets))
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, secretKey.test(key.replace(/[_-]/g, '')) ? '[redacted]' : redact(item, secrets)]))
-  if (typeof value === 'string') for (const secret of secrets) if (secret) value = value.split(secret).join('[redacted]')
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => {
+    if (key === 'progressLogs') {
+      let entries = item
+      if (typeof item === 'string') { try { entries = JSON.parse(item) } catch { entries = [] } }
+      // Never send serialized command lines or output to the client or model.
+      return [key, Array.isArray(entries) ? entries.slice(-100).map(row => ({
+        time: typeof row?.t === 'string' ? row.t.slice(0, 24) : '',
+        progress: Number.isFinite(row?.p) ? row.p : undefined,
+        message: redact(String(row?.m ?? row?.message ?? '').slice(0, 512), secrets),
+      })).filter(row => row.message) : []]
+    }
+    return [key, secretKey.test(key.replace(/[_-]/g, '')) ? '[redacted]' : redact(item, secrets)]
+  }))
+  if (typeof value === 'string') {
+    for (const secret of secrets) if (secret) value = value.split(secret).join('[redacted]')
+    value = value.replace(/(\/console\/web\/)[^/?#\s]+/g, '$1[redacted]')
+      .replace(/((?:password|passwd|token|api[_-]?key|authorization|cookie|secret)\s*["']?\s*[:=]\s*["']?(?:Bearer\s+)?)[^\s,"'&}]+/gi, '$1[redacted]')
+  }
   return value
 }
 export function baseAddress(value, allowHTTP = false) {
@@ -47,8 +65,24 @@ const identity = data => {
 }
 
 // Image URLs may include download credentials. Keep only selection fields.
-const imageFields = new Set(['id', 'name', 'displayName', 'providerType', 'instanceType', 'osType', 'osVersion', 'version', 'architecture', 'status', 'isActive', 'minMemoryMB', 'minDiskMB', 'bootWarning', 'imageImportTimeoutSeconds', 'instanceInitTimeoutSeconds', 'guestBootTimeoutSeconds'])
+const imageFields = new Set(['id', 'name', 'displayName', 'providerType', 'instanceType', 'osType', 'osVersion', 'version', 'architecture', 'status', 'isActive', 'minCpu', 'minMemoryMB', 'minDiskMB', 'bootWarning', 'imageImportTimeoutSeconds', 'instanceInitTimeoutSeconds', 'guestBootTimeoutSeconds'])
 const catalogImage = image => Object.fromEntries(Object.entries(image).filter(([key]) => imageFields.has(key)))
+
+function imageWithLimits(row, profiles) {
+  const image = catalogImage(row)
+  const candidates = profiles.filter(item => item.instanceType === image.instanceType && item.osType === image.osType)
+  // The controller already filtered out images incompatible with this node.
+  // Multiple Android runtimes have different minimum CPU and disk requirements.
+  const tag = String(row.imageUrl || row.name).split('?')[0].toLowerCase()
+  const variant = /budtmo\/docker-android|android-emulator-/.test(tag) ? 'kvm-emulator' :
+    'redroid' + (tag.includes('16.0.0') ? '-16' : '') + (tag.includes('_64only') ? '-64only' : '')
+  const profile = candidates.length === 1 ? candidates[0] : candidates.find(item => item.variant === variant)
+  if (profile) for (const key of ['minCpu', 'minMemoryMB', 'minDiskMB']) image[key] = Math.max(image[key] || 0, profile[key] || 0)
+  // Some older controllers omit these keys. Only a reported zero is a
+  // known missing requirement on the ordinary-user creation route.
+  if (image.minMemoryMB === 0 || image.minDiskMB === 0) image.missingMinimums = true
+  return image
+}
 
 export class OneClickVirtService {
   constructor(config = {}) {
@@ -57,11 +91,25 @@ export class OneClickVirtService {
     this.session = null; this.revision = 0; this.restoring = null; this.closed = false; this.signedOut = false
     this.controllers = new Set(); this.connectionError = ''; this.pending = null; this.host = { tools: false, connection: false }
     this.environment = config.environment || process.env
+    this.connecting = new Set()
+    this.execRegistrations = new Map()
+    this.execAdapter = config.execAdapter
+    this.nativeWorkspace = config.nativeWorkspace
+    this.trustChallenges = new Map()
+    this.resolveWorkspace = config.resolveWorkspace
+    this.dshRemote = null
+    this.setRemoteApi(config.dshRemote)
   }
+  setRemoteApi(api) {
+    this.dshRemote = api?.apiVersion === 1 && typeof api.listMachines === 'function' && typeof api.upsertMachine === 'function' && typeof api.pickRemoteWorkspace === 'function' && typeof api.removeMachine === 'function'
+      ? api
+      : null
+  }
+  get nativeAvailable() { return Boolean(this.execAdapter?.connect && this.nativeWorkspace) }
   get admin() { return ADMIN_ROLES.has(this.session?.user.userType) }
   snapshot() {
     const session = this.session
-    return { version: VERSION, connected: Boolean(session), baseUrl: session?.baseUrl || '', user: session?.user || null, admin: this.admin, persistent: Boolean(session?.persistent), credentialStore: this.store.kind, connectionError: this.connectionError, host: this.host }
+    return { version: VERSION, connected: Boolean(session), baseUrl: session?.baseUrl || '', user: session?.user || null, admin: this.admin, persistent: Boolean(session?.persistent), credentialStore: this.store.kind, connectionError: this.connectionError, nativeWorkspaceAvailable: this.nativeAvailable, remoteWorkspaceAvailable: Boolean(this.dshRemote), execHostAvailable: Boolean(this.execAdapter), execHostInstances: [...this.execRegistrations.keys()], host: this.host }
   }
   async status(signal) {
     try { await this.restore(signal) } catch (error) { if (signal?.aborted) throw error; this.connectionError = error.code || 'CONNECTION_FAILED' }
@@ -91,8 +139,12 @@ export class OneClickVirtService {
         const unauthorized = response.status === 401 || result.code === 401
         if (unauthorized) throw new VirtError('UNAUTHORIZED', 'The login has expired or was revoked; sign in again', 401)
         let message = typeof result.msg === 'string' ? result.msg.slice(0, 300) : 'OneClickVirt rejected this operation'
+        // Validation and quota responses carry the actionable reason in details.
+        if ([400, 409, 422].includes(response.status) && typeof result.details === 'string' && result.details.trim()) {
+          message = result.details.trim().slice(0, 500)
+        }
         for (const secret of [session.token, body?.password, body?.token]) if (secret) message = message.split(secret).join('[redacted]')
-        throw new VirtError(response.status === 403 ? 'FORBIDDEN' : 'API_ERROR', message, response.status >= 400 ? response.status : 400)
+        throw new VirtError(response.status === 403 ? 'FORBIDDEN' : 'API_ERROR', redact(message), response.status >= 400 ? response.status : 400)
       }
       return { data: Object.hasOwn(result, 'data') ? result.data : result, refreshed: response.headers.get('X-New-Token') || '' }
     } catch (error) {
@@ -179,6 +231,8 @@ export class OneClickVirtService {
         return { kind: 'grant', payload: { signedOut: true, id: candidate.id } }
       })
       if (revision !== this.revision || this.closed) throw new VirtError('SESSION_CHANGED', 'The sign-in was cancelled or replaced')
+      await this.clearExecHosts()
+      if (revision !== this.revision || this.closed) throw new VirtError('SESSION_CHANGED', 'Login changed')
       this.session = candidate; this.signedOut = false; this.connectionError = ''
       if (previous?.ownedTokenId && previous.token !== candidate.token) await this.exchange(previous, '/user/api-tokens/' + previous.ownedTokenId, 'DELETE').catch(() => {})
       return this.snapshot()
@@ -200,6 +254,7 @@ export class OneClickVirtService {
     this.pending = null
     this.session = null; this.connectionError = ''
     for (const controller of this.controllers) controller.abort()
+    await this.clearExecHosts()
     const stored = await this.store.read()
     const saved = stored?.kind === 'grant' && !stored.payload?.signedOut ? stored.payload : null
     const previous = saved?.id === pending?.id ? saved : current || saved
@@ -208,12 +263,12 @@ export class OneClickVirtService {
     if (previous?.ownedTokenId) { try { await this.exchange(previous, '/user/api-tokens/' + previous.ownedTokenId, 'DELETE', undefined, signal) } catch { revoked = false } }
     return { ...this.snapshot(), remoteTokenRevoked: revoked }
   }
-  async request(route, method, body, signal, requireAdmin = false) {
+  async request(route, method, body, signal, requireAdmin = false, options = {}) {
     await this.restore(signal)
     const session = this.session, revision = this.revision
     if (!session) throw new VirtError('LOGIN_REQUIRED', 'Sign in from the OneClickVirt page; never send passwords or tokens in chat', 401)
     if (session.persistent && !matching(await this.store.read(), session)) {
-      this.session = null; ++this.revision
+      this.session = null; ++this.revision; await this.clearExecHosts()
       throw new VirtError('SESSION_CHANGED', 'Login changed in another DSH process; reopen this page')
     }
     if (requireAdmin && !this.admin) throw new VirtError('FORBIDDEN', 'This operation requires an administrator account', 403)
@@ -227,12 +282,21 @@ export class OneClickVirtService {
       this.connectionError = ''
       // Error strings and serialized progress logs are not always structured
       // fields. Also scrub the current credential from all returned strings.
-      return redact(result.data, [session.token])
+      return options.raw === true ? result.data : redact(result.data, [session.token])
     } catch (error) {
       if (error.status === 401 && revision === this.revision && this.session?.id === session.id && this.session.token === session.token) {
         this.session = null
+        await this.clearExecHosts()
         await this.store.modify(async record => matching(record, session) ? { kind: 'grant', payload: { signedOut: true, id: session.id } } : undefined)
       }
+      throw error
+    }
+  }
+  async optionalRead(path, signal) {
+    try { return await this.request(path, 'GET', undefined, signal) }
+    catch (error) {
+      // Existing device grants can predate permissions and capability reads.
+      if (error.status === 403 || error.status === 404) return null
       throw error
     }
   }
@@ -241,6 +305,37 @@ export class OneClickVirtService {
     const area = this.admin ? 'admin' : 'user'
     const id = () => positive(args.instance_id, 'instance_id')
     const query = () => new URLSearchParams({ page: String(integer(args.page, 1, 100000)), pageSize: String(integer(args.pageSize, 20, 100)), ...(args.name ? { name: String(args.name).slice(0, 128) } : {}), ...(args.status ? { status: String(args.status).slice(0, 30) } : {}) }).toString()
+    if (['prepare_remote_workspace', 'register_exec_host', 'unregister_exec_host', 'cancel_task', 'create_snapshot'].includes(name) && args.confirm !== true) throw new VirtError('CONFIRM_REQUIRED', 'Confirm the selected target before proceeding')
+    if (name === 'prepare_remote_workspace') {
+      if (args.mode === 'native' && args.use_password) throw new VirtError('INVALID_ARGUMENTS', 'Native DSH requires SSH keys or agent')
+      if (args.mode === 'native' || (!args.mode && !args.use_password && this.nativeAvailable)) return this.prepareNativeWorkspace(id(), args.remote_path, signal)
+      return this.prepareRemoteWorkspace(id(), args.remote_path, signal, args.use_password === true)
+    }
+    if (name === 'register_exec_host') return this.registerExecHost(id(), signal)
+    if (name === 'unregister_exec_host') {
+      if (this.connecting.has(id())) throw new VirtError('REMOTE_BUSY', 'This execution host is connecting')
+      if (!this.execRegistrations.has(id())) throw new VirtError('EXEC_NOT_REGISTERED', 'This execution host is not registered')
+      await this.clearExecHosts(id())
+      return { instanceId: id(), registered: false }
+    }
+    if (name === 'list_ports') {
+      const result = await this.request('/' + area + '/instances/' + id() + (this.admin ? '/port-mappings' : '/ports'), 'GET', undefined, signal)
+      const list = Array.isArray(result) ? result : result?.list || []
+      return { list, total: list.length, publicIP: result?.publicIP }
+    }
+    if (name === 'list_snapshots') return this.request('/' + area + '/instances/' + id() + '/snapshots?' + query(), 'GET', undefined, signal)
+    if (name === 'create_snapshot') {
+      const snapshotName = args.name?.trim()
+      if (!snapshotName || Array.from(snapshotName).length > 128) throw new VirtError('INVALID_ARGUMENTS', 'Enter a snapshot name of up to 128 characters')
+      const data = await this.request('/' + area + '/instances/' + id() + '/snapshots', 'POST', { name: snapshotName }, signal)
+      return { instanceId: id(), taskId: data?.task?.id ?? data?.taskId, status: data?.task?.status ?? data?.status }
+    }
+    if (name === 'get_task_detail') return this.request('/admin/tasks/' + positive(args.task_id, 'task_id'), 'GET', undefined, signal, true)
+    if (name === 'cancel_task') {
+      const taskId = positive(args.task_id, 'task_id')
+      await this.request('/' + area + '/tasks/' + taskId + '/cancel', 'POST', {}, signal)
+      return { taskId, cancellationRequested: true }
+    }
     if (name === 'list_instances') return this.request('/' + area + '/instances?' + query(), 'GET', undefined, signal)
     if (name === 'get_instance_detail') return this.request('/' + area + '/instances/' + id(), 'GET', undefined, signal)
     if (name === 'list_images') {
@@ -254,12 +349,31 @@ export class OneClickVirtService {
       const list = (data?.list || []).map(catalogImage)
       return { list, total: data.total, page: data.page, pageSize: data.pageSize }
     }
-    if (name === 'list_providers') return this.request(this.admin ? '/admin/providers?' + query() : '/user/providers/available', 'GET', undefined, signal)
-    if (name === 'get_system_status') return this.request('/' + area + '/dashboard', 'GET', undefined, signal)
+    if (name === 'list_providers') {
+      if (this.admin) return this.request('/admin/providers?' + query(), 'GET', undefined, signal)
+      const result = await this.request('/user/providers/available', 'GET', undefined, signal)
+      const permissions = await this.optionalRead('/user/instance-type-permissions', signal)
+      const list = (Array.isArray(result) ? result : result?.list || []).map(row => ({
+        ...row,
+        canCreateContainer: permissions?.canCreateContainer, canCreateVM: permissions?.canCreateVM,
+      }))
+      return Array.isArray(result) ? list : { ...result, list }
+    }
+    if (name === 'get_system_status') {
+      const data = await this.request('/' + area + '/dashboard', 'GET', undefined, signal)
+      // The controller can include full user profiles. Dashboard cards only
+      // need counts and the identifiers on the recent-users list.
+      if (data && typeof data === 'object') {
+        delete data.user
+        if (Array.isArray(data.recentUsers)) data.recentUsers = data.recentUsers.map(({ id, username, createdAt }) => ({ id, username, createdAt }))
+      }
+      return data
+    }
     if (name === 'health_check') return this.request('/admin/providers/' + positive(args.provider_id, 'provider_id') + '/health-check', 'POST', {}, signal, true)
     if (['start_instance', 'stop_instance', 'restart_instance', 'delete_instance'].includes(name)) {
       const action = name.split('_')[0], instance = id()
       if (action === 'delete' && args.confirm !== true) throw new VirtError('CONFIRM_REQUIRED', 'Confirm the exact instance before deleting it')
+      if (action === 'delete') await this.clearExecHosts(instance)
       if (this.admin) return this.request('/admin/instances/' + instance + (action === 'delete' ? '' : '/action'), action === 'delete' ? 'DELETE' : 'POST', action === 'delete' ? undefined : { action }, signal)
       return this.request('/user/instances/action', 'POST', { instanceId: instance, action }, signal)
     }
@@ -293,15 +407,26 @@ export class OneClickVirtService {
       const configuration = await this.request('/user/instance-config?provider_id=' + provider, 'GET', undefined, signal)
       const rows = Array.isArray(images) ? images : images?.list || []
       const specs = Object.fromEntries(['cpuSpecs', 'memorySpecs', 'diskSpecs', 'bandwidthSpecs'].map(key => [key, configuration?.[key] || []]))
-      return { images: rows.map(catalogImage), configuration: specs }
+      const capabilities = await this.optionalRead('/user/providers/' + provider + '/capabilities', signal)
+      const profiles = Array.isArray(capabilities?.guestProfiles) ? capabilities.guestProfiles : []
+      const full = !this.admin && capabilities?.[type === 'vm' ? 'availableVMSlots' : 'availableContainerSlots'] === 0
+      const disabled = Array.isArray(capabilities?.supportedTypes) && !capabilities.supportedTypes.includes(type)
+      const search = (args.search || '').trim().toLowerCase()
+      const available = full || disabled ? [] : rows.filter(image => image.isActive !== false && image.status !== 'inactive' &&
+        (!image.instanceType || image.instanceType === type) &&
+        (!search || [image.name, image.displayName, image.osType, image.architecture].join(' ').toLowerCase().includes(search)))
+      const start = (integer(args.page, 1, 100000) - 1) * integer(args.pageSize, 20, 100)
+      const selected = args.page || args.pageSize ? available.slice(start, start + integer(args.pageSize, 20, 100)) : available
+      return { images: selected.map(image => imageWithLimits(image, profiles)), total: available.length, configuration: specs }
     }
     if (name === 'tasks') {
       if (args.instance_id === undefined) return this.request('/' + area + '/tasks?' + query(), 'GET', undefined, signal)
       // Filter a bounded set for compatibility with user task lists and older
       // controllers that do not support filtering by instance ID.
       const instanceId = id(), list = []; let scanned = 0, total = 0
+      const status = args.status ? '&status=' + encodeURIComponent(args.status) : ''
       for (let page = 1; page <= 10; page++) {
-        const result = await this.request('/' + area + '/tasks?page=' + page + '&pageSize=100', 'GET', undefined, signal)
+        const result = await this.request('/' + area + '/tasks?page=' + page + '&pageSize=100' + status + (this.admin ? '&instanceId=' + instanceId : ''), 'GET', undefined, signal)
         const rows = Array.isArray(result) ? result : result?.list || []
         total = result?.total ?? rows.length; scanned += rows.length
         list.push(...rows.filter(row => (row.instanceId ?? row.instance_id) === instanceId))
@@ -318,5 +443,249 @@ export class OneClickVirtService {
     }
     throw new VirtError('UNKNOWN_OPERATION', 'Unknown OneClickVirt operation')
   }
-  dispose() { this.closed = true; ++this.revision; for (const controller of this.controllers) controller.abort(); this.session = null }
+  async console(instanceId, signal) {
+    await this.restore(signal)
+    const area = this.admin ? 'admin' : 'user'
+    const data = await this.request('/' + area + '/instances/' + positive(instanceId, 'instance_id') + '/console', 'GET', undefined, signal, false, { raw: true })
+    const capabilities = Array.isArray(data?.capabilities) ? data.capabilities.map(item => ({
+      protocol: typeof item?.protocol === 'string' ? item.protocol : 'unsupported',
+      available: item?.available === true,
+      repairable: item?.repairable === true,
+      reason: typeof item?.reason === 'string' ? item.reason.slice(0, 500) : '',
+      ...(typeof item?.webURL === 'string' ? { webURL: item.webURL } : {}),
+      ...(typeof item?.webExpiresAt === 'string' ? { webExpiresAt: item.webExpiresAt } : {}),
+    })) : []
+    return {
+      protocol: typeof data?.protocol === 'string' ? data.protocol : 'unsupported',
+      protocols: Array.isArray(data?.protocols) ? data.protocols.filter(value => typeof value === 'string') : [],
+      capabilities,
+      reason: typeof data?.reason === 'string' ? data.reason.slice(0, 500) : '',
+    }
+  }
+  async sshTarget(instance, signal) {
+    const area = this.admin ? 'admin' : 'user'
+    const detail = await this.request('/' + area + '/instances/' + instance, 'GET', undefined, signal, false, { raw: true })
+    if (detail?.id !== instance) throw new VirtError('INVALID_RESPONSE', 'The instance identity could not be verified')
+    if (detail.status !== 'running' || detail.isFrozen || detail.trafficOperationLocked) throw new VirtError('INSTANCE_NOT_RUNNING', 'Start or unlock the instance before connecting')
+    const str = value => typeof value === 'string' ? value.trim() : ''
+    const username = str(detail.username)
+    if (!username) throw new VirtError('SSH_USERNAME_MISSING', 'Configure an SSH login on the instance before connecting')
+    let host = str(detail.sshHost) || str(detail.publicIP) || str(detail.publicIPv6)
+    let port = Number(detail.sshPort ?? 22)
+    if (!host && !detail.networkType) throw new VirtError('SSH_ADDRESS_MISSING', 'No SSH address is available for this instance')
+    const shared = !detail.networkType || ['nat_ipv4', 'nat_ipv4_ipv6', 'no_port_mapping'].includes(detail.networkType)
+    if (detail.networkType === 'ipv6_only') host = str(detail.sshHost) || str(detail.publicIPv6) || str(detail.ipv6Address)
+    // PublicIP can be a provider fallback. Never send a guest password to
+    // a shared host until its live SSH forwarding record has been verified.
+    if (!str(detail.sshHost) && (shared || detail.hasSshMapping === true)) {
+      const ports = await this.call('list_ports', { instance_id: instance }, signal)
+      const mappings = ports.list.filter(row => (row.isSSH || row.isSsh) && row.status === 'active' &&
+        ['tcp', 'both'].includes(row.protocol) && (row.instanceId == null || row.instanceId === instance))
+      const matching = mappings.filter(row => row.hostPort === port)
+      const mapping = mappings.length === 1 ? mappings[0] : matching.length === 1 ? matching[0] : null
+      if (!mapping) throw new VirtError('SSH_MAPPING_MISSING', 'No unambiguous active TCP SSH mapping was found for this instance')
+      port = mapping.hostPort
+      host = mapping.mappingType === 'controller' ? new URL(this.session.baseUrl).hostname : str(ports.publicIP) || str(detail.publicIP)
+    }
+    host = host.replace(/^\[([a-fA-F\d:]+)\]$/, '$1')
+    if (!host) throw new VirtError('SSH_ADDRESS_MISSING', 'No SSH address is available for this instance')
+    if ((!isIP(host) && !/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$/i.test(host)) || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$/.test(username)) throw new VirtError('SSH_TARGET_INVALID', 'Check the instance SSH host and username')
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new VirtError('SSH_PORT_INVALID', 'Check the instance SSH port')
+    const key = createHash('sha256').update(this.session.baseUrl + '/' + this.session.user.id).digest('hex').slice(0, 10)
+    const machineId = 'ocv-' + key + '-' + instance
+    const name = 'OneClickVirt · ' + (str(detail.alias) || str(detail.name) || 'Instance').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 128) + ' · #' + instance
+    return { machineId, name, host, port, username, password: typeof detail.password === 'string' ? detail.password : '' }
+  }
+  async withRemote(instanceId, signal, work) {
+    const session = await this.restore(signal), revision = this.revision
+    if (!session) throw new VirtError('LOGIN_REQUIRED', 'Sign in before connecting', 401)
+    const instance = positive(instanceId, 'instance_id')
+    if (this.connecting.has(instance)) throw new VirtError('REMOTE_BUSY', 'A connection to this instance is already being prepared')
+    this.connecting.add(instance)
+    const check = async () => {
+      const changed = session.persistent && !matching(await this.store.read(), this.session)
+      if (signal?.aborted || changed || this.closed || this.pending || revision !== this.revision || session.id !== this.session?.id) throw new VirtError('SESSION_CHANGED', 'Session changed or connection cancelled')
+    }
+    try {
+      await check()
+      const target = await this.sshTarget(instance, signal)
+      await check()
+      return await work(target, check)
+    } finally { this.connecting.delete(instance) }
+  }
+  directory(remotePath) {
+    if (typeof remotePath !== 'string' || remotePath.length > 1024 || /[\u0000-\u001f\u007f]/.test(remotePath) || !/^(?:\/|[a-zA-Z]:[\\/])/.test(remotePath.trim())) throw new VirtError('INVALID_ARGUMENTS', 'Enter an existing absolute POSIX or Windows directory')
+    return remotePath.trim()
+  }
+  async prepareRemoteWorkspace(instanceId, remotePath, signal, usePassword = false) {
+    const remote = this.dshRemote
+    if (!remote) throw new VirtError('REMOTE_UNAVAILABLE', 'Install and enable dsh-remote to create a remote workspace')
+    remotePath = this.directory(remotePath)
+    return this.withRemote(instanceId, signal, async ({ machineId, name, host, port, username, password }, check) => {
+      const verify = async () => {
+        await check()
+        if (this.dshRemote !== remote) throw new VirtError('REMOTE_UNAVAILABLE', 'DSH Remote was unloaded')
+      }
+      const secure = machine => machine?.passwordSet === true && ['secret', 'windows', 'keychain'].includes(machine.credentialBackend)
+      let created = false
+      try {
+        const { machines } = await remote.listMachines()
+        if (!Array.isArray(machines)) throw new VirtError('REMOTE_INCOMPATIBLE', 'Cannot read DSH Remote machine records')
+        const existing = machines.find(machine => machine?.id === machineId)
+        await verify()
+        if (existing) {
+          if (existing.passwordSet && !secure(existing)) throw new VirtError('REMOTE_CREDENTIALS_INSECURE', 'Check secure storage for the existing DSH Remote entry')
+          if (existing.host !== host || Number(existing.port) !== port || existing.username !== username || existing.useSshConfig || existing.proxy?.host || existing.hostKeyMode === 'off' || (secure(existing) && existing.hostKeyMode !== 'verify') || (!secure(existing) && !existing.useAgent && !existing.privateKeyPath)) throw new VirtError('REMOTE_TARGET_CHANGED', 'Check the existing DSH Remote machine, endpoint and login before retrying')
+        } else {
+          if (usePassword && (!password || password === '[redacted]')) throw new VirtError('SSH_PASSWORD_MISSING', 'This instance did not provide an SSH password. Use an SSH agent instead.')
+          const savePassword = usePassword
+          // dsh-remote writes a Host block keyed by address. Never replace
+          // a different guest's NAT mapping, or send passwords on first use.
+          if (machines.some(item => item?.host === host && (Number(item.port) !== port || item.username !== username))) throw new VirtError('REMOTE_TARGET_CHANGED', 'Another DSH Remote machine uses this SSH address. Use native DSH instead.')
+          const patch = { id: machineId, name, host, port, username, hostKeyMode: savePassword ? 'verify' : 'accept-new', ...(savePassword ? { password, encryptPassword: true } : { useAgent: true }) }
+          const saved = await remote.upsertMachine(patch)
+          created = saved?.machine?.id === machineId
+          if (!created) throw new VirtError('REMOTE_MACHINE_SAVE_FAILED', 'DSH Remote did not confirm the saved machine')
+          if (saved.warnings?.some(value => /ssh[/\\]config/i.test(value))) throw new VirtError('REMOTE_TARGET_CHANGED', 'Check the existing SSH configuration before continuing')
+          if (savePassword && (!secure(saved.machine) || saved.warnings?.some(value => /secret-store-(?:refused|failed)/i.test(value)))) {
+            throw new VirtError('REMOTE_CREDENTIAL_STORE_FAILED', 'Enable OS secure credential storage or use SSH agent authentication')
+          }
+          if (savePassword && saved.machine.hostKeyMode !== 'verify') throw new VirtError('REMOTE_HOSTKEY', 'Verify SSH host keys before sending an instance password')
+          await verify()
+        }
+        const result = await remote.pickRemoteWorkspace({ machineId, remotePath: remotePath.trim(), registerWorkspace: true })
+        await verify()
+        if (!result || result.machineId && result.machineId !== machineId) throw new VirtError('REMOTE_WORKSPACE_FAILED', 'DSH Remote did not confirm this machine')
+        let workspace = result.workspace
+        if (!workspace?.id && result.localMirror && this.resolveWorkspace) {
+          try { workspace = await this.resolveWorkspace(result.localMirror) } catch {}
+          await verify()
+        }
+        const title = String(workspace?.title || result.title || name)
+        return redact({
+          mode: 'remote', instanceId, machineId, machineName: name, remotePath: result.remotePath || remotePath.trim(), title,
+          workspace: workspace?.id ? { id: String(workspace.id), title } : null,
+          workspaceRegistered: Boolean(workspace?.id), currentMachineChanged: false, currentChatChanged: false,
+        }, [password, this.session.token])
+      } catch (error) {
+        if (created) {
+          try { await remote.removeMachine(machineId) }
+          catch { throw new VirtError('REMOTE_CLEANUP_FAILED', 'Check DSH Remote and remove the newly created machine ' + machineId) }
+        }
+        if (error instanceof VirtError) throw error
+        const hints = {
+          AUTH: 'SSH authentication failed. Check the key or stored password in DSH Remote.',
+          CREDENTIALS: 'Unlock the credential store or use SSH agent authentication.',
+          HOSTKEY: 'Verify the host fingerprint in DSH Remote before reconnecting.',
+          NETWORK: 'Check SSH access from this DSH host and the mapped port.',
+          TIMEOUT: 'SSH timed out. Check the firewall and mapped port.',
+          NOT_A_DIRECTORY: 'Choose an existing directory readable by the SSH user.',
+          SFTP: 'Check that the guest permits SFTP and directory access.',
+        }
+        const code = Object.hasOwn(hints, error?.code) ? error.code : null
+        throw new VirtError(code ? 'REMOTE_' + code : 'REMOTE_WORKSPACE_FAILED', hints[code] || 'Check SSH access and the remote directory in DSH Remote', 502)
+      }
+    })
+  }
+  async ensureExecHost(instanceId, target, adapter, check) {
+    const { machineId, name, host, username, port } = target
+    const key = [host, username, port].join('/')
+    const existing = this.execRegistrations.get(instanceId)
+    if (existing && existing.key !== key) throw new VirtError('REMOTE_TARGET_CHANGED', 'Unregister the old execution host before registering a changed SSH target')
+    if (existing) return existing
+    const close = await adapter.register({ machineId, name, host, username, port })
+    try {
+      await check()
+      if (this.execAdapter !== adapter) throw new VirtError('EXEC_UNAVAILABLE', 'The execution host provider was unloaded')
+      const registration = { key, close }
+      this.execRegistrations.set(instanceId, registration)
+      return registration
+    } catch (error) { await close(); throw error }
+  }
+  async registerExecHost(instanceId, signal) {
+    const adapter = this.execAdapter
+    if (!adapter) throw new VirtError('EXEC_UNAVAILABLE', 'Enable the DSH Execution Host bundle for native OpenSSH')
+    return this.withRemote(instanceId, signal, async (target, check) => {
+      await this.ensureExecHost(instanceId, target, adapter, check)
+      return { instanceId, handle: target.machineId, name: target.name, registered: true, connected: false, currentChatChanged: false }
+    })
+  }
+  async prepareNativeWorkspace(instanceId, remotePath, signal, panel) {
+    const adapter = this.execAdapter, native = this.nativeWorkspace
+    if (!this.nativeAvailable) throw new VirtError('EXEC_UNAVAILABLE', 'Enable the DSH Execution Host bundle and workspace registry')
+    const directory = this.directory(remotePath)
+    const timeout = AbortSignal.timeout(120000)
+    const active = signal ? AbortSignal.any([signal, timeout]) : timeout
+    return this.withRemote(instanceId, active, async (target, check) => {
+      const { machineId, name, host, port, username } = target
+      const prior = this.execRegistrations.get(instanceId)
+      const registration = await this.ensureExecHost(instanceId, target, adapter, check)
+      const verify = async () => {
+        await check()
+        if (this.nativeWorkspace !== native || this.execAdapter !== adapter || this.execRegistrations.get(instanceId) !== registration) throw new VirtError('EXEC_UNAVAILABLE', 'The execution host was disconnected')
+      }
+      const pending = this.trustChallenges.get(instanceId)
+      this.trustChallenges.delete(instanceId)
+      let question, completed = false
+      try {
+        const capabilities = await adapter.connect(machineId, active, async input => {
+          await verify()
+          if (input.hostname !== host || Number(input.port) !== port || !input.keys?.length) return false
+          const keys = input.keys.map(({ type, fingerprint }) => ({ type, fingerprint }))
+          if (keys.some(key => !key.type || !key.fingerprint)) return false
+          const identity = JSON.stringify([machineId, username, host, port, directory, keys])
+          if (pending && panel?.challenge === pending.id && pending.expires > Date.now() && pending.identity === identity) return true
+          if (panel) {
+            const id = randomUUID()
+            this.trustChallenges.set(instanceId, { id, expires: Date.now() + 120000, identity })
+            question = { instanceId, host, port, username, keys, challenge: id, workspaceRegistered: false }
+          }
+          return false
+        })
+        await verify()
+        if (question) return question
+        const location = await native.locate(machineId, directory, active)
+        await verify()
+        if (!location?.path) throw new VirtError('REMOTE_NOT_A_DIRECTORY', 'Check the SSH directory')
+        const workspace = await native.register(location.path, name + ' · ' + directory)
+        await verify()
+        if (!workspace?.id) throw new VirtError('NATIVE_WORKSPACE_FAILED', 'DSH did not register this remote directory')
+        completed = true
+        return { mode: 'native', instanceId, machineId, title: redact(workspace.title || name, [target.password, this.session.token]), remotePath: directory,
+          enforcement: capabilities?.sandbox?.enforcement || 'unknown', workspaceRegistered: true,
+          workspace: { id: String(workspace.id) }, currentMachineChanged: false, currentChatChanged: false }
+      } catch (error) {
+        if (error instanceof VirtError) throw error
+        if (active.aborted) throw new VirtError('REMOTE_TIMEOUT', 'The remote workspace request timed out or was cancelled')
+        await verify()
+        if (question) return question
+        if (error.code === 'EXEC_HOST_SSH_HOST_KEY_UNTRUSTED') throw new VirtError('REMOTE_HOSTKEY', 'Verify the SSH fingerprint from the instance panel before connecting')
+        if (error.code === 'execHostOption/not-a-directory') throw new VirtError('REMOTE_NOT_A_DIRECTORY', 'Choose an existing directory on the instance')
+        if (/permission denied|authentication failed/i.test(error.message)) throw new VirtError('REMOTE_AUTH', 'Verify the local SSH key or SSH agent')
+        if (/host key verification|host identification has changed/i.test(error.message)) throw new VirtError('REMOTE_HOSTKEY', 'The SSH host key has changed. Verify it on the instance')
+        if (/^EXEC_HOST_SSH_(?:NODE|BOOTSTRAP|DAEMON|DEPENDENCY)/.test(error.code)) throw new VirtError('EXEC_BOOTSTRAP_FAILED', 'DSH could not prepare the runtime. Check Node.js, disk space and network on the guest')
+        throw new VirtError('NATIVE_WORKSPACE_FAILED', 'Check SSH connectivity, local keys, remote directory and the DSH execution host runtime')
+      } finally {
+        if (!prior && !completed && this.execRegistrations.get(instanceId) === registration) {
+          this.execRegistrations.delete(instanceId)
+          await registration.close()
+        }
+      }
+    })
+  }
+  async clearExecHosts(instance) {
+    if (instance == null) this.trustChallenges.clear()
+    else this.trustChallenges.delete(instance)
+    for (const [id, registration] of this.execRegistrations) {
+      if (instance != null && id !== instance) continue
+      this.execRegistrations.delete(id)
+      await registration.close()
+    }
+  }
+  dispose() {
+    this.closed = true; ++this.revision
+    for (const controller of this.controllers) controller.abort()
+    this.session = null
+    return this.clearExecHosts()
+  }
 }

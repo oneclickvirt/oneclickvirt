@@ -334,7 +334,15 @@ The command above installs into the Web profile. To install from the public repo
 
 Before signing in, use **Sign in** to connect to the controller, **Plugin settings** to toggle the sidebar entry and check the plugin version, or **About this project** to find installation guides and repository links.
 
-Open **OneClickVirt** in the sidebar and sign in to an existing deployment. Administrators and users can manage instances within their existing permissions, select node images and resource specifications, edit display aliases, and inspect tasks and monitoring. Switching DSH pages preserves this page. Remembered password sign-in creates a device API token; signing out clears it and revokes that device token. Existing API tokens keep their own expiry and are not revoked on sign-out. Passwords are never saved.
+Open **OneClickVirt** in the sidebar and sign in to your deployment. With remembered password sign-in, the plugin creates a device token and revokes it when you sign out. If you supply an existing API token, signing out only clears the local record. The plugin never saves your controller password.
+
+- **Overview** shows the resources and quotas your account can see. **Nodes** lists supported instance types. Administrators can check health and monitoring.
+- **Create instance** loads compatible images and specifications. Apply image minimums when needed, review the configuration and check **Tasks** for the final result.
+- **Instances** provides power controls, aliases, ports, snapshots, metrics, diagnostics and an embedded viewer when available. Chat tools can also query and manage resources. Expand the tool result to open the corresponding page.
+
+**Remote workspaces** require SSH access to a running instance. Enable **Execution Host** in a compatible DSH profile, then open **Instances → Details → Create native DSH workspace**. Use a key or SSH agent and an existing absolute directory. Check the SSH fingerprint against the guest console before trusting the host. DSH may install a runtime on the guest. Open the registered workspace and start a new chat. Check the reported isolation support and the session access mode before running commands.
+
+After confirmation, `oneclickvirt_prepare_remote_workspace` prepares a workspace without switching the current chat. The optional `dsh-remote` extension creates a local mirror and manages an entry in `~/.ssh/config`. Keep passwords, API tokens and console tickets out of chat.
 
 The same native tools work in CLI/CI with `ONE_CLICK_VIRT_API_URL` and `ONE_CLICK_VIRT_API_TOKEN`; no Web UI or MCP binary is required. macOS, Windows and Linux use the same plugin. Installation does not change the running controller, database or hypervisor. See the [full guide](https://www.spiritlhl.net/en/guide/oneclickvirt/oneclickvirt_advanced_install.html#deepseek-harness-plugin) for installation, updates and credential storage.
 

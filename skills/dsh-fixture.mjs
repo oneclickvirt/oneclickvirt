@@ -2,7 +2,8 @@
 import http from 'node:http'
 import { once } from 'node:events'
 export async function fixture() {
-  const state = { requests: [], tokens: new Map([['test-admin-token', 'admin'], ['test-user-token', 'user']]), nextToken: 0, instances: [{ id: 7, name: 'host-original', alias: 'Web VM', status: 'running', cpu: 2, memory: 1024, providerName: 'Lab', canStart: true, canStop: true, canRestart: true, canDelete: true }], successCode: 200, failing: false, custom: null }
+  const state = { requests: [], tokens: new Map([['test-admin-token', 'admin'], ['test-user-token', 'user']]), nextToken: 0, nextSnapshotTask: 2, snapshotTask: null, instances: [{ id: 7, name: 'host-original', alias: 'Web VM', status: 'running', cpu: 2, memory: 1024, providerName: 'Lab', canStart: true, canStop: true, canRestart: true, canDelete: true }], detail: null, successCode: 200, failing: false, custom: null }
+  const task = { id: 2, taskType: 'create', instanceId: 7, instanceName: 'host-original', canCancel: true, progress: 60, status: 'running', remainingTime: 184, statusMessage: 'step.installerStarted', taskData: '{"password":"hidden"}', progressLogs: JSON.stringify([{ t: '12:00:00', p: 10, m: 'Preparing disk', command: 'private command', output: 'private output' }, { t: '12:00:09', p: 60, m: 'step.installerStarted' }]) }
   const server = http.createServer(async (req, res) => {
     try {
       const input = []; for await (const data of req) input.push(data)
@@ -22,11 +23,14 @@ export async function fixture() {
       if (/^\/user\/api-tokens\/\d+$/.test(route) && req.method === 'DELETE') { state.tokens.delete('device-token-' + route.split('/').at(-1)); return send({}) }
       if (/^\/(admin|user)\/instances$/.test(route) && req.method === 'GET') return send({ list: state.instances.filter(row => !url.searchParams.get('name') || row.name.includes(url.searchParams.get('name'))), total: state.instances.length })
       if (/^\/(admin|user)\/instances$/.test(route) && req.method === 'POST') return send({ taskId: 'create-task', status: 'pending' })
-      if (/^\/(admin|user)\/instances\/7$/.test(route) && req.method === 'GET') return send({ ...state.instances[0], password: 'guest-password', sshKey: 'private-key', nested: { api_token: 'secret' } })
+      if (/^\/(admin|user)\/instances\/7$/.test(route) && req.method === 'GET') return send(state.detail || { ...state.instances[0], publicIP: '203.0.113.7', networkType: 'nat_ipv4', hasSshMapping: true, sshPort: 22007, disk: 20480, username: 'ocv', osType: 'debian', password: 'guest-password', sshKey: 'private-key', nested: { api_token: 'secret' } })
+      if (/^\/(admin|user)\/instances\/7\/console$/.test(route) && req.method === 'GET') return send({ protocol: 'web', protocols: ['web', 'vnc'], capabilities: [{ protocol: 'web', available: true, repairable: false, webURL: '/api/v1/' + route.split('/')[1] + '/instances/7/console/web/test-ticket/', webExpiresAt: '2026-12-31T12:00:00Z' }, { protocol: 'vnc', available: true, repairable: false }] })
       if (/^\/(admin|user)\/instances\/7\/alias$/.test(route)) { state.instances[0].alias = body.alias; return send({ alias: body.alias }) }
       if (/^\/admin\/instances\/7$/.test(route) && req.method === 'DELETE') return send({ taskId: 'delete-task' })
       if (/^\/admin\/instances\/7\/action$/.test(route) || route === '/user/instances/action') return send({ taskId: 'power-task' })
-      if (route === '/admin/providers' || route === '/user/providers/available') return send({ list: [{ id: 3, name: 'Lab', type: 'incus', status: 'active', sshPassword: 'provider-password' }, { id: 4, name: 'Mobile', type: 'docker', architecture: 'arm64', status: 'active' }], total: 2 })
+      if (route === '/admin/providers' || route === '/user/providers/available') return send({ list: [{ id: 3, name: 'Lab', type: 'incus', status: 'active', architecture: 'amd64', ...(role === 'admin' ? { container_enabled: true, vm_enabled: true, nodeMemoryTotal: 16384, nodeDiskTotal: 102400, availableCpuCores: 6, availableMemory: 12288, currentContainerCount: 2 } : { containerEnabled: true, vmEnabled: true }), sshPassword: 'provider-password' }, { id: 4, name: 'Mobile', type: 'docker', architecture: 'arm64', status: 'active', allowedNetworkTypes: ['nat_ipv4'], ...(role === 'admin' ? { container_enabled: true, vm_enabled: false } : { containerEnabled: true, vmEnabled: false }) }], total: 2 })
+      if (route === '/user/instance-type-permissions') return send({ canCreateContainer: true, canCreateVM: true })
+      if (route.endsWith('/capabilities')) return send({ supportedTypes: route.includes('/4/') ? ['container'] : ['container', 'vm'], guestProfiles: [] })
       if (route === '/admin/system-images' && req.method === 'GET') {
         if (url.searchParams.get('search') !== 'test&more' || url.searchParams.get('providerType') !== 'proxmox' || url.searchParams.get('osType') !== 'centos' || url.searchParams.get('architecture') !== 'amd64') return send(null, 400)
         return send({ total: 1, list: [{ id: 10, name: 'centos-20170504', status: 'inactive', imageImportTimeoutSeconds: 1800, instanceInitTimeoutSeconds: 360, guestBootTimeoutSeconds: 900, bootWarning: 'requires_cgroup_v1', url: 'signed-secret', description: 'admin-only' }] })
@@ -42,13 +46,34 @@ export async function fixture() {
         return send(images)
       }
       if (route === '/user/instance-config') return send({
-        cpuSpecs: [{ id: 'cpu-1', name: '1 CPU' }],
+        cpuSpecs: [{ id: 'cpu-1', cores: 1, name: '1 CPU' }],
         memorySpecs: [{ id: 'memory-1', sizeMB: 4096, name: '4 GB' }, { id: 'memory-8gb', sizeMB: 8192, name: '8 GB' }],
         diskSpecs: [{ id: 'disk-1', sizeMB: 20480, name: '20 GB' }, { id: 'disk-40gb', sizeMB: 40960, name: '40 GB' }],
         bandwidthSpecs: [{ id: 'bandwidth-1', name: '1 Mbps' }],
       })
-      if (/^\/(admin|user)\/tasks$/.test(route)) return send({ list: [{ id: 1, instanceId: 99, errorMessage: 'unrelated' }, { id: 2, instanceId: 7, progress: 60, status: 'running', statusMessage: 'step.installerStarted', taskData: '{"password":"hidden"}' }], total: 2 })
-      if (route.endsWith('/health-check') || route.endsWith('/monitoring/resources') || route.endsWith('/dashboard') || route === '/health' || route === '/config') return send({ healthy: true, cpuUsage: 12, nested: { token: 'hidden', value: 2 } })
+      if (route.endsWith('/dashboard')) return send(role === 'admin' ? {
+        statistics: { totalUsers: 10, totalProviders: 2, totalInstances: 1, runningInstances: 1, totalContainers: 0, totalVMs: 1, activeProviders: 2, activeUsers: 8 },
+        resourceUsage: { totalCpuCores: 8, usedCpuCores: 2, totalMemoryMB: 16384, usedMemoryMB: 1024, totalDiskMB: 102400, usedDiskMB: 20480 },
+        systemStatus: { cpuUsage: 12.56, memoryUsage: 25, diskUsage: 17, uptime: '23m58.160018834s' },
+        recentInstances: state.instances, recentUsers: [{ id: 2, username: 'user', createdAt: '2026-12-30T12:00:00Z' }],
+      } : {
+        user: { id: 2, username: 'user' }, usedQuota: 1, totalQuota: 3,
+        instances: { total: 1, running: 1, stopped: 0, containers: 0, vms: 1 }, recentInstances: state.instances,
+        resourceUsage: { cpu: 2, maxCpu: 4, memory: 1024, maxMemory: 8192, disk: 20480, maxDisk: 51200, maxSnapshots: 3, usedSnapshots: 1, remainingSnapshots: 2 },
+      })
+      if (route === '/admin/instances/7/port-mappings') return send([{ id: 1, instanceId: 7, hostPort: 22007, guestPort: 22, protocol: 'tcp', isSsh: true, status: 'active' }])
+      if (route === '/user/instances/7/ports') return send({ list: [{ id: 1, hostPort: 22007, guestPort: 22, protocol: 'tcp', isSSH: true, status: 'active' }], publicIP: '203.0.113.7', total: 1 })
+      if (route.endsWith('/instances/7/snapshots') && req.method === 'POST') { state.snapshotTask = { id: ++state.nextSnapshotTask, status: 'pending', taskType: 'snapshot_create', instanceId: 7, instanceName: 'host-original', canCancel: true, progress: 0 }; return send({ task: state.snapshotTask }) }
+      if (route.endsWith('/instances/7/snapshots') && req.method === 'GET') return send({ list: [{ id: 12, name: 'baseline', status: 'ready', sizeBytes: 1073741824, createdAt: '2026-12-26T11:30:00Z' }, ...(state.snapshotTask ? [{ id: 13, name: 'before-upgrade', status: 'ready', sizeBytes: 2147483648, createdAt: '2026-12-31T12:00:00Z' }] : [])], total: state.snapshotTask ? 2 : 1 })
+      if (route === '/admin/tasks/2') return send(task)
+      if (route === '/admin/tasks/3' && state.snapshotTask) return send(state.snapshotTask)
+      if (route.endsWith('/tasks/2/cancel') && req.method === 'POST') { task.canCancel = false; task.status = 'cancelling'; return send(null) }
+      if (route.endsWith('/tasks')) {
+        const list = [{ id: 1, instanceId: 99, taskType: 'restart', status: 'failed', errorMessage: 'unrelated' }, ...(state.snapshotTask ? [state.snapshotTask] : []), { ...task, ...(role === 'admin' ? { progressLogs: undefined } : {}) }]
+          .filter(row => !url.searchParams.get('status') || row.status === url.searchParams.get('status'))
+        return send({ list, total: list.length })
+      }
+      if (route.endsWith('/health-check') || route.endsWith('/monitoring/resources') || route === '/health' || route === '/config') return send({ healthy: true, cpuUsage: 12, nested: { token: 'hidden', value: 2 } })
       send(null, 404, 'unimplemented fixture route ' + route)
     } catch { if (!res.headersSent) res.writeHead(500); res.end('{}') }
   })
