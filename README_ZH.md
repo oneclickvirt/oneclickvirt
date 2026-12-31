@@ -498,98 +498,36 @@ go run main.go
 ## 演示截图
 
 <details>
-<summary>展开平台页面截图</summary>
+<summary>Linux</summary>
 
-| 页面 | 截图 |
-| --- | --- |
-| 未登录首页 | ![未登录首页](./.back/1.png) |
-| 赞助方 | ![赞助方](./.back/2.png) |
-| 移动端首页 | ![移动端首页](./.back/3.png) |
-| 管理员仪表盘 | ![管理员仪表盘](./.back/4.png) |
-| 节点管理 | ![节点管理](./.back/5.png) |
-| 用户仪表盘 | ![用户仪表盘](./.back/6.png) |
-| 用户实例 | ![用户实例](./.back/7.png) |
-
-</details>
-
-<details>
-<summary>展开系统示例与实测范围</summary>
-
-以下是浏览器中可见的测试阶段截图。看到安装器或恢复界面不代表系统已经安装完成。
-
-可从仪表盘进入实例控制台，具体入口按 Provider 与客体类型提供。图形系统在支持时使用 VNC/noVNC 或 SPICE。Android 和 iDroid 使用内嵌网页控制台。受支持的纯命令行 Linux 客体可使用 WebSSH。
-
-<details>
-<summary>Linux · Debian 12 WebSSH</summary>
-
-打开实例详情中的 **WebSSH**，即可在浏览器终端里运行命令。示例展示了 Debian 版本、处理器架构、磁盘占用和运行时间。
-
-![Debian 12 实例的 WebSSH 会话](./.back/system-demos/debian-webssh.webp)
+![Linux](./.back/system-demos/debian-webssh.webp)
 
 </details>
 
 <details>
 <summary>Windows</summary>
 
-在**网页控制台**里可以跟踪安装进度。下图分别展示安装器复制文件，以及 Windows 10 企业版 LTSC 评估版重启后使用本地账户登录的桌面。客体通过 NAT 获取了地址和网关，访问微软网站返回 HTTP 200。
-
-![Windows 安装器文件复制阶段](./.back/system-demos/windows-installer.webp)
-
-![在面板中打开 Windows 10 LTSC 评估版桌面](./.back/system-demos/windows-desktop.webp)
+![Windows](./.back/system-demos/windows-desktop.webp)
 
 </details>
 
 <details>
 <summary>macOS</summary>
 
-Sonoma 已进入恢复环境和安装器选盘界面，尚未验证安装完成或正常进入桌面。
+![macOS](./.back/system-demos/macos-sonoma-recovery-zh.webp)
 
-![macOS Sonoma 恢复环境](./.back/system-demos/macos-sonoma-recovery.webp)
+</details>
 
-![macOS Sonoma 安装器目标磁盘选择](./.back/system-demos/macos-target-volume.webp)
+<details>
+<summary>iOS</summary>
+
+![iOS](./.back/system-demos/idroid-panel.webp)
 
 </details>
 
 <details>
 <summary>Android</summary>
 
-打开**网页控制台**即可操作 ReDroid。在具备 ashmem 兼容能力的 AMD64 宿主上，ReDroid 16.0.0 普通版已通过浏览器打开应用列表、进入设置并返回主屏。在支持 binderfs 和 ashmem 的 Ubuntu 22.04 上，主控为 `16.0.0_64only-latest` 自动启动了内置投屏服务。用 Firefox 打开设置并返回主屏后，重启容器，画面和桌面检查再次通过。部分环境曾出现启动器或系统界面无响应，请等待主控完成就绪检查。
-
-![ReDroid 客体主屏幕](./.back/system-demos/redroid-home.webp)
-
-![ReDroid 内嵌网页控制台](./.back/system-demos/redroid-web-console.png)
-
-下图展示 Android-x86 的 ISO 启动菜单。在嵌套虚拟化的 Proxmox VE 节点上，Android-x86 9.0-r2 经确认安装后从系统盘进入了设置向导。在托管 IPv4 NAT 下，VESA 安装模式无需 DHCP 即可使用预留地址。移除两张光盘后冷启动，地址保持不变，域名解析正常。首启时部分系统服务曾无响应，验证止于向导。
-
-BlissOS 16.9.7 FOSS 旧系统盘缺少 EFI 引导，使用兼容光盘的恢复入口启动后，手动处理系统界面无响应并选择 Launcher3，随后成功打开日历并返回桌面。另用空盘分别验证了标准安装和 A/B 双槽安装，两者均可移除光盘后从系统盘引导。
-
-![Android-x86 9.0-r2 ISO 启动菜单](./.back/system-demos/android-x86-install-menu.webp)
-
-Android Emulator 的 Play Store 12 测试进入了应用列表和设置页面。冷启动时测试人员曾在系统无响应提示中选择“等待”，因此这不能证明冷启动可以完全无人值守完成。
-
-![Android Emulator 应用列表](./.back/system-demos/android-emulator-app-list.webp)
-
-![Android Emulator 设置页面](./.back/system-demos/android-emulator-settings.webp)
-
-</details>
-
-<details>
-<summary>iOS / iDroid</summary>
-
-在 ARM64 节点上运行 iDroid v0.13.0。打开实例的**网页控制台**，点击 **Settings**，再用 **Home Swipe** 回到主屏幕。最近一次 ARM64 核验使用 iDroid v0.14.1，并确认重启后浏览器查看器仍正常。
-
-![面板中的 iDroid 主屏幕](./.back/system-demos/idroid-panel.webp)
-
-![从面板打开 iDroid 设置](./.back/system-demos/idroid-settings.webp)
-
-以下是查看器的局部画面。
-
-![iDroid 浏览器查看器中的主屏幕](./.back/system-demos/idroid-home.webp)
-
-![iDroid 网页控制台](./.back/system-demos/idroid-web-console.jpg)
-
-![iDroid v0.14.1 重启后的网页控制台](./.back/system-demos/idroid-web-console-v0.14.1.webp)
-
-</details>
+![Android](./.back/system-demos/redroid-panel-zh.webp)
 
 </details>

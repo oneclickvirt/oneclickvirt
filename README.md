@@ -499,98 +499,36 @@ Thanks to the following groups and individuals for sponsoring OneClickVirt:
 ## Demo Screenshots
 
 <details>
-<summary>Expand the platform screenshots</summary>
+<summary>Linux</summary>
 
-| Page | Screenshot |
-| --- | --- |
-| Public homepage | ![Public homepage](./.back/1.png) |
-| Sponsors | ![Sponsor section](./.back/2.png) |
-| Mobile homepage | ![Mobile homepage](./.back/3.png) |
-| Admin dashboard | ![Admin dashboard](./.back/4.png) |
-| Provider management | ![Provider management](./.back/5.png) |
-| User dashboard | ![User dashboard](./.back/6.png) |
-| User instances | ![User instances](./.back/7.png) |
-
-</details>
-
-<details>
-<summary>Expand the guest-system examples and test scope</summary>
-
-These browser-visible screenshots document specific test stages. An installer or recovery screen does not mean that installation completed.
-
-Open an instance from the dashboard and use the console exposed for its guest and provider. Graphical guests use VNC/noVNC or SPICE where available. Android and iDroid use their embedded Web Consoles. Supported command-line Linux guests can be reached with WebSSH.
-
-<details>
-<summary>Linux · Debian 12 WebSSH</summary>
-
-Open **WebSSH** in the instance details to run commands in the browser. This session shows the Debian release, CPU architecture, disk usage and uptime.
-
-![Debian 12 WebSSH session](./.back/system-demos/debian-webssh.webp)
+![Linux](./.back/system-demos/debian-webssh-en.webp)
 
 </details>
 
 <details>
 <summary>Windows</summary>
 
-Follow Setup in **Web Console**. The first image shows file copying. The second shows the Windows 10 Enterprise LTSC evaluation desktop after a reboot and local sign-in. The guest received a NAT address and gateway and reached Microsoft over HTTPS with an HTTP 200 response.
-
-![Windows Setup copying files](./.back/system-demos/windows-installer.webp)
-
-![Windows 10 LTSC evaluation desktop in Web Console](./.back/system-demos/windows-desktop.webp)
+![Windows](./.back/system-demos/windows-desktop-en.webp)
 
 </details>
 
 <details>
 <summary>macOS</summary>
 
-Sonoma reached Recovery and the installer disk-selection screen. Installation and a normal desktop were not verified.
+![macOS](./.back/system-demos/macos-sonoma-recovery-en.webp)
 
-![macOS Sonoma Recovery](./.back/system-demos/macos-sonoma-recovery.webp)
+</details>
 
-![macOS Sonoma installer disk selection](./.back/system-demos/macos-target-volume.webp)
+<details>
+<summary>iOS</summary>
+
+![iOS](./.back/system-demos/idroid-panel-en.webp)
 
 </details>
 
 <details>
 <summary>Android</summary>
 
-Open **Web Console** to control ReDroid. On an AMD64 host with ashmem compatibility, ReDroid 16.0.0 opened the app list and Settings and returned Home through the browser. On Ubuntu 22.04 with binderfs and ashmem, the controller started the built-in viewer for `16.0.0_64only-latest` without a manual connection. In Firefox, we opened Settings and returned Home. The display and launcher checks passed again after a container restart. If the launcher or System UI stalls during startup, wait for the readiness checks to finish.
-
-![ReDroid guest home screen](./.back/system-demos/redroid-home.webp)
-
-![ReDroid embedded Web Console](./.back/system-demos/redroid-web-console.png)
-
-The screenshot below shows the Android-x86 ISO menu. On nested Proxmox VE, Android-x86 9.0-r2 reached the setup wizard after a confirmed disk installation. With managed IPv4 NAT, the VESA installer applied the reserved address without DHCP. After both CDs were removed, a cold boot preserved the address and DNS worked. Some system services stalled on first boot. This check stopped at the wizard.
-
-For BlissOS 16.9.7 FOSS, the recovery entry on the prepared DVD started an installed system with a missing EFI loader. After handling a System UI stall and selecting Launcher3 manually, we opened Calendar and returned Home. A separate installation test verified disk boot without the DVD for both standard and A/B installations.
-
-![Android-x86 9.0-r2 ISO boot menu](./.back/system-demos/android-x86-install-menu.webp)
-
-Android Emulator reached the app list and Settings in a Play Store 12 test. A person selected “Wait” on a system-not-responding prompt during cold boot, so this is not evidence of unattended cold-start success.
-
-![Android Emulator app list](./.back/system-demos/android-emulator-app-list.webp)
-
-![Android Emulator Settings](./.back/system-demos/android-emulator-settings.webp)
-
-</details>
-
-<details>
-<summary>iOS / iDroid</summary>
-
-This ARM64 instance runs iDroid v0.13.0. Open **Web Console**, select **Settings**, then use **Home Swipe** to return to the home screen. The latest recorded ARM64 check used iDroid v0.14.1 and confirmed the browser viewer after restart.
-
-![iDroid home screen in the panel](./.back/system-demos/idroid-panel.webp)
-
-![iDroid Settings in the panel](./.back/system-demos/idroid-settings.webp)
-
-The images below show the viewer in detail.
-
-![iDroid home screen in the browser viewer](./.back/system-demos/idroid-home.webp)
-
-![iDroid Web Console](./.back/system-demos/idroid-web-console.jpg)
-
-![iDroid v0.14.1 Web Console after restart](./.back/system-demos/idroid-web-console-v0.14.1.webp)
-
-</details>
+![Android](./.back/system-demos/redroid-panel-en.webp)
 
 </details>
