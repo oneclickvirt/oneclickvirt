@@ -213,9 +213,6 @@ func androidWindowReady(output string, requireLauncher bool) bool {
 		!strings.Contains(focus, "application error")
 }
 
-// iDroid only increments frames when the display changes. Its Web Panel
-// already uses Pillow. Decode the current JPEG in the container so a static
-// desktop works and neither screenshots nor firmware cross the SSH channel.
 // Only a failed, interrupted fetch is resumable. Reuse the original
 // container ID, never a potentially recycled name or an old log entry.
 func firmwareResumeCommand(cli, id string) string {
@@ -231,6 +228,9 @@ printf '%%s\n' "$log" | grep -Eiq 'timed? out|IncompleteRead|connection (reset|a
 echo resumed`, shellSingleQuote(id), cli, cli, cli)
 }
 
+// The panel counts the boot logo as a frame, but only increments the counter
+// when pixels change. Inspect each JPEG inside the container with the panel's
+// Pillow dependency, so a still desktop works without exporting screenshots.
 var idroidConsole = runtimeConsoleProbe{
 	label: "iDroid Web Console",
 	script: `python3 -c '
@@ -253,6 +253,17 @@ if not (s["connected"] and s["power"] and s["width"] > 0 and s["height"] > 0 and
     raise SystemExit(1)
 with Image.open(io.BytesIO(get("frame.jpg", 8*1024*1024)), formats=["JPEG"]) as frame:
     frame.load()
+    # On the boot screen only the central logo is lit. Ignore near-black
+    # JPEG noise. Even a dark home screen has a status bar or dock.
+    gray = frame.convert("L")
+    width, height = gray.size
+    lit = gray.point(lambda v: 255 if v > 24 else 0).getbbox()
+    low, high = gray.getextrema()
+    if not lit or low == high:
+        raise SystemExit("waiting for guest display content")
+    left, top, right, bottom = lit
+    if left >= width//3 and right <= width*2//3 and top >= height//3 and bottom <= height*2//3:
+        raise SystemExit("waiting for guest to leave boot logo")
 print("viewer-ready")
 '`,
 	ready: viewerReady,

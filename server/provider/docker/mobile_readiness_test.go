@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/jpeg"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -32,6 +36,53 @@ type consoleSequence struct {
 	firmwareStarts int
 	firmwareCmds   []string
 	firmwareResume bool
+}
+
+func TestIDroidDisplayProbe(t *testing.T) {
+	python := os.Getenv("OCV_TEST_PYTHON")
+	if python == "" {
+		python = "python3"
+		if err := exec.Command(python, "-c", "from PIL import Image").Run(); err != nil {
+			t.Skip("requires Python and Pillow from the iDroid viewer")
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		lit  image.Rectangle
+		want string
+	}{
+		{"black", image.Rectangle{}, "waiting for guest display content"},
+		{"white", image.Rect(0, 0, 360, 780), "waiting for guest display content"},
+		{"boot logo", image.Rect(145, 325, 218, 416), "waiting for guest to leave boot logo"},
+		{"dark static desktop", image.Rect(27, 21, 75, 35), "viewer-ready"},
+		{"light static desktop", image.Rect(0, 80, 360, 740), "viewer-ready"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			frame := image.NewGray(image.Rect(0, 0, 360, 780))
+			draw.Draw(frame, tc.lit, image.NewUniform(color.White), image.Point{}, draw.Src)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/status":
+					// The actual boot logo and a static home screen can both
+					// keep a positive frame counter unchanged across polls.
+					_, _ = w.Write([]byte(`{"connected":true,"power":true,"width":1170,"height":2532,"frames":1}`))
+				case "/frame.jpg":
+					if err := jpeg.Encode(w, frame, nil); err != nil {
+						t.Error(err)
+					}
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+			script := strings.TrimSuffix(strings.TrimPrefix(idroidConsole.script, "python3 -c '"), "'")
+			script = strings.Replace(script, `"127.0.0.1", 8080`, `"`+srv.Listener.Addr().String()+`"`, 1)
+			output, err := exec.Command(python, "-c", script).CombinedOutput()
+			if (err == nil) != (tc.want == "viewer-ready") || strings.TrimSpace(string(output)) != tc.want {
+				t.Fatalf("display check: %q, %v, want %q", output, err, tc.want)
+			}
+		})
+	}
 }
 
 func TestEmulatorWindowProbe(t *testing.T) {

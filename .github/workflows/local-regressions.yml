@@ -42,8 +42,8 @@ jobs:
     - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
       with:
         toolchain: stable
-    - name: Install shell assertion dependency
-      run: sudo apt-get update && sudo apt-get install -y jq
+    - name: Install shell and iDroid viewer test dependencies
+      run: sudo apt-get update && sudo apt-get install -y jq python3-pil
     - name: Run native Rust tests and build the actual loopback E2E Agent
       working-directory: server/agent
       run: |
@@ -55,6 +55,7 @@ jobs:
       working-directory: server
       env:
         ONECLICKVIRT_AGENT_BINARY: ${{ github.workspace }}/server/agent/target/debug/oneclickvirt-agent
+        OCV_TEST_PYTHON: /usr/bin/python3
       run: go test -count=1 -race -shuffle=on -timeout=5m ./...
     - name: Vet all controller and test packages
       working-directory: server

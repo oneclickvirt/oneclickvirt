@@ -17,6 +17,9 @@ server.zip
 web.zip
 logs/*
 log
+!server/service/log/
+server/service/log/*
+!server/service/log/*.go
 server/.idea/
 server/data
 server/logs/
