@@ -544,7 +544,7 @@ Sonoma reached Recovery and the installer disk-selection screen. Installation an
 <details>
 <summary>Android</summary>
 
-Open **Web Console** to control ReDroid. On an AMD64 host with ashmem compatibility, ReDroid 16.0.0 opened the app list and Settings and returned Home through the browser. On the 64-bit-only build, the controller restored video after an Android service restart. That build also showed intermittent Launcher and System UI stalls during startup.
+Open **Web Console** to control ReDroid. On an AMD64 host with ashmem compatibility, ReDroid 16.0.0 opened the app list and Settings and returned Home through the browser. On Ubuntu 22.04 with binderfs and ashmem, the controller started the built-in viewer for `16.0.0_64only-latest` without a manual connection. In Firefox, we opened Settings and returned Home. The display and launcher checks passed again after a container restart. If the launcher or System UI stalls during startup, wait for the readiness checks to finish.
 
 ![ReDroid guest home screen](./.back/system-demos/redroid-home.webp)
 

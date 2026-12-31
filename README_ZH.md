@@ -543,7 +543,7 @@ Sonoma 已进入恢复环境和安装器选盘界面，尚未验证安装完成�
 <details>
 <summary>Android</summary>
 
-打开**网页控制台**即可操作 ReDroid。在具备 ashmem 兼容能力的 AMD64 宿主上，ReDroid 16.0.0 普通版已通过浏览器打开应用列表、进入设置并返回主屏。64 位专用版在 Android 服务重启后由主控恢复画面，启动期间仍出现过启动器和系统界面无响应。
+打开**网页控制台**即可操作 ReDroid。在具备 ashmem 兼容能力的 AMD64 宿主上，ReDroid 16.0.0 普通版已通过浏览器打开应用列表、进入设置并返回主屏。在支持 binderfs 和 ashmem 的 Ubuntu 22.04 上，主控为 `16.0.0_64only-latest` 自动启动了内置投屏服务。用 Firefox 打开设置并返回主屏后，重启容器，画面和桌面检查再次通过。部分环境曾出现启动器或系统界面无响应，请等待主控完成就绪检查。
 
 ![ReDroid 客体主屏幕](./.back/system-demos/redroid-home.webp)
 
