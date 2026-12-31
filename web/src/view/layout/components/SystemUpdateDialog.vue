@@ -75,6 +75,7 @@
             clearable
             filterable
             class="version-select"
+            @change="markUpdateVersionSelected"
           >
             <el-option
               v-for="release in updateReleases"
@@ -182,6 +183,7 @@
               :placeholder="t('home.footer.selectVersion')"
               filterable
               class="version-select"
+              @change="markManualCommandVersionSelected"
             >
               <el-option
                 v-for="release in manualCommandReleases"
@@ -307,7 +309,9 @@ const activeTab = ref('update')
 const info = ref({ capability: { commands: [] }, releases: [], rollbackVersions: [] })
 const rollbackReleases = ref([])
 const selectedUpdateVersion = ref('')
+const updateVersionSelectedByUser = ref(false)
 const manualCommandVersion = ref('')
+const manualCommandVersionSelectedByUser = ref(false)
 const selectedRollback = ref(null)
 const operation = ref(null)
 const reconnecting = ref(false)
@@ -348,6 +352,14 @@ const selectedUpdateRelease = computed(() => updateReleases.value.find(release =
 const manualCommandReleases = computed(() => (info.value.releases || []).filter(release => release.tag))
 const hasVersionedCommands = computed(() => (info.value.capability?.commands || []).some(command => command.command?.includes('<版本号>')))
 
+const markUpdateVersionSelected = () => {
+  updateVersionSelectedByUser.value = true
+}
+
+const markManualCommandVersionSelected = () => {
+  manualCommandVersionSelectedByUser.value = true
+}
+
 const canStartOperation = () => !isOperationActive.value && actionLock.tryAcquire()
 
 const createIdempotencyKey = () => {
@@ -380,13 +392,15 @@ const loadInfo = async () => {
       info.value = response.data
       operation.value = response.data.operation || operation.value
     }
-    if (!selectedUpdateVersion.value && info.value.latestVersion) {
-      const latest = updateReleases.value.find(item => item.tag === info.value.latestVersion && item.canUpdate)
-      selectedUpdateVersion.value = latest?.tag || ''
+    const latestUpdate = updateReleases.value.find(item => item.tag === info.value.latestVersion && item.canUpdate)
+    if (!updateVersionSelectedByUser.value || !updateReleases.value.some(item => item.tag === selectedUpdateVersion.value && item.canUpdate)) {
+      selectedUpdateVersion.value = latestUpdate?.tag || ''
     }
     const availableManualVersions = new Set(manualCommandReleases.value.map(release => release.tag))
-    if (!manualCommandVersion.value || !availableManualVersions.has(manualCommandVersion.value)) {
-      manualCommandVersion.value = info.value.latestVersion || manualCommandReleases.value[0]?.tag || ''
+    if (!manualCommandVersionSelectedByUser.value || !availableManualVersions.has(manualCommandVersion.value)) {
+      manualCommandVersion.value = availableManualVersions.has(info.value.latestVersion)
+        ? info.value.latestVersion
+        : manualCommandReleases.value[0]?.tag || ''
     }
     const rollbackResponse = await getRollbackVersions()
     if (!isCurrent()) return

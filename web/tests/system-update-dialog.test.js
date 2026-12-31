@@ -33,7 +33,7 @@ function setup(overrides = {}) {
     getUpdateInfo: async () => ({ data: {} }), getRollbackVersions: async () => ({ data: {} }),
     ...overrides
   }
-  vm.runInNewContext(source + '\nglobalThis.api = { loadInfo, startPolling, stopPolling, invalidateDialog, submitUpdate, submitRollback, submitRestart, resolvedCommand, hasUnresolvedVersion, selectedUpdateVersion, manualCommandVersion, selectedRollback, info, loading, actionLoading, operation, reconnecting }', scope)
+  vm.runInNewContext(source + '\nglobalThis.api = { loadInfo, startPolling, stopPolling, invalidateDialog, submitUpdate, submitRollback, submitRestart, resolvedCommand, hasUnresolvedVersion, markUpdateVersionSelected, markManualCommandVersionSelected, selectedUpdateVersion, manualCommandVersion, selectedRollback, info, loading, actionLoading, operation, reconnecting }', scope)
   return { ...scope.api, timers, props, messages, successes, unmount: () => unmount() }
 }
 
@@ -167,6 +167,44 @@ test('manual command target defaults to the latest release even when it is not a
     ui.resolvedCommand({ key: 'docker-pull-full', command: "docker pull 'oneclickvirt/oneclickvirt:<版本号>'" }),
     "docker pull 'oneclickvirt/oneclickvirt:v20261229-163845'"
   )
+  ui.unmount()
+})
+
+test('automatic command and update targets follow refreshed releases until user selection', async () => {
+  const oldRelease = {
+    currentVersion: 'v20261230-093531',
+    latestVersion: 'v20261230-093531',
+    capability: { canUpdate: true, commands: [] },
+    releases: [{ tag: 'v20261230-093531', canUpdate: true }]
+  }
+  const freshRelease = {
+    currentVersion: 'v20261231-003715',
+    latestVersion: 'v20261231-010457',
+    capability: { canUpdate: true, commands: [] },
+    releases: [
+      { tag: 'v20261231-010457', canUpdate: true },
+      { tag: 'v20261231-003715', canUpdate: true },
+      { tag: 'v20261230-093531', canUpdate: true }
+    ]
+  }
+  const responses = [oldRelease, freshRelease, freshRelease]
+  const ui = setup({ getUpdateInfo: async () => ({ data: responses.shift() }) })
+
+  await ui.loadInfo()
+  assert.equal(ui.selectedUpdateVersion.value, 'v20261230-093531')
+  assert.equal(ui.manualCommandVersion.value, 'v20261230-093531')
+
+  await ui.loadInfo()
+  assert.equal(ui.selectedUpdateVersion.value, 'v20261231-010457')
+  assert.equal(ui.manualCommandVersion.value, 'v20261231-010457')
+
+  ui.selectedUpdateVersion.value = 'v20261231-003715'
+  ui.markUpdateVersionSelected()
+  ui.manualCommandVersion.value = 'v20261230-093531'
+  ui.markManualCommandVersionSelected()
+  await ui.loadInfo()
+  assert.equal(ui.selectedUpdateVersion.value, 'v20261231-003715')
+  assert.equal(ui.manualCommandVersion.value, 'v20261230-093531')
   ui.unmount()
 })
 
