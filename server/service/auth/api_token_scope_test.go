@@ -116,6 +116,34 @@ func TestScopedCredentialsCannotManageTokens(t *testing.T) {
 	}
 }
 
+func TestScopedTokenCanRevokeOnlyItself(t *testing.T) {
+	const own = "/api/v1/user/api-tokens/7"
+	for _, tc := range []struct {
+		scope, method, path string
+		id                  uint
+		want                bool
+	}{
+		{"DELETE /api/v1/user/api-tokens/*", "DELETE", own, 7, true},
+		{"/api/v1/user", "DELETE", own, 7, true}, // older DSH device
+		{"/api/v1/user", "DELETE", own, 0, false},
+		{"/api/v1/user", "DELETE", own, 8, false},
+		{"GET /api/v1/user/*", "DELETE", own, 7, false},
+		{"DELETE /api/v1/user/instances", "DELETE", own, 7, false},
+		{"/api/v1/user", "DELETE", own + "0", 7, false},
+		{"/api/v1/user", "DELETE", own + "/scopes", 7, false},
+		{"/api/v1/user", "PUT", own + "/scopes", 7, false},
+		{"/api/v1/user", "POST", "/api/v1/user/api-tokens", 7, false},
+		{"/api/v1/user", "GET", "/api/v1/user/api-tokens", 7, false},
+		{"/api/v1/admin", "GET", "/api/v1/admin/api-tokens", 7, false},
+		{"/api/v1/admin", "DELETE", "/api/v1/admin/api-tokens/8", 7, false},
+		{"/api/v1/admin", "POST", "/api/v1/admin/api-tokens/batch-delete", 7, false},
+	} {
+		if got := IsTokenRequestAllowed([]string{tc.scope}, tc.id, tc.method, tc.path); got != tc.want {
+			t.Errorf("id=%d scope=%q %s %s: got %t, want %t", tc.id, tc.scope, tc.method, tc.path, got, tc.want)
+		}
+	}
+}
+
 func TestConcurrentTokenLimitAndOwnerChanges(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(t.TempDir()+"/tokens.db?_busy_timeout=5000&_txlock=immediate"), &gorm.Config{})
 	if err != nil {

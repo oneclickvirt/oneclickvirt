@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -400,17 +402,28 @@ func isTokenHTTPMethod(method string) bool {
 	}
 }
 
-// IsTokenScopeAllowed applies every stored scope as an allow-list entry.
+// IsTokenScopeAllowed checks a scope without a verified token identity.
 func IsTokenScopeAllowed(scopes []string, method, path string) bool {
+	return IsTokenRequestAllowed(scopes, 0, method, path)
+}
+
+// IsTokenRequestAllowed takes the token ID from ValidateToken, never a request
+// parameter. Self-revocation still requires a matching method and path scope.
+func IsTokenRequestAllowed(scopes []string, tokenID uint, method, path string) bool {
 	if len(scopes) == 0 {
 		return true
 	}
-	// Scoped credentials cannot issue another credential or change their
-	// own restrictions. Token management stays available to web sessions.
-	if path == "/api/v1/user/api-tokens" || strings.HasPrefix(path, "/api/v1/user/api-tokens/") {
+	method = strings.ToUpper(method)
+	const userTokens = "/api/v1/user/api-tokens"
+	const adminTokens = "/api/v1/admin/api-tokens"
+	if path == adminTokens || strings.HasPrefix(path, adminTokens+"/") {
 		return false
 	}
-	method = strings.ToUpper(method)
+	if path == userTokens || strings.HasPrefix(path, userTokens+"/") {
+		if method != http.MethodDelete || tokenID == 0 || path != userTokens+"/"+strconv.FormatUint(uint64(tokenID), 10) {
+			return false
+		}
+	}
 	for _, raw := range scopes {
 		scopeMethod, scopePath := parseTokenScope(strings.TrimSpace(raw))
 		if scopeMethod != "*" && scopeMethod != method {

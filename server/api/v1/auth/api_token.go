@@ -18,7 +18,7 @@ import (
 
 // CreateApiToken 用户创建自己的API Token
 // @Summary 创建API Token
-// @Description 用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 `METHOD /api/...` 或 `/api/...` 格式，路径按完整路径段前缀匹配，留空表示继承用户全部 API 权限。受限 Token 不能管理 Token。
+// @Description 用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 `METHOD /api/...` 或 `/api/...` 格式，路径按完整路径段前缀匹配，留空表示继承用户全部 API 权限。受限 Token 仅在范围允许时可撤销自身，不能管理其他 Token 或修改权限。
 // @Tags API Token管理
 // @Accept json
 // @Produce json
@@ -102,7 +102,7 @@ func GetApiTokenList(c *gin.Context) {
 
 // DeleteApiToken 用户删除自己的API Token
 // @Summary 删除API Token
-// @Description 用户硬删除自己的API Token
+// @Description 用户硬删除自己名下的 API Token。使用受限 Token 调用时，必须允许此 DELETE 路由，且 id 必须与当前认证的 Token 一致。
 // @Tags API Token管理
 // @Accept json
 // @Produce json
@@ -110,8 +110,9 @@ func GetApiTokenList(c *gin.Context) {
 // @Param id path int true "Token ID"
 // @Success 200 {object} common.Response "删除成功"
 // @Failure 400 {object} common.Response "参数错误"
+// @Failure 403 {object} common.Response "权限范围不允许或不是当前 Token"
 // @Failure 500 {object} common.Response "删除失败"
-// @Router /user/api-tokens/:id [delete]
+// @Router /user/api-tokens/{id} [delete]
 func DeleteApiToken(c *gin.Context) {
 	authCtx, ok := middleware.GetAuthContext(c)
 	if !ok {

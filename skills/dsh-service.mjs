@@ -4,6 +4,22 @@ import { SessionStore } from './dsh-store.mjs'
 
 export const VERSION = 'v20261231-063607'
 const ADMIN_ROLES = new Set(['admin', 'normal_admin', 'super_admin'])
+// Public health checks need no grant. User tokens may only name routes below
+// /user/. The controller binds DELETE to the authenticated device token's ID.
+function deviceScopes(role) {
+  const admin = ADMIN_ROLES.has(role)
+  const area = admin ? 'admin' : 'user'
+  const scopes = [
+    'GET /api/v1/user/info', 'GET /api/v1/user/images/filtered', 'GET /api/v1/user/instance-config',
+    'DELETE /api/v1/user/api-tokens/*',
+    `GET /api/v1/${area}/dashboard`, `GET /api/v1/${area}/tasks`, `/api/v1/${area}/instances`,
+  ]
+  if (admin) {
+    scopes.push('GET /api/v1/admin/providers', 'POST /api/v1/admin/providers/*', 'GET /api/v1/config')
+    if (role === 'admin') scopes.push('GET /api/v1/admin/system-images')
+  } else scopes.push('GET /api/v1/user/providers/available')
+  return scopes
+}
 const secretKey = /(?:password|passwd|privatekey|sshkey|secret|token|apikey|accesskey|authorization|cookie|taskdata)/i
 export class VirtError extends Error {
   constructor(code, message, status = 400) { super(message); this.code = code; this.status = status }
@@ -146,7 +162,7 @@ export class OneClickVirtService {
       if (verified.refreshed) candidate.token = verified.refreshed
       if (input.mode === 'password' && candidate.persistent) {
         let result
-        try { result = await this.exchange(candidate, '/user/api-tokens', 'POST', { name: 'DSH OneClickVirt · ' + os.hostname().slice(0, 60), expireDays: 0, scopes: ['/api/v1/user', ...(ADMIN_ROLES.has(candidate.user.userType) ? ['/api/v1/admin', '/api/v1/config'] : []), '/api/v1/health'] }, signal) }
+        try { result = await this.exchange(candidate, '/user/api-tokens', 'POST', { name: 'DSH OneClickVirt · ' + os.hostname().slice(0, 60), expireDays: 0, scopes: deviceScopes(candidate.user.userType) }, signal) }
         catch (error) { if (error.code === 'API_ERROR') throw new VirtError('DEVICE_TOKEN_FAILED', 'Cannot create a persistent device token (check the account token limit). Use an existing API token, or turn off Remember sign-in.'); throw error }
         if (!result.data?.token || !Number.isSafeInteger(result.data.id)) throw new VirtError('INVALID_RESPONSE', 'Cannot create a device login token; use an existing API token instead', 502)
         owned = { ...candidate, token: result.data.token, ownedTokenId: result.data.id }

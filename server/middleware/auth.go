@@ -155,10 +155,10 @@ func validateJWTTokenWithClaims(c *gin.Context) (*auth.AuthContext, *jwt.MapClai
 	// 尝试API Token验证（64位hex字符串特征：长度64且全为hex字符）
 	// API Token优先级高于JWT，因为API Token格式更严格，不会误匹配JWT
 	if len(token) == 64 && isHexString(token) {
-		if authCtx, _, err := validateApiToken(token); err == nil {
+		if authCtx, tokenID, err := validateApiToken(token); err == nil {
 			// Both regular and super-admin middleware authenticate here.
 			// Never fall through to JWT after a scope denial.
-			if !auth2.IsTokenScopeAllowed(authCtx.TokenScopes, c.Request.Method, c.Request.URL.Path) {
+			if !auth2.IsTokenRequestAllowed(authCtx.TokenScopes, tokenID, c.Request.Method, c.Request.URL.Path) {
 				global.APP_LOG.Warn("API Token scope 拒绝路由访问",
 					zap.Uint("userID", authCtx.UserID),
 					zap.String("method", c.Request.Method),
@@ -517,11 +517,11 @@ func isHexString(s string) bool {
 }
 
 // validateApiToken 验证API Token并返回认证上下文
-func validateApiToken(rawToken string) (*auth.AuthContext, *jwt.MapClaims, error) {
+func validateApiToken(rawToken string) (*auth.AuthContext, uint, error) {
 	tokenService := auth2.ApiTokenService{}
 	authCtx, apiToken, err := tokenService.ValidateToken(rawToken)
 	if err != nil {
-		return nil, nil, err
+		return nil, 0, err
 	}
 
 	// API Token 认证成功，记录使用日志
@@ -531,5 +531,5 @@ func validateApiToken(rawToken string) (*auth.AuthContext, *jwt.MapClaims, error
 		zap.String("userType", authCtx.UserType),
 		zap.Uint("tokenID", apiToken.ID))
 
-	return authCtx, nil, nil
+	return authCtx, apiToken.ID, nil
 }

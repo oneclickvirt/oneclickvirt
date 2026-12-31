@@ -29,6 +29,22 @@ test('password login persists a device token, survives restart and revokes only 
   assert.equal((await third.status()).connected, false)
   await assert.rejects(f.service.call('list_instances'), { code: 'SESSION_CHANGED' })
 })
+test('remembered device scopes stay within the selected role and allow self-revocation', async t => {
+  for (const username of ['admin', 'user']) {
+    const f = await setup(t)
+    await f.login({ username })
+    const { scopes } = f.state.requests.find(r => r.route === '/user/api-tokens').body
+    assert(scopes.length > 0 && scopes.length <= 32 && scopes.join(',').length <= 512)
+    assert(scopes.includes('GET /api/v1/user/info'))
+    assert(scopes.includes('DELETE /api/v1/user/api-tokens/*'))
+    assert(!scopes.some(s => ['/api/v1/user', '/api/v1/admin', '/api/v1/health'].includes(s)))
+    assert(!scopes.some(s => s.includes('/admin/api-tokens')))
+    if (username === 'user') assert(scopes.every(s => /^(?:[A-Z]+ )?\/api\/v1\/user\//.test(s)))
+    assert(scopes.includes(`/api/v1/${username}/instances`))
+    assert(scopes.includes(`GET /api/v1/${username}/tasks`))
+    assert.equal((await f.service.logout()).remoteTokenRevoked, true)
+  }
+})
 test('the plugin still accepts legacy success envelopes', async t => {
   const f = await setup(t)
   f.state.successCode = 0

@@ -15837,7 +15837,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 `METHOD /api/...` 或 `/api/...` 格式，路径按完整路径段前缀匹配，留空表示继承用户全部 API 权限。受限 Token 不能管理 Token。",
+                "description": "用户创建自己的API访问令牌。scopes 是实际的路由 allow-list，使用 `METHOD /api/...` 或 `/api/...` 格式，路径按完整路径段前缀匹配，留空表示继承用户全部 API 权限。受限 Token 仅在范围允许时可撤销自身，不能管理其他 Token 或修改权限。",
                 "consumes": [
                     "application/json"
                 ],
@@ -15893,14 +15893,14 @@
                 }
             }
         },
-        "/user/api-tokens/:id": {
+        "/user/api-tokens/{id}": {
             "delete": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "用户硬删除自己的API Token",
+                "description": "用户硬删除自己名下的 API Token。使用受限 Token 调用时，必须允许此 DELETE 路由，且 id 必须与当前认证的 Token 一致。",
                 "consumes": [
                     "application/json"
                 ],
@@ -15929,6 +15929,12 @@
                     },
                     "400": {
                         "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/common.Response"
+                        }
+                    },
+                    "403": {
+                        "description": "权限范围不允许或不是当前 Token",
                         "schema": {
                             "$ref": "#/definitions/common.Response"
                         }
