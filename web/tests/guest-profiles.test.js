@@ -250,6 +250,11 @@ test('only the original failing archive displays a read-only boot note in the im
   assert.equal(ui.form.description, 'manual')
   ui.form.url = 'docker://ghcr.io/tiann/idroid:v0.8'
   assert.equal(ui.editBootWarning.value, '')
+  ui.handleEdit({ ...row, url: 'docker://budtmo/docker-android:emulator_14.0', providerType: 'docker', bootWarning: 'android_emulator_nested_anr' })
+  assert.equal(ui.editBootWarning.value, 'android_emulator_nested_anr')
+  assert.equal(ui.form.description, 'manual')
+  ui.form.url = 'docker://budtmo/docker-android:emulator_playstore_14.0'
+  assert.equal(ui.editBootWarning.value, '')
   ui.handleEdit({ ...row, bootWarning: undefined })
   assert.equal(ui.editBootWarning.value, '')
   ui.handleEdit(row)

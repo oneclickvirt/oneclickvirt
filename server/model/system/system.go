@@ -95,6 +95,14 @@ func (s SystemImage) BootWarning() string {
 	if s.InstanceType != "container" {
 		return ""
 	}
+	// This exact Docker tag failed to reach a usable desktop on nested KVM.
+	// Keep the warning advisory and scoped to the tested provider and image.
+	if s.ProviderType == "docker" && strings.TrimSpace(s.URL) == "docker://budtmo/docker-android:emulator_14.0" {
+		switch strings.ToLower(strings.TrimSpace(s.Architecture)) {
+		case "amd64", "x86_64", "x86-64":
+			return "android_emulator_nested_anr"
+		}
+	}
 	u, err := url.Parse(strings.TrimSpace(s.URL))
 	if err != nil || u.Hostname() == "" {
 		return ""

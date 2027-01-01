@@ -10,6 +10,8 @@ export default {
   syncFailed: "Sync failed",
   editImage: "Edit Image",
   bootNote: "Boot note",
+  androidNestedTag: "Nested KVM boot issue",
+  androidNestedNote: "In nested KVM tests, Android System UI stopped responding before the desktop was usable. Try a bare-metal KVM host or use ReDroid on a node with Binder support.",
   idroidDisplayTag: "No display in tests",
   idroidDisplayNote: "This tag produced no display in ARM64 boot tests. Choose iDroid v0.8 or later.",
   cgroupV1Tag: "Requires cgroup v1",

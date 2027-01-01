@@ -10,6 +10,8 @@ export default {
   syncFailed: "同步失败",
   editImage: "编辑镜像",
   bootNote: "启动备注",
+  androidNestedTag: "嵌套 KVM 启动异常",
+  androidNestedNote: "此镜像在嵌套 KVM 测试中出现系统界面无响应，未进入可操作的桌面。建议使用支持 KVM 的物理机，或在支持 Binder 的节点上选择 ReDroid。",
   idroidDisplayTag: "未显示画面",
   idroidDisplayNote: "此标签在 ARM64 启动测试中未显示画面，建议选择 iDroid v0.8 或更高版本。",
   cgroupV1Tag: "需 cgroup v1",

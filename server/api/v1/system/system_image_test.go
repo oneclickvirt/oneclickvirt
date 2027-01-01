@@ -227,6 +227,43 @@ func TestPVEGzipRootfs(t *testing.T) {
 	}
 }
 
+func TestNestedAndroidWarningOnlyForTestedEmulator(t *testing.T) {
+	const imageURL = "docker://budtmo/docker-android:emulator_14.0"
+	img := systemModel.SystemImage{ProviderType: "docker", InstanceType: "container", URL: imageURL, Name: "custom", Description: "manual note", Status: "active"}
+	for _, arch := range []string{"x86_64", "x86-64", "amd64"} {
+		img.Architecture = arch
+		resp := systemImageResponse(img)
+		if resp.BootWarning != "android_emulator_nested_anr" || resp.SystemImage != img {
+			t.Fatalf("expected a read-only nested KVM warning for %s", arch)
+		}
+	}
+	for _, url := range []string{
+		"docker://budtmo/docker-android:emulator_13.0",
+		"docker://budtmo/docker-android:emulator_playstore_14.0",
+		"docker://redroid/redroid:14.0.0-latest",
+		"docker://mirror.example/budtmo/docker-android:emulator_14.0",
+		imageURL + "_v123", imageURL + "1", imageURL + "@sha256:abc",
+	} {
+		other := img
+		other.URL = url
+		other.Name = "android-emulator-emulator_14.0"
+		if other.BootWarning() != "" {
+			t.Errorf("unexpected warning for %q", url)
+		}
+	}
+	for _, change := range []func(*systemModel.SystemImage){
+		func(s *systemModel.SystemImage) { s.Architecture = "arm64" },
+		func(s *systemModel.SystemImage) { s.ProviderType = "orbstack" },
+		func(s *systemModel.SystemImage) { s.InstanceType = "vm" },
+	} {
+		other := img
+		change(&other)
+		if other.BootWarning() != "" {
+			t.Errorf("unexpected warning for %+v", other)
+		}
+	}
+}
+
 func TestIDroidWarningFollowsExactViewerTag(t *testing.T) {
 	img := systemModel.SystemImage{ProviderType: "docker", InstanceType: "container", Architecture: "arm64", Name: "custom", Description: "manual note", URL: "docker://ghcr.io/tiann/idroid:v0.7.1?source=local"}
 	resp := systemImageResponse(img)

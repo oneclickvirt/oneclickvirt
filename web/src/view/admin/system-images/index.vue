@@ -643,6 +643,7 @@ import { PROVIDER_TYPE_OPTIONS } from '@/utils/providerTypes'
 const bootWarningKey = (code) => {
   if (code === 'requires_cgroup_v1') return 'admin.systemImages.cgroupV1'
   if (code === 'idroid_display_unavailable') return 'admin.systemImages.idroidDisplay'
+  if (code === 'android_emulator_nested_anr') return 'admin.systemImages.androidNested'
   return ''
 }
 

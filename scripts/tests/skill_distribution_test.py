@@ -42,6 +42,7 @@ class GeneratedInstructionsTests(unittest.TestCase):
                 generated = generate_skill_md("v20261021-061200", [], [], [], lang)
                 self.assertIn("Boot installed BlissOS 16.9.7", generated)
                 self.assertIn("Quick Install (erase disk, no OTA)", generated)
+                self.assertIn("bootWarning=android_emulator_nested_anr", generated)
                 self.assertIn("OCV_NET", generated)
                 self.assertIn("ipconfig0", generated)
                 self.assertIn("boot logo" if lang == "en" else "启动标志", generated)
