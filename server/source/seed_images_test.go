@@ -113,6 +113,44 @@ func TestIDroidDefaultsInactiveButRequiresKnownArm64Capabilities(t *testing.T) {
 	}
 }
 
+func TestRecentlyPublishedArchivesDefaultInactiveAndLegacyDefaultsRemainActive(t *testing.T) {
+	tests := []struct {
+		name   string
+		url    string
+		status string
+	}{
+		{
+			name:   "legacy Alpine publication keeps its old default",
+			url:    "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.22_3.22_x86_64_default_20261220_amd64.tar.zst",
+			status: "active",
+		},
+		{
+			name:   "new Alpine publication is opt-in",
+			url:    "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.25_3.25_x86_64_default_20261227_amd64.tar.zst",
+			status: "inactive",
+		},
+		{
+			name:   "new Debian publication is opt-in",
+			url:    "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/debian_13_trixie_x86_64_default_20261227_amd64.tar.zst",
+			status: "inactive",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			images := buildDesiredSystemImages([]string{tt.url})
+			if len(images) == 0 {
+				t.Fatalf("generated no images for %s", tt.url)
+			}
+			for _, image := range images {
+				if image.Status != tt.status {
+					t.Fatalf("%s status = %q, want %q for %s", image.ProviderType, image.Status, tt.status, tt.url)
+				}
+			}
+		})
+	}
+}
+
 func TestIDroidLegacyBootFailuresAreNotedOnlyOnAffectedTags(t *testing.T) {
 	for _, tag := range []string{"v0.5", "v0.6", "v0.7", "v0.7.1"} {
 		images := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:" + tag})

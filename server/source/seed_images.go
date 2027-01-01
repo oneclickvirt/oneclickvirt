@@ -297,12 +297,13 @@ func systemImageURLFamily(imageURL string) string {
 }
 
 const (
-	oracle7Arm64LXDURL           = "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/oracle_7_7_arm64_default.zip"
-	oracle7Arm64InitSeconds      = 360
-	android9EmulatorURL          = "docker://budtmo/docker-android:emulator_9.0"
-	android9BootSeconds          = 3600
-	windowsVirtIODirectory       = "https://download.testip.xyz/windows-virtio/"
-	legacyWindowsVirtIODirectory = "https://download.testip.xyz/Windows-VirtIO/"
+	oracle7Arm64LXDURL              = "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/oracle_7_7_arm64_default.zip"
+	oracle7Arm64InitSeconds         = 360
+	android9EmulatorURL             = "docker://budtmo/docker-android:emulator_9.0"
+	android9BootSeconds             = 3600
+	inactivePublishedImageBuildDate = "20261227"
+	windowsVirtIODirectory          = "https://download.testip.xyz/windows-virtio/"
+	legacyWindowsVirtIODirectory    = "https://download.testip.xyz/Windows-VirtIO/"
 )
 
 // Older feeds can be cached beyond a release. Match only the built-in files
@@ -374,6 +375,13 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 		if imageInfo.ProviderType == "proxmox" && imageInfo.InstanceType == "container" &&
 			imageInfo.Architecture == "amd64" && imageInfo.OSType == "debian" &&
 			(imageInfo.OSVersion == "12" || imageInfo.OSVersion == "13") {
+			imageStatus = "inactive"
+		}
+		// Keep dated archives added in the latest catalogue rollout opt-in on
+		// fresh installs. Existing rows retain their administrator-selected
+		// status during URL migration, while older published defaults keep their
+		// historical activation behavior.
+		if buildDate := publishedImageBuildDate(imageInfo.URL); buildDate >= inactivePublishedImageBuildDate {
 			imageStatus = "inactive"
 		}
 		minMemoryMB, minDiskMB := getMinHardwareRequirements(imageInfo.OSType, imageInfo.InstanceType)
