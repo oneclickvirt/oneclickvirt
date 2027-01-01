@@ -109,6 +109,17 @@ test('admin and shared views expose the same protocol chooser', () => {
   assert.match(overviewCard, /v-if="instance\.status === 'running'"/)
 })
 
+test('console display controls provide windowed, browser-expanded, and screen-fullscreen modes', () => {
+  assert.match(component, /:fullscreen="consoleViewMode === 'browser'"/)
+  assert.match(component, /setConsoleViewMode\('normal'\)/)
+  assert.match(component, /setConsoleViewMode\('browser'\)/)
+  assert.match(component, /requestFullscreen\(\)/)
+  assert.match(component, /document\.exitFullscreen\(\)/)
+  assert.match(component, /addEventListener\('fullscreenchange', handleConsoleFullscreenChange\)/)
+  assert.match(component, /consoleViewExitScreen/)
+  assert.match(component, /console-shell:fullscreen/)
+})
+
 test('the shared chooser labels detected native SSH without changing Web SSH', () => {
   assert.match(component, /ssh: t\('user\.instanceDetail\.consoleSsh'\)/)
   assert.match(component, /telnet: t\('user\.instanceDetail\.consoleTelnet'\)/)

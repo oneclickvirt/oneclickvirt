@@ -499,6 +499,21 @@ Thanks to the following groups and individuals for sponsoring OneClickVirt:
 ## Demo Screenshots
 
 <details>
+<summary>Platform interface screenshots</summary>
+
+| Page | Screenshot |
+| --- | --- |
+| Public homepage | ![Public homepage](./.back/1.png) |
+| Sponsors | ![Sponsor section](./.back/2.png) |
+| Mobile homepage | ![Mobile homepage](./.back/3.png) |
+| Admin dashboard | ![Admin dashboard](./.back/4.png) |
+| Provider management | ![Provider management](./.back/5.png) |
+| User dashboard | ![User dashboard](./.back/6.png) |
+| User instances | ![User instances](./.back/7.png) |
+
+</details>
+
+<details>
 <summary>Linux</summary>
 
 ![Linux](./.back/system-demos/debian-webssh-en.webp)

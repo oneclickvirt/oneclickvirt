@@ -498,6 +498,21 @@ go run main.go
 ## 演示截图
 
 <details>
+<summary>平台界面截图</summary>
+
+| 页面 | 截图 |
+| --- | --- |
+| 未登录首页 | ![未登录首页](./.back/1.png) |
+| 赞助方 | ![赞助方](./.back/2.png) |
+| 移动端首页 | ![移动端首页](./.back/3.png) |
+| 管理员仪表盘 | ![管理员仪表盘](./.back/4.png) |
+| 节点管理 | ![节点管理](./.back/5.png) |
+| 用户仪表盘 | ![用户仪表盘](./.back/6.png) |
+| 用户实例 | ![用户实例](./.back/7.png) |
+
+</details>
+
+<details>
 <summary>Linux</summary>
 
 ![Linux](./.back/system-demos/debian-webssh.webp)

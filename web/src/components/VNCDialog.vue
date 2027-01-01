@@ -3,12 +3,14 @@
     :model-value="modelValue"
     :title="title"
     width="900px"
+    :fullscreen="consoleViewMode === 'browser'"
     destroy-on-close
     class="vnc-dialog"
     @update:model-value="emit('update:modelValue', $event)"
-    @closed="disconnect"
+    @closed="handleDialogClosed"
   >
     <div
+      ref="consoleShellRef"
       v-loading="loadingCapabilities"
       class="console-shell"
     >
@@ -27,6 +29,37 @@
           @click="selectProtocol(capability.protocol)"
         >
           {{ protocolLabel(capability.protocol) }}
+        </el-button>
+      </div>
+
+      <div
+        class="console-view-modes"
+        role="group"
+        :aria-label="t('user.instanceDetail.consoleViewModes')"
+      >
+        <el-button
+          size="small"
+          :type="consoleViewMode === 'normal' ? 'primary' : 'default'"
+          :aria-pressed="consoleViewMode === 'normal'"
+          @click="setConsoleViewMode('normal')"
+        >
+          {{ t('user.instanceDetail.consoleViewNormal') }}
+        </el-button>
+        <el-button
+          size="small"
+          :type="consoleViewMode === 'browser' ? 'primary' : 'default'"
+          :aria-pressed="consoleViewMode === 'browser'"
+          @click="setConsoleViewMode('browser')"
+        >
+          {{ t('user.instanceDetail.consoleViewBrowser') }}
+        </el-button>
+        <el-button
+          size="small"
+          :type="consoleViewMode === 'screen' ? 'primary' : 'default'"
+          :aria-pressed="consoleViewMode === 'screen'"
+          @click="setConsoleViewMode(consoleViewMode === 'screen' ? 'normal' : 'screen')"
+        >
+          {{ consoleViewMode === 'screen' ? t('user.instanceDetail.consoleViewExitScreen') : t('user.instanceDetail.consoleViewScreen') }}
         </el-button>
       </div>
 
@@ -203,7 +236,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import RFB from '@novnc/novnc'
@@ -233,7 +266,9 @@ const emit = defineEmits(['update:modelValue'])
 const { t } = useI18n()
 
 const screenRef = ref(null)
+const consoleShellRef = ref(null)
 const rfb = ref(null)
+const consoleViewMode = ref('normal')
 const connecting = ref(false)
 const loadingCapabilities = ref(false)
 const repairing = ref(false)
@@ -341,6 +376,47 @@ function focusScreen() {
   if (rfb.value && status.value === 'connected') {
     rfb.value.focus({ preventScroll: true })
   }
+}
+
+function handleConsoleFullscreenChange() {
+  if (document.fullscreenElement === consoleShellRef.value) {
+    consoleViewMode.value = 'screen'
+  } else if (consoleViewMode.value === 'screen') {
+    consoleViewMode.value = 'normal'
+  }
+}
+
+async function setConsoleViewMode(mode) {
+  if (!['normal', 'browser', 'screen'].includes(mode)) return
+
+  if (mode === 'screen') {
+    const target = consoleShellRef.value
+    if (!target || typeof target.requestFullscreen !== 'function') {
+      ElMessage.warning(t('user.instanceDetail.consoleViewFullscreenUnavailable'))
+      return
+    }
+    try {
+      await target.requestFullscreen()
+      consoleViewMode.value = 'screen'
+    } catch {
+      ElMessage.error(t('user.instanceDetail.consoleViewFullscreenFailed'))
+    }
+    return
+  }
+
+  if (document.fullscreenElement === consoleShellRef.value && document.exitFullscreen) {
+    try {
+      await document.exitFullscreen()
+    } catch {
+      // Keep the selected view mode in sync even if the browser already exited.
+    }
+  }
+  consoleViewMode.value = mode
+}
+
+function handleDialogClosed() {
+  void setConsoleViewMode('normal')
+  disconnect()
 }
 
 function sendShortcut(id) {
@@ -699,14 +775,21 @@ async function connect() {
 
 watch(() => props.modelValue, async visible => {
   if (visible) {
+    consoleViewMode.value = 'normal'
     await nextTick()
     connect()
   } else {
+    void setConsoleViewMode('normal')
     disconnect()
   }
 }, { immediate: true })
 
-onBeforeUnmount(disconnect)
+onMounted(() => document.addEventListener('fullscreenchange', handleConsoleFullscreenChange))
+onBeforeUnmount(() => {
+  document.removeEventListener('fullscreenchange', handleConsoleFullscreenChange)
+  void setConsoleViewMode('normal')
+  disconnect()
+})
 </script>
 
 <style scoped>
@@ -724,6 +807,12 @@ onBeforeUnmount(disconnect)
 }
 
 .console-protocols {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.console-view-modes {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -792,5 +881,61 @@ onBeforeUnmount(disconnect)
 .vnc-screen :deep(canvas) {
   max-width: 100%;
   max-height: 100%;
+}
+
+:global(.vnc-dialog.is-fullscreen) {
+  box-sizing: border-box;
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  flex-direction: column;
+  margin: 0;
+}
+
+:global(.vnc-dialog.is-fullscreen .el-dialog__body) {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+:global(.vnc-dialog.is-fullscreen .console-shell) {
+  min-height: calc(100vh - 112px);
+}
+
+:global(.vnc-dialog.is-fullscreen .vnc-screen),
+:global(.vnc-dialog.is-fullscreen .spice-frame),
+:global(.vnc-dialog.is-fullscreen .web-console-frame),
+:global(.vnc-dialog.is-fullscreen .console-terminal-container) {
+  height: calc(100vh - 220px);
+  max-height: none;
+}
+
+.console-shell:fullscreen {
+  box-sizing: border-box;
+  display: flex;
+  width: 100vw;
+  height: 100vh;
+  min-height: 0;
+  flex-direction: column;
+  overflow: auto;
+  padding: 12px;
+  background: var(--el-bg-color);
+}
+
+.console-shell:fullscreen .vnc-shell,
+.console-shell:fullscreen .spice-shell,
+.console-shell:fullscreen .web-console-shell,
+.console-shell:fullscreen .terminal-shell {
+  flex: 1;
+  min-height: 0;
+}
+
+.console-shell:fullscreen .vnc-screen,
+.console-shell:fullscreen .spice-frame,
+.console-shell:fullscreen .web-console-frame,
+.console-shell:fullscreen .console-terminal-container {
+  box-sizing: border-box;
+  height: calc(100vh - 170px);
+  max-height: none;
 }
 </style>
