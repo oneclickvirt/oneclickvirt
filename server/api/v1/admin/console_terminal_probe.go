@@ -32,10 +32,14 @@ const (
 // not treated as a console capability gate. The executor deadline remains the
 // outer bound if a provider shell cannot start either form.
 func consoleInteractiveProbeCommand(command string) string {
+	return consoleProbeWithSignal(command, "TERM")
+}
+
+func consoleProbeWithSignal(command, signal string) string {
 	quoted := utils.ShellSingleQuote(command)
 	script := fmt.Sprintf(`run_console_probe() {
   if command -v timeout >/dev/null 2>&1; then
-    timeout 4s sh -c %s
+    timeout -s %s 4s sh -c %s
     return $?
   fi
   sh -c %s &
@@ -43,7 +47,7 @@ func consoleInteractiveProbeCommand(command string) string {
   (
     sleep 4
     if kill -0 "$child" 2>/dev/null; then
-      kill "$child" >/dev/null 2>&1 || true
+      kill -%s "$child" >/dev/null 2>&1 || true
       printf '%s\n'
     fi
   ) &
@@ -59,12 +63,16 @@ status=$?
 case "$status" in
   124|137) printf '%s\n'; exit 0 ;;
 esac
-	exit "$status"`, quoted, quoted, consoleInteractiveProbeTimedOut, consoleInteractiveProbeMarker, consoleInteractiveProbeTimedOut)
+	exit "$status"`, signal, quoted, quoted, signal, consoleInteractiveProbeTimedOut, consoleInteractiveProbeMarker, consoleInteractiveProbeTimedOut)
 	return "sh -c " + utils.ShellSingleQuote(script)
 }
 
 func probeInteractiveConsole(executor utils.ShellExecutor, command, label string) (bool, string) {
-	output, err := executor.ExecuteWithTimeout(consoleInteractiveProbeCommand(command), consoleInteractiveProbeTimeout)
+	return runInteractiveProbe(executor, consoleInteractiveProbeCommand(command), label)
+}
+
+func runInteractiveProbe(executor utils.ShellExecutor, probe, label string) (bool, string) {
+	output, err := executor.ExecuteWithTimeout(probe, consoleInteractiveProbeTimeout)
 	started := strings.Contains(output, consoleInteractiveProbeMarker)
 	remote := strings.TrimSpace(strings.ReplaceAll(output, consoleInteractiveProbeMarker, ""))
 	if probeOutputHasImmediateFailure(remote) {
@@ -157,12 +165,11 @@ func probeKubeVirtSerialConsole(executor utils.ShellExecutor, identifier string)
 }
 
 func probeContainerRuntimeAttach(executor utils.ShellExecutor, runtime, identifier string) (bool, string) {
-	// stdin is deliberately closed for the probe. It proves the runtime can
-	// attach without sending any guest input; the real browser session gets a
-	// PTY and forwards input after the user explicitly selects Attach.
-	return probeInteractiveConsole(executor,
-		fmt.Sprintf("%s attach --no-stdin %s", runtime, utils.ShellSingleQuote(identifier)),
-		runtime+" Attach")
+	// An attach client can forward TERM to PID 1 in the guest and then keep
+	// waiting. Replace the probe shell with the client so even the fallback
+	// watchdog targets it directly. KILL cannot be forwarded to the guest.
+	command := fmt.Sprintf("exec %s attach --no-stdin %s", runtime, utils.ShellSingleQuote(identifier))
+	return runInteractiveProbe(executor, consoleProbeWithSignal(command, "KILL"), runtime+" Attach")
 }
 
 func probeKubeVirtPodAttach(executor utils.ShellExecutor, pod kubeVirtPodConsoleInfo) (bool, string) {

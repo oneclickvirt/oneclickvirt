@@ -1,12 +1,14 @@
 package admin
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -343,6 +345,52 @@ func TestConsoleProbeBoundedCommandIsShellValid(t *testing.T) {
 	check.Stdin = strings.NewReader(command)
 	if output, err := check.CombinedOutput(); err != nil {
 		t.Fatalf("bounded probe command has invalid shell syntax: %v\n%s", err, output)
+	}
+}
+
+func TestConsoleGuestShellRunsOnlyOneSuccessfulBranch(t *testing.T) {
+	for _, tc := range []struct{ first, fallback, want string }{
+		{"true", "true", "sh"},
+		{"true", "false", "sh"},
+		{"false", "true", "cmd"},
+		{"false", "false", ""},
+	} {
+		executor := &scriptedConsoleProbeExecutor{}
+		probeConsoleGuestShell(executor, tc.first, tc.fallback)
+		out, err := exec.Command("sh", "-c", executor.seen).CombinedOutput()
+		if err != nil || string(out) != tc.want {
+			t.Fatalf("shell probes %q, %q returned %q, %v; want %q", tc.first, tc.fallback, out, err, tc.want)
+		}
+	}
+}
+
+func TestContainerAttachProbeStopsSignalProxy(t *testing.T) {
+	for _, mode := range []string{"timeout", "watchdog"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			// Like docker attach, stay connected after TERM. Keep a finite
+			// lifetime even if a regression leaves a subprocess behind.
+			client := "#!/bin/sh\ntrap '' TERM\nexec sleep 10\n"
+			if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(client), 0700); err != nil {
+				t.Fatal(err)
+			}
+			executor := &scriptedConsoleProbeExecutor{}
+			probeContainerRuntimeAttach(executor, "docker", "guest-a")
+			command := executor.seen
+			if mode == "watchdog" {
+				command = strings.Replace(command, "command -v timeout", "false", 1)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), consoleInteractiveProbeTimeout)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "sh", "-c", command)
+			cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			cmd.WaitDelay = time.Second
+			out, err := cmd.CombinedOutput()
+			if err != nil || ctx.Err() != nil || !strings.Contains(string(out), consoleInteractiveProbeTimedOut) {
+				t.Fatalf("attach probe did not release the client before the executor deadline: %v, %s", err, out)
+			}
+		})
 	}
 }
 

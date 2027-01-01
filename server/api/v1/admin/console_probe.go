@@ -300,17 +300,7 @@ func probeLXDLikeGuestShell(executor utils.ShellExecutor, cli, identifier string
 	quoted := utils.ShellSingleQuote(identifier)
 	unixProbe := fmt.Sprintf("%s exec %s -- sh -c ':'", cli, quoted)
 	windowsProbe := fmt.Sprintf("%s exec %s -- cmd.exe /c exit", cli, quoted)
-	command := fmt.Sprintf("%s >/dev/null 2>&1 && printf sh || %s >/dev/null 2>&1 && printf cmd", consoleProbeBoundedCommand(unixProbe), consoleProbeBoundedCommand(windowsProbe))
-	output, err := executor.ExecuteWithTimeout(command, consoleRuntimeProbeTimeout)
-	if err != nil {
-		return ""
-	}
-	switch strings.TrimSpace(output) {
-	case "sh", "cmd":
-		return strings.TrimSpace(output)
-	default:
-		return ""
-	}
+	return probeConsoleGuestShell(executor, unixProbe, windowsProbe)
 }
 
 func probeLXDLikeSerialConsole(executor utils.ShellExecutor, cli, identifier string) (bool, string) {
@@ -478,16 +468,7 @@ func probeContainerGuestShell(executor utils.ShellExecutor, runtime, identifier 
 	quoted := utils.ShellSingleQuote(identifier)
 	unixProbe := fmt.Sprintf("%s exec %s sh -c ':'", runtime, quoted)
 	windowsProbe := fmt.Sprintf("%s exec %s cmd.exe /c exit", runtime, quoted)
-	command := fmt.Sprintf("%s >/dev/null 2>&1 && printf sh || %s >/dev/null 2>&1 && printf cmd", consoleProbeBoundedCommand(unixProbe), consoleProbeBoundedCommand(windowsProbe))
-	output, err := executor.ExecuteWithTimeout(command, consoleRuntimeProbeTimeout)
-	if err != nil {
-		return ""
-	}
-	shell := strings.TrimSpace(output)
-	if shell == "sh" || shell == "cmd" {
-		return shell
-	}
-	return ""
+	return probeConsoleGuestShell(executor, unixProbe, windowsProbe)
 }
 
 func containerRuntimeExecConsoleCommand(runtime, identifier, shell string) string {

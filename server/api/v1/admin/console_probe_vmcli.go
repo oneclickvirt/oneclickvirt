@@ -416,7 +416,10 @@ func probeVagrantGuestShell(executor utils.ShellExecutor, directory string) bool
 }
 
 func probeConsoleGuestShell(executor utils.ShellExecutor, unixProbe, windowsProbe string) string {
-	command := fmt.Sprintf("%s >/dev/null 2>&1 && printf sh || %s >/dev/null 2>&1 && printf cmd", consoleProbeBoundedCommand(unixProbe), consoleProbeBoundedCommand(windowsProbe))
+	// POSIX && and || have equal precedence. Chaining both probes with
+	// printf would also print "cmd" after a successful Linux probe.
+	command := fmt.Sprintf("if %s >/dev/null 2>&1; then printf sh; elif %s >/dev/null 2>&1; then printf cmd; fi",
+		consoleProbeBoundedCommand(unixProbe), consoleProbeBoundedCommand(windowsProbe))
 	output, err := executor.ExecuteWithTimeout(command, consoleRuntimeProbeTimeout)
 	if err != nil {
 		return ""
