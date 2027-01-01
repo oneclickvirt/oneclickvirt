@@ -464,9 +464,15 @@ func TestRecentPublishedSeedMigrationDisablesOnlyUntouchedDefaults(t *testing.T)
 	}
 	var rows []system.SystemImage
 	for _, seed := range desired {
-		seed.Status = "active"
-		rows = append(rows, seed)
-		manual := seed
+		oldURL := strings.Replace(seed.URL, "20261227", "20261220", 1)
+		if oldURL == seed.URL {
+			t.Fatalf("test image URL has no publication date: %s", seed.URL)
+		}
+		old := seed
+		old.URL = oldURL
+		old.Status = "active"
+		rows = append(rows, old)
+		manual := old
 		manual.UpdatedAt = manual.CreatedAt.Add(time.Minute)
 		rows = append(rows, manual)
 	}
@@ -487,6 +493,9 @@ func TestRecentPublishedSeedMigrationDisablesOnlyUntouchedDefaults(t *testing.T)
 		want := "inactive"
 		if i%2 == 1 {
 			want = "active"
+		}
+		if got[i].URL != desired[i/2].URL {
+			t.Errorf("row %d URL = %q, want migrated URL %q", i, got[i].URL, desired[i/2].URL)
 		}
 		if got[i].Status != want {
 			t.Errorf("row %d (%s) status = %q, want %q", i, got[i].ProviderType, got[i].Status, want)

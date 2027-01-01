@@ -92,7 +92,12 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				continue
 			}
 			updates := map[string]interface{}{}
-			if buildDate := publishedImageBuildDate(image.URL); buildDate >= inactivePublishedImageBuildDate &&
+			recentPublishedArchive := publishedImageBuildDate(image.URL) >= inactivePublishedImageBuildDate
+			if target, ok := currentTemplates[SystemImageDedupKey(image)]; ok &&
+				publishedImageBuildDate(target.URL) >= inactivePublishedImageBuildDate {
+				recentPublishedArchive = true
+			}
+			if recentPublishedArchive &&
 				image.Status == "active" && image.CreatedAt.Equal(image.UpdatedAt) {
 				// A recent built-in archive may already have been imported while its
 				// former default was active. Bring only untouched system seeds back
