@@ -553,6 +553,58 @@ func TestWindowsInstallerSecretStaging(t *testing.T) {
 	}
 }
 
+func TestDockurrNATModuleSetup(t *testing.T) {
+	// Exercise the generated shell without touching the machine's modules
+	// or requiring Docker. Even a noisy, failing modprobe must not leak
+	// into the immutable ID used for Windows credential delivery.
+	run := func(script, image string, alreadyLoaded bool, want string) {
+		t.Helper()
+		missing := "true"
+		if alreadyLoaded {
+			missing = "false"
+		}
+		script = strings.ReplaceAll(script, dockurrNeedsComment, missing)
+		cmd := exec.Command("sh", "-ec", `
+modprobe() { loaded="$1"; echo noise; echo denied >&2; return 1; }
+docker() {
+  case "$1" in
+    inspect) echo "$IMAGE" ;;
+    create|run) printf "%064d" 0 ;;
+    *) return 2 ;;
+  esac
+}
+`+script+`
+printf "|%s" "$loaded"`)
+		cmd.Env = append(os.Environ(), "IMAGE="+image, "loaded=")
+		if output, err := cmd.CombinedOutput(); err != nil || string(output) != want {
+			t.Fatalf("image %q loaded=%t got %q, %v, want %q", image, alreadyLoaded, output, err, want)
+		}
+	}
+	cfg := provider.InstanceConfig{Name: "test"}
+	for _, ref := range []string{"dockurr/windows:11l", "dockurr/windows:2022", "dockurr/macos:14"} {
+		image, _ := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://" + ref})
+		var cmd string
+		if image.Kind == "macos" {
+			cmd = dockerMacOSRunCommand("docker", cfg, image, "", 38000, "data", dockurrHost{})
+		} else {
+			cmd = dockerDockurrWindowsRunCommand("docker", cfg, image, "", 0, 40000, "data", dockurrHost{})
+		}
+		run(cmd, ref, false, strings.Repeat("0", 64)+"|xt_comment")
+		run(cmd, ref, true, strings.Repeat("0", 64)+"|")
+	}
+	e := &routedDockerExecutor{}
+	d := NewDockerProvider().(*DockerProvider)
+	d.sshClient.SetExecutor(e)
+	d.prepareExistingDockurrNetwork(context.Background(), "test")
+	for _, ref := range []string{"dockurr/windows:latest", "dockurr/macos:latest"} {
+		run(e.commands[0], ref, false, "|xt_comment")
+		run(e.commands[0], ref, true, "|")
+	}
+	for _, ref := range []string{"debian:12", "other/dockurr/windows:latest", "spiritlhl/wds:2022", ""} {
+		run(e.commands[0], ref, false, "|")
+	}
+}
+
 func TestDockurrUnattendedWindowsEditions(t *testing.T) {
 	for _, tag := range []string{"10", "10l", "10e", "11", "11l", "11e", "latest", "xp", "7u", "2022", "custom"} {
 		image, _ := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/windows:" + tag})

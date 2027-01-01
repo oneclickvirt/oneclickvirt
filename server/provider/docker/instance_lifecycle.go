@@ -80,6 +80,7 @@ func (d *DockerProvider) sshStartInstance(ctx context.Context, id string) error 
 }
 
 func (d *DockerProvider) sshStartInstanceWithTimeout(ctx context.Context, id string, timeout time.Duration) error {
+	d.prepareExistingDockurrNetwork(ctx, id)
 	if err := utils.EnsureRuntimeContainerRunningWithTimeout(ctx, d.sshClient, d.runtime.CLI, id, timeout); err != nil {
 		return err
 	}
@@ -102,6 +103,7 @@ func (d *DockerProvider) sshRestartInstance(ctx context.Context, id string) erro
 	if err := d.stopViewer(ctx, id); err != nil {
 		return err
 	}
+	d.prepareExistingDockurrNetwork(ctx, id)
 	restartCmd := fmt.Sprintf("%s restart %s", d.runtime.CLI, shellSingleQuote(id))
 	global.APP_LOG.Debug("开始重启Docker实例",
 		zap.String("id", utils.TruncateString(id, 32)),

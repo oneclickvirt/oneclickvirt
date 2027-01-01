@@ -407,6 +407,27 @@ type dockurrHost struct {
 	xsaves          bool
 }
 
+// Dockurr tags its NAT rules with -m comment. A container with NET_ADMIN
+// cannot always autoload the host module. Keep the upstream fallback when
+// modprobe is unavailable and leave docker create's stdout strictly intact.
+const dockurrNeedsComment = `[ -d /sys/module ] && [ ! -d /sys/module/xt_comment ]`
+const dockurrLoadComment = `modprobe xt_comment >/dev/null 2>&1 || :`
+const dockurrNetworkSetup = "if " + dockurrNeedsComment + "; then " + dockurrLoadComment + "; fi\n"
+
+// A host reboot may unload xt_comment. Only prepare containers that use
+// the exact runtime images selected by detectDockerSpecialRuntimeImage.
+func (d *DockerProvider) prepareExistingDockurrNetwork(ctx context.Context, id string) {
+	if d.runtime.ProviderType != "docker" && d.runtime.ProviderType != "orbstack" {
+		return
+	}
+	cmd := fmt.Sprintf(`if %s; then
+  case "$(%s inspect --type container -f '{{.Config.Image}}' -- %s 2>/dev/null)" in
+    dockurr/windows:latest|dockurr/macos:latest) %s ;;
+  esac
+fi`, dockurrNeedsComment, d.runtime.CLI, shellSingleQuote(id), dockurrLoadComment)
+	_, _ = utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, cmd, 5*time.Second)
+}
+
 func (d *DockerProvider) probeDockurrHost(image string) dockurrHost {
 	probe := fmt.Sprintf("%s image inspect --format '{{json .Config.Entrypoint}}' %s; %s",
 		d.runtime.CLI, shellSingleQuote(image), dockerVirtualizationProbeScript())
@@ -516,7 +537,7 @@ export PASSWORD
 	if rdpPort > 0 {
 		rdp = " -p " + shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:3389/tcp", rdpPort))
 	}
-	return fmt.Sprintf("%s %s --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --label %s%s%s%s -p %s -v %s:/storage %s",
+	return dockurrNetworkSetup + fmt.Sprintf("%s %s --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --label %s%s%s%s -p %s -v %s:/storage %s",
 		cli, action,
 		shellSingleQuote(config.Name),
 		networkFlags,
@@ -1265,7 +1286,7 @@ func dockerMacOSRunCommand(cli string, config provider.InstanceConfig, image *do
 		networkFlags += " --entrypoint /usr/bin/tini"
 		runtime += " -s -- /bin/bash -ec " + shellSingleQuote(dockurrEntrypoint(0))
 	}
-	return fmt.Sprintf("%s run -d --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN%s%s -p %s -v %s:/storage %s",
+	return dockurrNetworkSetup + fmt.Sprintf("%s run -d --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN%s%s -p %s -v %s:/storage %s",
 		cli,
 		shellSingleQuote(config.Name),
 		networkFlags,
