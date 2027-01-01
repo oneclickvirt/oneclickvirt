@@ -16,6 +16,8 @@
 
     <el-dropdown
       trigger="click"
+      max-height="min(50vh, 420px)"
+      :teleported="!fullscreen"
       :disabled="!connected"
       @command="command => emit('shortcut', command)"
     >
@@ -82,6 +84,7 @@ import { useI18n } from 'vue-i18n'
 import { VNC_SHORTCUTS } from '@/utils/vncKeyboard'
 
 defineProps({
+  fullscreen: Boolean,
   connected: { type: Boolean, default: false },
   clipboardPasteAvailable: { type: Boolean, default: false },
   clipboardPasteTitle: { type: String, default: '' },

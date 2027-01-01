@@ -8,7 +8,10 @@
       @paste.capture="handleNativePaste"
     />
     <!-- 右键上下文菜单 -->
-    <Teleport to="body">
+    <Teleport
+      to="body"
+      :disabled="fullscreen"
+    >
       <div
         v-if="contextMenu.visible"
         class="terminal-context-menu"
@@ -57,6 +60,7 @@ import { copyToClipboard, getTextFromPasteEvent, readFromClipboard } from '@/uti
 const { t } = useI18n()
 
 const props = defineProps({
+  fullscreen: Boolean,
   instanceId: {
     type: [Number, String],
     required: true
@@ -93,6 +97,7 @@ let heartbeatInterval = null
 let reconnectTimeout = null
 let isIntentionallyClosed = false
 let themeObserver = null
+let resizeObserver = null
 
 // ── 右键上下文菜单 ──────────────────────────────────────────────────
 const contextMenu = reactive({
@@ -295,13 +300,9 @@ const initTerminal = () => {
     // 可以在此做选区变化时的 UI 更新（如显示复制按钮等）
   })
 
-  // 适应容器大小
-  setTimeout(() => {
-    fitAddon.fit()
-  }, 100)
-
-  // 监听窗口大小变化
-  window.addEventListener('resize', handleResize)
+  // A dialog can expand, minimize or return from SFTP without a window resize.
+  resizeObserver = new ResizeObserver(handleResize)
+  resizeObserver.observe(terminalRef.value)
 
   // 监听终端输入
   terminal.onData((data) => {
@@ -312,7 +313,7 @@ const initTerminal = () => {
 }
 
 const handleResize = () => {
-  if (fitAddon && terminal) {
+  if (fitAddon && terminal && terminalRef.value?.clientWidth && terminalRef.value.clientHeight) {
     fitAddon.fit()
     // 发送终端大小调整消息到后端
     if (websocket && websocket.readyState === WebSocket.OPEN) {
@@ -477,7 +478,8 @@ const cleanup = () => {
   isIntentionallyClosed = true
   stopHeartbeat()
   stopThemeSync()
-  window.removeEventListener('resize', handleResize)
+  resizeObserver?.disconnect()
+  resizeObserver = null
   
   if (websocket) {
     const ws = websocket

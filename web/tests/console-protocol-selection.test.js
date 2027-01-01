@@ -1,4 +1,5 @@
 import test from 'node:test'
+import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -109,15 +110,87 @@ test('admin and shared views expose the same protocol chooser', () => {
   assert.match(overviewCard, /v-if="instance\.status === 'running'"/)
 })
 
-test('console display controls provide windowed, browser-expanded, and screen-fullscreen modes', () => {
+const modes = readFileSync(resolve(process.cwd(), 'src/components/ConsoleViewModes.vue'), 'utf8')
+
+test('console display controls are shared by graphical, SSH and provider sessions', () => {
+  for (const file of ['VNCDialog', 'GlobalSSHManager', 'AdminProviderTerminal']) {
+    const source = readFileSync(resolve(process.cwd(), 'src/components', file + '.vue'), 'utf8')
+    assert.match(source, /<ConsoleViewModes/)
+  }
   assert.match(component, /:fullscreen="consoleViewMode === 'browser'"/)
-  assert.match(component, /setConsoleViewMode\('normal'\)/)
-  assert.match(component, /setConsoleViewMode\('browser'\)/)
-  assert.match(component, /requestFullscreen\(\)/)
-  assert.match(component, /document\.exitFullscreen\(\)/)
-  assert.match(component, /addEventListener\('fullscreenchange', handleConsoleFullscreenChange\)/)
-  assert.match(component, /consoleViewExitScreen/)
-  assert.match(component, /console-shell:fullscreen/)
+  assert.match(modes, /setConsoleViewMode\('normal'\)/)
+  assert.match(modes, /setConsoleViewMode\('browser'\)/)
+  assert.match(modes, /consoleViewExitScreen/)
+  assert.match(modes, /addEventListener\('fullscreenchange', handleConsoleFullscreenChange\)/)
+  assert.match(modes, /removeEventListener\('fullscreenchange', handleConsoleFullscreenChange\)/)
+})
+
+function viewSession() {
+  const consoleViewMode = { value: 'normal' }
+  const messages = []
+  const document = {
+    fullscreenElement: null,
+    async exitFullscreen() { this.fullscreenElement = null }
+  }
+  const dialog = { async requestFullscreen() { document.fullscreenElement = this } }
+  const context = vm.createContext({
+    document, dialog, consoleViewMode, t: key => key,
+    ElMessage: { warning: key => messages.push(key), error: key => messages.push(key) }
+  })
+  const start = modes.indexOf('function isConsoleFullscreen()')
+  const end = modes.indexOf('watch(() => props.visible', start)
+  assert.ok(start > 0 && end > start)
+  vm.runInContext(modes.slice(start, end), context)
+  return { context, consoleViewMode, document, dialog, messages }
+}
+
+test('switching view modes and pressing Escape leaves the session open', async () => {
+  const { context, consoleViewMode, document, dialog } = viewSession()
+  await context.setConsoleViewMode('screen')
+  assert.equal(document.fullscreenElement, dialog)
+  assert.equal(consoleViewMode.value, 'screen')
+  await context.setConsoleViewMode('browser')
+  context.handleConsoleFullscreenChange()
+  assert.equal(document.fullscreenElement, null)
+  assert.equal(consoleViewMode.value, 'browser')
+  let stopped = 0
+  const escape = { key: 'Escape', stopPropagation() { stopped++ } }
+  context.handleConsoleEscape(escape)
+  assert.equal(consoleViewMode.value, 'normal')
+  context.handleConsoleEscape(escape)
+  assert.equal(stopped, 1)
+  await context.setConsoleViewMode('screen')
+  await document.exitFullscreen()
+  context.handleConsoleFullscreenChange()
+  assert.equal(consoleViewMode.value, 'normal')
+})
+
+test('hidden consoles never claim or exit another dialog’s fullscreen session', async () => {
+  const { context, document, consoleViewMode } = viewSession()
+  context.dialog = null
+  context.handleConsoleFullscreenChange()
+  assert.equal(consoleViewMode.value, 'normal')
+  const other = {}
+  document.fullscreenElement = other
+  await context.setConsoleViewMode('normal')
+  assert.equal(document.fullscreenElement, other)
+})
+
+test('browser fullscreen denial preserves the actual view mode', async () => {
+  const { context, consoleViewMode, document, messages } = viewSession()
+  await context.setConsoleViewMode('browser')
+  document.fullscreenEnabled = false
+  await context.setConsoleViewMode('screen')
+  assert.equal(consoleViewMode.value, 'browser')
+  document.fullscreenEnabled = true
+  await context.setConsoleViewMode('screen')
+  document.exitFullscreen = async () => { throw new Error('denied') }
+  await context.setConsoleViewMode('normal')
+  assert.equal(consoleViewMode.value, 'screen')
+  assert.deepEqual(messages, [
+    'user.instanceDetail.consoleViewFullscreenUnavailable',
+    'user.instanceDetail.consoleViewFullscreenFailed'
+  ])
 })
 
 test('the shared chooser labels detected native SSH without changing Web SSH', () => {

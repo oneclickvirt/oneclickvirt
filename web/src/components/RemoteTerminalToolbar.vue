@@ -83,6 +83,7 @@ const emit = defineEmits(['update:activeView', 'action'])
 .remote-terminal-toolbar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
 }
@@ -110,8 +111,13 @@ const emit = defineEmits(['update:activeView', 'action'])
 
 .remote-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.remote-terminal-toolbar .el-button {
+  margin-left: 0;
 }
 
 .remote-actions :deep(.el-button .el-icon) {

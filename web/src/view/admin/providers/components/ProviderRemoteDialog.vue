@@ -1,7 +1,9 @@
 <template>
   <el-dialog
     :model-value="visible"
-    class="remote-terminal-dialog"
+    class="remote-terminal-dialog console-view-dialog"
+    :fullscreen="viewMode === 'browser'"
+    :close-on-press-escape="viewMode === 'normal'"
     :title="$t('admin.providers.remoteConnect') + ' - ' + (row?.name || '')"
     width="92%"
     top="3vh"
@@ -13,6 +15,7 @@
       <AdminProviderTerminal
         v-if="row && visible"
         :key="terminalKey"
+        v-model:view-mode="viewMode"
         :provider-id="row.id"
         :provider-name="row.name"
         :provider-username="row.username || ''"
@@ -30,19 +33,25 @@
 </template>
 
 <script setup>
+import { ref, watch } from 'vue'
 import AdminProviderTerminal from '@/components/AdminProviderTerminal.vue'
 
-defineProps({
+const props = defineProps({
   visible: { type: Boolean, default: false },
   row: { type: Object, default: null },
   terminalKey: { type: Number, default: 0 }
 })
 
 defineEmits(['update:visible', 'closed'])
+
+const viewMode = ref('normal')
+watch(() => props.visible, () => { viewMode.value = 'normal' })
 </script>
 
 <style scoped>
 .remote-terminal-wrapper {
+  flex: 1;
+  min-width: 0;
   height: 72vh;
   min-height: 520px;
 }
@@ -56,5 +65,10 @@ defineEmits(['update:visible', 'closed'])
     height: 62vh;
     min-height: 360px;
   }
+}
+
+.remote-terminal-dialog:is(.is-fullscreen, :fullscreen) .remote-terminal-wrapper {
+  height: auto;
+  min-height: 0;
 }
 </style>

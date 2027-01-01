@@ -8,6 +8,8 @@
       @action="handleToolbarAction"
     />
 
+    <ConsoleViewModes v-model="viewMode" />
+
     <el-alert
       v-if="!supportsFileTransfer"
       :title="t(agentUnavailableAlertTitle)"
@@ -43,7 +45,10 @@
     </div>
 
     <!-- 右键上下文菜单 -->
-    <Teleport to="body">
+    <Teleport
+      to="body"
+      :disabled="viewMode === 'screen'"
+    >
       <div
         v-if="contextMenu.visible"
         class="terminal-context-menu"
@@ -88,6 +93,7 @@ import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import SFTPPanel from '@/components/SFTPPanel.vue'
 import { Refresh } from '@element-plus/icons-vue'
+import ConsoleViewModes from '@/components/ConsoleViewModes.vue'
 import RemoteTerminalToolbar from '@/components/RemoteTerminalToolbar.vue'
 import { applyTerminalTheme } from '@/utils/terminalTheme'
 import { copyToClipboard, getTextFromPasteEvent, readFromClipboard } from '@/utils/clipboard'
@@ -107,6 +113,7 @@ defineEmits(['close'])
 
 const terminalRef = ref(null)
 const sftpPanelRef = ref(null)
+const viewMode = defineModel('viewMode', { type: String, default: 'normal' })
 const activeView = ref('terminal')
 const manualReconnecting = ref(false)
 let terminal = null
@@ -367,7 +374,6 @@ const initTerminal = () => {
   resizeDisposable = terminal.onResize(({ cols, rows }) => {
     if (!isCleanedUp && websocket && websocket.readyState === WebSocket.OPEN) {
       websocket.send(JSON.stringify({ type: 'resize', cols, rows }))
-      try { fitAddon.fit() } catch (error) { ignoreNonCriticalTerminalError(error) }
     }
   })
 

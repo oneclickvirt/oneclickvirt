@@ -171,7 +171,7 @@ export default {
   consoleViewScreen: "Full screen",
   consoleViewExitScreen: "Exit full screen",
   consoleViewFullscreenUnavailable: "Full screen is unavailable in this browser",
-  consoleViewFullscreenFailed: "Unable to enter full screen",
+  consoleViewFullscreenFailed: "Unable to switch full-screen mode",
   consoleSpiceHint: "The SPICE console is connected through a secure proxy. Clipboard support depends on browser permissions and the guest OS.",
   consoleSpicePreparing: "Verifying the SPICE console proxy...",
   consoleSpicePreflightFailed: "SPICE console proxy verification failed",

@@ -41,6 +41,7 @@ export const useSSHStore = defineStore('ssh', {
         mode,
         shareToken: options.shareToken || '',
         activeView: 'terminal',
+        viewMode: 'normal',
         instanceId,
         createdAt: Date.now()
       }

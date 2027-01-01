@@ -3,14 +3,15 @@
     :model-value="modelValue"
     :title="title"
     width="900px"
+    top="5vh"
     :fullscreen="consoleViewMode === 'browser'"
+    :close-on-press-escape="consoleViewMode === 'normal'"
     destroy-on-close
-    class="vnc-dialog"
+    class="vnc-dialog console-view-dialog"
     @update:model-value="emit('update:modelValue', $event)"
     @closed="handleDialogClosed"
   >
     <div
-      ref="consoleShellRef"
       v-loading="loadingCapabilities"
       class="console-shell"
     >
@@ -32,36 +33,10 @@
         </el-button>
       </div>
 
-      <div
-        class="console-view-modes"
-        role="group"
-        :aria-label="t('user.instanceDetail.consoleViewModes')"
-      >
-        <el-button
-          size="small"
-          :type="consoleViewMode === 'normal' ? 'primary' : 'default'"
-          :aria-pressed="consoleViewMode === 'normal'"
-          @click="setConsoleViewMode('normal')"
-        >
-          {{ t('user.instanceDetail.consoleViewNormal') }}
-        </el-button>
-        <el-button
-          size="small"
-          :type="consoleViewMode === 'browser' ? 'primary' : 'default'"
-          :aria-pressed="consoleViewMode === 'browser'"
-          @click="setConsoleViewMode('browser')"
-        >
-          {{ t('user.instanceDetail.consoleViewBrowser') }}
-        </el-button>
-        <el-button
-          size="small"
-          :type="consoleViewMode === 'screen' ? 'primary' : 'default'"
-          :aria-pressed="consoleViewMode === 'screen'"
-          @click="setConsoleViewMode(consoleViewMode === 'screen' ? 'normal' : 'screen')"
-        >
-          {{ consoleViewMode === 'screen' ? t('user.instanceDetail.consoleViewExitScreen') : t('user.instanceDetail.consoleViewScreen') }}
-        </el-button>
-      </div>
+      <ConsoleViewModes
+        v-model="consoleViewMode"
+        :visible="modelValue"
+      />
 
       <el-alert
         v-if="!selectedProtocol && capabilities.length"
@@ -129,6 +104,7 @@
           </el-tag>
         </div>
         <VNCShortcutToolbar
+          :fullscreen="consoleViewMode === 'screen'"
           :connected="status === 'connected'"
           :clipboard-paste-available="clipboardPasteAvailable"
           :clipboard-paste-title="clipboardPasteTitle"
@@ -205,6 +181,7 @@
       >
         <ConsoleTerminal
           :key="selectedProtocol"
+          :fullscreen="consoleViewMode === 'screen'"
           :instance-id="instanceId"
           :protocol="selectedProtocol"
           :scope="scope"
@@ -236,7 +213,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import RFB from '@novnc/novnc'
@@ -247,6 +224,7 @@ import {
   repairScopedInstanceConsole
 } from '@/api/console'
 import VNCShortcutToolbar from '@/components/VNCShortcutToolbar.vue'
+import ConsoleViewModes from '@/components/ConsoleViewModes.vue'
 import ConsoleTerminal from '@/components/ConsoleTerminal.vue'
 import { sendVNCShortcut } from '@/utils/vncKeyboard'
 import { copyToClipboard, readFromClipboard } from '@/utils/clipboard'
@@ -266,7 +244,6 @@ const emit = defineEmits(['update:modelValue'])
 const { t } = useI18n()
 
 const screenRef = ref(null)
-const consoleShellRef = ref(null)
 const rfb = ref(null)
 const consoleViewMode = ref('normal')
 const connecting = ref(false)
@@ -378,44 +355,8 @@ function focusScreen() {
   }
 }
 
-function handleConsoleFullscreenChange() {
-  if (document.fullscreenElement === consoleShellRef.value) {
-    consoleViewMode.value = 'screen'
-  } else if (consoleViewMode.value === 'screen') {
-    consoleViewMode.value = 'normal'
-  }
-}
-
-async function setConsoleViewMode(mode) {
-  if (!['normal', 'browser', 'screen'].includes(mode)) return
-
-  if (mode === 'screen') {
-    const target = consoleShellRef.value
-    if (!target || typeof target.requestFullscreen !== 'function') {
-      ElMessage.warning(t('user.instanceDetail.consoleViewFullscreenUnavailable'))
-      return
-    }
-    try {
-      await target.requestFullscreen()
-      consoleViewMode.value = 'screen'
-    } catch {
-      ElMessage.error(t('user.instanceDetail.consoleViewFullscreenFailed'))
-    }
-    return
-  }
-
-  if (document.fullscreenElement === consoleShellRef.value && document.exitFullscreen) {
-    try {
-      await document.exitFullscreen()
-    } catch {
-      // Keep the selected view mode in sync even if the browser already exited.
-    }
-  }
-  consoleViewMode.value = mode
-}
-
 function handleDialogClosed() {
-  void setConsoleViewMode('normal')
+  consoleViewMode.value = 'normal'
   disconnect()
 }
 
@@ -779,31 +720,22 @@ watch(() => props.modelValue, async visible => {
     await nextTick()
     connect()
   } else {
-    void setConsoleViewMode('normal')
     disconnect()
   }
 }, { immediate: true })
 
-onMounted(() => document.addEventListener('fullscreenchange', handleConsoleFullscreenChange))
-onBeforeUnmount(() => {
-  document.removeEventListener('fullscreenchange', handleConsoleFullscreenChange)
-  void setConsoleViewMode('normal')
-  disconnect()
-})
+onBeforeUnmount(disconnect)
 </script>
 
 <style scoped>
-.vnc-shell {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .console-shell {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 10px;
-  min-height: 160px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
 }
 
 .console-protocols {
@@ -812,10 +744,8 @@ onBeforeUnmount(() => {
   gap: 8px;
 }
 
-.console-view-modes {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+.console-protocols .el-button {
+  margin-left: 0;
 }
 
 .console-error {
@@ -830,52 +760,41 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
 }
 
-.spice-shell {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.web-console-shell {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.web-console-frame {
-  width: 100%;
-  height: min(70vh, 720px);
-  min-height: 480px;
-  border: 1px solid var(--el-border-color);
-  background: #111827;
-}
-
+.vnc-shell,
+.spice-shell,
+.web-console-shell,
 .terminal-shell {
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
   gap: 8px;
 }
 
-.spice-frame {
+.vnc-screen,
+.spice-frame,
+.web-console-frame,
+.terminal-shell .console-terminal-container {
   width: 100%;
+  flex: 1 1 auto;
   height: min(70vh, 620px);
-  min-height: 420px;
+  min-height: 80px;
   border: 1px solid var(--el-border-color);
   background: #111827;
+}
+
+.web-console-frame {
+  height: min(70vh, 720px);
 }
 
 .vnc-status {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
 }
 
 .vnc-screen {
-  width: 100%;
-  height: min(70vh, 620px);
-  min-height: 420px;
   overflow: hidden;
-  background: #111827;
-  border: 1px solid var(--el-border-color);
 }
 
 .vnc-screen :deep(canvas) {
@@ -883,59 +802,7 @@ onBeforeUnmount(() => {
   max-height: 100%;
 }
 
-:global(.vnc-dialog.is-fullscreen) {
-  box-sizing: border-box;
-  display: flex;
-  width: 100vw;
-  height: 100vh;
-  flex-direction: column;
-  margin: 0;
-}
-
-:global(.vnc-dialog.is-fullscreen .el-dialog__body) {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-}
-
-:global(.vnc-dialog.is-fullscreen .console-shell) {
-  min-height: calc(100vh - 112px);
-}
-
-:global(.vnc-dialog.is-fullscreen .vnc-screen),
-:global(.vnc-dialog.is-fullscreen .spice-frame),
-:global(.vnc-dialog.is-fullscreen .web-console-frame),
-:global(.vnc-dialog.is-fullscreen .console-terminal-container) {
-  height: calc(100vh - 220px);
-  max-height: none;
-}
-
-.console-shell:fullscreen {
-  box-sizing: border-box;
-  display: flex;
-  width: 100vw;
-  height: 100vh;
-  min-height: 0;
-  flex-direction: column;
-  overflow: auto;
-  padding: 12px;
-  background: var(--el-bg-color);
-}
-
-.console-shell:fullscreen .vnc-shell,
-.console-shell:fullscreen .spice-shell,
-.console-shell:fullscreen .web-console-shell,
-.console-shell:fullscreen .terminal-shell {
-  flex: 1;
-  min-height: 0;
-}
-
-.console-shell:fullscreen .vnc-screen,
-.console-shell:fullscreen .spice-frame,
-.console-shell:fullscreen .web-console-frame,
-.console-shell:fullscreen .console-terminal-container {
-  box-sizing: border-box;
-  height: calc(100vh - 170px);
-  max-height: none;
+:global(.vnc-dialog:fullscreen .el-dialog__header) {
+  display: none;
 }
 </style>

@@ -10,11 +10,14 @@
         v-model="conn.visible"
         :title="t('user.instanceDetail.sshTerminalTitle', { name: conn.instanceName })"
         width="80%"
+        top="5vh"
         :before-close="() => closeConnection(conn.connectionKey)"
         :destroy-on-close="false"
         :append-to-body="true"
         :close-on-click-modal="false"
-        class="ssh-terminal-dialog"
+        :fullscreen="conn.viewMode === 'browser'"
+        :close-on-press-escape="conn.viewMode === 'normal'"
+        class="ssh-terminal-dialog console-view-dialog"
       >
         <template #header>
           <div class="ssh-dialog-header">
@@ -27,6 +30,10 @@
               @update:active-view="(view) => setConnectionView(conn.connectionKey, view)"
               @action="(action) => handleToolbarAction(action, conn)"
             />
+            <ConsoleViewModes
+              v-model="sshStore.connections[conn.connectionKey].viewMode"
+              :visible="conn.visible"
+            />
           </div>
         </template>
         <div class="ssh-dialog-content">
@@ -37,6 +44,7 @@
             <SSHTerminal
               :ref="el => setTerminalRef(conn.connectionKey, el)"
               :instance-id="conn.instanceId"
+              :fullscreen="conn.viewMode === 'screen'"
               :instance-name="conn.instanceName"
               :is-admin="conn.isAdmin || false"
               :mode="conn.mode || 'ssh'"
@@ -93,6 +101,7 @@ import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import SSHTerminal from '@/components/SSHTerminal.vue'
 import SFTPPanel from '@/components/SFTPPanel.vue'
+import ConsoleViewModes from '@/components/ConsoleViewModes.vue'
 import RemoteTerminalToolbar from '@/components/RemoteTerminalToolbar.vue'
 
 const { t } = useI18n()
@@ -774,12 +783,16 @@ const openSSHInNewWindow = (conn) => {
 }
 
 .ssh-dialog-header {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
   padding: 12px 20px;
   background-color: #ffffff;
 }
 
 .ssh-dialog-content {
-  height: 600px;
+  flex: 1;
+  min-width: 0;
   background-color: var(--terminal-bg);
   border-radius: 4px;
   overflow: hidden;
@@ -789,7 +802,7 @@ const openSSHInNewWindow = (conn) => {
 
 .terminal-panel,
 .sftp-panel {
-  flex: 1;
+  flex: 1 1 600px;
   min-height: 0;
 }
 

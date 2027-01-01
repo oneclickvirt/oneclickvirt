@@ -171,7 +171,7 @@ export default {
   consoleViewScreen: "屏幕全屏",
   consoleViewExitScreen: "退出全屏",
   consoleViewFullscreenUnavailable: "当前浏览器不支持全屏",
-  consoleViewFullscreenFailed: "无法进入全屏",
+  consoleViewFullscreenFailed: "无法切换全屏模式",
   consoleSpiceHint: "SPICE 控制台已通过安全代理连接；剪贴板能力取决于浏览器权限和访客系统。",
   consoleSpicePreparing: "正在验证 SPICE 控制台代理...",
   consoleSpicePreflightFailed: "SPICE 控制台代理验证失败",

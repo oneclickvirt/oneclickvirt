@@ -9,7 +9,10 @@
       ref="terminalRef"
       class="terminal"
     />
-    <Teleport to="body">
+    <Teleport
+      to="body"
+      :disabled="fullscreen"
+    >
       <div
         v-if="contextMenu.visible"
         class="terminal-context-menu"
@@ -61,6 +64,7 @@ import { createSerialConsoleInputFilter } from '@/utils/serialConsoleInput'
 import { applyTerminalTheme } from '@/utils/terminalTheme'
 
 const props = defineProps({
+  fullscreen: Boolean,
   instanceId: { type: [Number, String], required: true },
   protocol: { type: String, required: true },
   scope: { type: String, default: 'user' },
