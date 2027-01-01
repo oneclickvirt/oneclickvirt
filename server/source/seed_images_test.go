@@ -77,11 +77,7 @@ func TestDockerRuntimeImagesDefaultInactiveAndHighRequirement(t *testing.T) {
 	}
 
 	for _, img := range images {
-		if img.OSType == "ios" {
-			if img.Status != "active" {
-				t.Fatalf("%s status = %s, want active on hosts satisfying the strict iDroid capability gate", img.Name, img.Status)
-			}
-		} else if img.Status != "inactive" {
+		if img.Status != "inactive" {
 			t.Fatalf("%s status = %s, want inactive", img.Name, img.Status)
 		}
 		switch img.OSType {
@@ -106,10 +102,10 @@ func TestDockerRuntimeImagesDefaultInactiveAndHighRequirement(t *testing.T) {
 	}
 }
 
-func TestIDroidDefaultsActiveButRequiresKnownArm64Capabilities(t *testing.T) {
+func TestIDroidDefaultsInactiveButRequiresKnownArm64Capabilities(t *testing.T) {
 	images := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:latest"})
-	if len(images) != 2 || images[0].Status != "active" || images[0].Architecture != "arm64" || images[1].ProviderType != "orbstack" || images[1].Architecture != "arm64" {
-		t.Fatalf("iDroid image should be active and arm64-specific: %#v", images)
+	if len(images) != 2 || images[0].Status != "inactive" || images[0].Architecture != "arm64" || images[1].ProviderType != "orbstack" || images[1].Status != "inactive" || images[1].Architecture != "arm64" {
+		t.Fatalf("iDroid image should be inactive by default and arm64-specific: %#v", images)
 	}
 	profile, ok := utils.GuestProfileForImage(images[0].OSType, images[0].InstanceType, images[0].Name, images[0].URL)
 	if !ok || !profile.RequiresKnownHost || profile.MinKernelVersion != "5.13" || profile.MinMemoryMB != 8192 || profile.MinDiskMB != 40960 {

@@ -555,7 +555,7 @@ func defaultSystemImageStatus(providerType, instanceType, osType string) string 
 	}
 
 	switch utils.NormalizeOSType(osType) {
-	case "debian", "alpine", "ios":
+	case "debian", "alpine":
 		return "active"
 	default:
 		return "inactive"

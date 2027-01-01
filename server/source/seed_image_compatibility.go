@@ -168,17 +168,18 @@ const oldOpenCoreImageURL = "https://github.com/oneclickvirt/macos/raw/refs/head
 // identity and old defaults. An explicit admin edit must survive every sync.
 func repairMobileRuntimeDefaults(tx *gorm.DB, desired []system.SystemImage) error {
 	const emulator = "docker://budtmo/docker-android:"
-	const idroid = "docker://ghcr.io/tiann/idroid:latest"
-	builtins := map[string]bool{idroid: true}
+	const idroidPrefix = "docker://ghcr.io/tiann/idroid:"
+	builtins := map[string]bool{}
 	for _, u := range getDefaultImageURLs() {
-		if strings.HasPrefix(u, emulator) {
+		if strings.HasPrefix(u, emulator) || strings.HasPrefix(u, idroidPrefix) {
 			builtins[u] = true
 		}
 	}
 	type key struct{ provider, url string }
 	seeds := make(map[key]system.SystemImage)
 	for _, seed := range desired {
-		if builtins[seed.URL] && seed.InstanceType == "container" && (seed.ProviderType == "docker" || seed.ProviderType == "orbstack") {
+		if (builtins[seed.URL] || (seed.OSType == "ios" && strings.HasPrefix(seed.URL, idroidPrefix))) &&
+			seed.InstanceType == "container" && (seed.ProviderType == "docker" || seed.ProviderType == "orbstack") {
 			seeds[key{seed.ProviderType, seed.URL}] = seed
 		}
 	}
@@ -187,7 +188,7 @@ func repairMobileRuntimeDefaults(tx *gorm.DB, desired []system.SystemImage) erro
 	}
 	var rows []system.SystemImage
 	if err := tx.Where("created_by IS NULL AND created_at = updated_at AND instance_type = ?", "container").
-		Where("(url = ? OR url LIKE ?)", idroid, emulator+"%").Find(&rows).Error; err != nil {
+		Where("(url LIKE ? OR url LIKE ?)", idroidPrefix+"%", emulator+"%").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
@@ -199,7 +200,7 @@ func repairMobileRuntimeDefaults(tx *gorm.DB, desired []system.SystemImage) erro
 		}
 		change := map[string]any{}
 		switch {
-		case row.URL == idroid && row.Status == "inactive" && row.MinMemoryMB == 8192 && row.MinDiskMB == 40960:
+		case strings.HasPrefix(row.URL, idroidPrefix) && row.Status == "active":
 			change["status"] = seed.Status
 		case row.URL == emulator+"emulator_14.0" && row.Status == "inactive" && row.MinMemoryMB == 2048 && row.MinDiskMB == 15360,
 			strings.HasPrefix(row.URL, emulator) && row.MinMemoryMB == 4096 && row.MinDiskMB == 16384:
