@@ -259,7 +259,7 @@
   "checkPluginUpdateAgain": "重新检查",
   "remoteSandbox": "准备 DSH Remote 工作区",
   "remoteUnavailable": "DSH Remote 不可用",
-  "remoteUnavailableHint": "请在 DSH 插件管理器中启用“主机”（Execution Host），再刷新实例详情。也可以使用可选的 dsh-remote 创建 SSH 镜像工作区。",
+  "remoteUnavailableHint": "启用 DSH 内置主机服务后可添加远程工作区。SSH 控制台可单独使用。",
   "remotePath": "远程目录",
   "remotePathHint": "填写 SSH 用户可访问的现有目录绝对路径。",
   "remoteWorkspaceWarning": "DSH Remote 将创建备用连接、本地镜像并在 ~/.ssh/config 写入主机配置。默认使用 SSH Agent。勾选后只为已信任的主机将密码保存到系统安全凭据存储。当前主机和对话保持不变。",
@@ -447,7 +447,12 @@
     "REMOTE_UNAVAILABLE": "请在 DSH 中启用对应的远程工作区扩展。",
     "FORBIDDEN": "当前账号或 API Token 缺少操作权限。旧版 DSH 设备令牌可通过重新登录更新权限。",
     "CONNECTION_FAILED": "主控没有响应。重试操作前请先检查任务。",
-    "INSTANCE_NOT_RUNNING": "请先启动或解锁实例。"
+    "INSTANCE_NOT_RUNNING": "请先启动或解锁实例。",
+    "TERMINAL_UNAVAILABLE": "此终端不可用，请检查 SSH 配置或选择其他连接方式。",
+    "TERMINAL_CONNECT": "连接失败，请检查实例权限、SSH 配置和 WebSocket 转发。",
+    "TERMINAL_LIMIT": "请先关闭闲置的终端。",
+    "TERMINAL_CLOSED": "终端已断开，请重新连接。",
+    "TERMINAL_OVERFLOW": "输入内容过多，请重新连接后分段粘贴。"
   },
   "durationDays": "{n} 天",
   "durationHours": "{n} 小时",
@@ -537,5 +542,16 @@
   "diskSpec": "硬盘规格",
   "networkDefault": "平台默认",
   "verifiedSSH": "SSH 目录验证通过",
-  "mayCancel": "可取消"
+  "mayCancel": "可取消",
+  "execEnableHint": "要为当前 DSH 配置启用主机服务吗？DSH 会列出本机 SSH 配置中已命名的主机。启用后不会自动连接或切换当前对话。",
+  "confirmEnable": "确认启用主机",
+  "execReady": "主机服务已就绪，可选择目录创建工作区。",
+  "execRestart": "DSH 已保存主机设置。请重启 DSH 后重新打开实例，加载主机服务。",
+  "execUnsupported": "当前 DSH 无法在此启用主机，请使用支持主机服务的 DSH 0.4 配置。",
+  "execEnableFailed": "DSH 未能启用主机。请检查当前版本是否包含主机服务，以及配置目录是否可写。",
+  "terminalConnecting": "连接中…",
+  "terminalConnected": "已连接",
+  "terminalClosed": "已断开",
+  "terminalInput": "Linux 终端输入",
+  "terminalReconnect": "重新连接"
 }

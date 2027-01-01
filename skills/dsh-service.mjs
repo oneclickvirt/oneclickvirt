@@ -55,6 +55,12 @@ export function baseAddress(value, allowHTTP = false) {
   if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) && !allowHTTP) throw new VirtError('HTTPS_REQUIRED', 'Use HTTPS or explicitly allow HTTP for this deployment')
   return (url.origin + url.pathname.replace(/\/(?:api(?:\/v1)?)\/?$/, '').replace(/\/+$/, ''))
 }
+// Match the controller's Linux families. Older imports may only have an image name.
+export function isLinuxGuest(guest) {
+  const os = String(guest?.osType || guest?.os_type || '').trim()
+  const name = /^(?:unknown|other)?$/i.test(os) ? guest?.image : os
+  return /(?:^|[\s_:/.-])(?:linux|ubuntu|debian|alpine(?:linux)?|arch(?:linux)?|rocky(?:linux)?|alma(?:linux)?|open-?(?:euler|wrt|suse)|sles|suse|oracle(?:linux)?|fedora|centos|gentoo|kali|rhel|redhat|nixos|void|amazonlinux|devuan)(?=$|[0-9\s_:/.-])/i.test(name || '')
+}
 const positive = (value, name) => { if (!Number.isSafeInteger(value) || value < 1) throw new VirtError('INVALID_ARGUMENTS', name + ' must be a positive integer'); return value }
 const integer = (value, fallback, maximum) => value === undefined ? fallback : Math.min(positive(value, 'value'), maximum)
 const matching = (record, session) => record?.kind === 'grant' && record.payload?.id === session?.id && record.payload?.token === session?.token
@@ -93,6 +99,7 @@ export class OneClickVirtService {
     this.environment = config.environment || process.env
     this.connecting = new Set()
     this.execRegistrations = new Map()
+    this.terminals = new Map()
     this.execAdapter = config.execAdapter
     this.nativeWorkspace = config.nativeWorkspace
     this.trustChallenges = new Map()
@@ -197,6 +204,7 @@ export class OneClickVirtService {
     if (!['password', 'token'].includes(input.mode)) throw new VirtError('INVALID_ARGUMENTS', 'Choose password or API token sign-in')
     const initial = await this.store.read(), previous = this.session || (initial?.kind === 'grant' && !initial.payload?.signedOut ? initial.payload : null)
     const candidate = { id: randomUUID(), baseUrl, allowHTTP: input.allowHTTP === true, token: '', persistent: input.remember !== false }
+    this.closeTerminals()
     this.pending = candidate
     let owned
     try {
@@ -250,6 +258,7 @@ export class OneClickVirtService {
   async logout(signal) {
     ++this.revision
     this.signedOut = true
+    this.closeTerminals()
     const current = this.session, pending = this.pending
     this.pending = null
     this.session = null; this.connectionError = ''
@@ -268,7 +277,7 @@ export class OneClickVirtService {
     const session = this.session, revision = this.revision
     if (!session) throw new VirtError('LOGIN_REQUIRED', 'Sign in from the OneClickVirt page; never send passwords or tokens in chat', 401)
     if (session.persistent && !matching(await this.store.read(), session)) {
-      this.session = null; ++this.revision; await this.clearExecHosts()
+      this.session = null; ++this.revision; this.closeTerminals(); await this.clearExecHosts()
       throw new VirtError('SESSION_CHANGED', 'Login changed in another DSH process; reopen this page')
     }
     if (requireAdmin && !this.admin) throw new VirtError('FORBIDDEN', 'This operation requires an administrator account', 403)
@@ -286,6 +295,7 @@ export class OneClickVirtService {
     } catch (error) {
       if (error.status === 401 && revision === this.revision && this.session?.id === session.id && this.session.token === session.token) {
         this.session = null
+        this.closeTerminals()
         await this.clearExecHosts()
         await this.store.modify(async record => matching(record, session) ? { kind: 'grant', payload: { signedOut: true, id: session.id } } : undefined)
       }
@@ -373,7 +383,7 @@ export class OneClickVirtService {
     if (['start_instance', 'stop_instance', 'restart_instance', 'delete_instance'].includes(name)) {
       const action = name.split('_')[0], instance = id()
       if (action === 'delete' && args.confirm !== true) throw new VirtError('CONFIRM_REQUIRED', 'Confirm the exact instance before deleting it')
-      if (action === 'delete') await this.clearExecHosts(instance)
+      if (action === 'delete') { this.closeTerminals(instance); await this.clearExecHosts(instance) }
       if (this.admin) return this.request('/admin/instances/' + instance + (action === 'delete' ? '' : '/action'), action === 'delete' ? 'DELETE' : 'POST', action === 'delete' ? undefined : { action }, signal)
       return this.request('/user/instances/action', 'POST', { instanceId: instance, action }, signal)
     }
@@ -451,6 +461,7 @@ export class OneClickVirtService {
       protocol: typeof item?.protocol === 'string' ? item.protocol : 'unsupported',
       available: item?.available === true,
       repairable: item?.repairable === true,
+      terminal: item?.terminal === true,
       reason: typeof item?.reason === 'string' ? item.reason.slice(0, 500) : '',
       ...(typeof item?.webURL === 'string' ? { webURL: item.webURL } : {}),
       ...(typeof item?.webExpiresAt === 'string' ? { webExpiresAt: item.webExpiresAt } : {}),
@@ -461,6 +472,129 @@ export class OneClickVirtService {
       capabilities,
       reason: typeof data?.reason === 'string' ? data.reason.slice(0, 500) : '',
     }
+  }
+  // Only the panel can create and drive a terminal. Never return a controller
+  // credential, shell command, or upstream URL to the renderer or chat tools.
+  async openTerminal(input, signal) {
+    await this.restore(signal)
+    const id = positive(input.instance_id, 'instance_id'), protocol = input.protocol
+    const session = this.session, revision = this.revision
+    const route = '/' + (this.admin ? 'admin' : 'user') + '/instances/' + id
+    const guest = await this.request(route, 'GET', undefined, signal)
+    if (guest?.id !== id) throw new VirtError('INVALID_RESPONSE', 'Unexpected instance')
+    if (!isLinuxGuest(guest)) throw new VirtError('TERMINAL_UNAVAILABLE', 'Select a Linux instance')
+    if (guest.status !== 'running' || guest.isFrozen || guest.trafficOperationLocked) throw new VirtError('INSTANCE_NOT_RUNNING', 'Start or unlock the instance before connecting')
+    let path
+    if (protocol === 'ssh' && guest.username?.trim()) path = route + '/ssh'
+    else if (['exec', 'serial', 'attach', 'namespace'].includes(protocol) &&
+      (await this.console(id, signal)).capabilities.some(item => item.protocol === protocol && item.terminal && item.available)) {
+      path = route + '/console/terminal/ws?protocol=' + protocol
+    } else throw new VirtError('TERMINAL_UNAVAILABLE', 'The selected terminal is not available')
+    if (!session || this.closed || revision !== this.revision || session.id !== this.session?.id || signal?.aborted) throw new VirtError('SESSION_CHANGED', 'Sign in again')
+    if (this.terminals.size >= 4) throw new VirtError('TERMINAL_LIMIT', 'Close an unused terminal first')
+    const url = new URL(this.session.baseUrl + '/api/v1' + path)
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    const socket = new WebSocket(url, { headers: { Authorization: 'Bearer ' + this.session.token } })
+    socket.binaryType = 'arraybuffer'
+    const key = randomUUID()
+    const entry = { id, revision, socket, chunks: [], size: 0, wake: null, ended: false, checked: Date.now() }
+    const end = () => {
+      entry.ended = true
+      entry.wake?.()
+    }
+    const close = () => {
+      if (!this.terminals.delete(key)) return
+      clearTimeout(entry.timer)
+      end()
+      socket.close()
+    }
+    entry.close = close
+    entry.touch = () => {
+      clearTimeout(entry.timer)
+      // A closed window or an interrupted bridge may never send terminal_close.
+      entry.timer = setTimeout(close, 45000)
+      entry.timer.unref()
+    }
+    this.terminals.set(key, entry)
+    entry.touch()
+    socket.onmessage = ({ data }) => {
+      if (entry.ended) return
+      const chunk = Buffer.from(data)
+      if (!chunk.length) return
+      if (entry.size + chunk.length > 2 * 1024 * 1024 || entry.chunks.length >= 8192) return close()
+      entry.chunks.push(chunk)
+      entry.size += chunk.length
+      entry.wake?.()
+    }
+    socket.onclose = socket.onerror = end
+    try {
+      await new Promise((resolve, reject) => {
+        const failed = () => reject(new VirtError('TERMINAL_CONNECT', 'Check console permissions and WebSocket forwarding', 502))
+        const timeout = setTimeout(failed, 20000)
+        entry.wake = () => { if (entry.ended) failed() }
+        socket.onopen = () => { clearTimeout(timeout); resolve() }
+        signal?.addEventListener('abort', close, { once: true })
+        entry.cleanup = () => { clearTimeout(timeout); signal?.removeEventListener('abort', close); entry.wake = null }
+      })
+      if (signal?.aborted || this.terminals.get(key) !== entry || revision !== this.revision) throw new VirtError('TERMINAL_CLOSED', 'Terminal disconnected')
+      return { terminal: key }
+    } catch (error) {
+      close()
+      throw error
+    } finally { entry.cleanup() }
+  }
+  async terminal(input, signal) {
+    const entry = this.terminals.get(input.terminal)
+    const unavailable = () => new VirtError('TERMINAL_CLOSED', 'Terminal disconnected')
+    if (!entry || entry.id !== input.instance_id || entry.revision !== this.revision || !this.session) throw unavailable()
+    if (input.action === 'terminal_close') { entry.close(); return {} }
+    signal?.throwIfAborted()
+    // Long-lived WebSockets outlast the HTTP handshake. Check for deletion,
+    // lock, expiry or a changed device grant even when only polling for data.
+    if (Date.now() - entry.checked >= 30000) {
+      entry.checking ??= this.call('get_instance_detail', { instance_id: entry.id }).then(guest => {
+        if (guest?.id !== entry.id || !isLinuxGuest(guest) || guest.status !== 'running' || guest.isFrozen || guest.trafficOperationLocked) throw unavailable()
+        entry.checked = Date.now()
+      }).finally(() => { entry.checking = null })
+      try { await entry.checking } catch (error) { entry.close(); throw error }
+      signal?.throwIfAborted()
+      if (this.terminals.get(input.terminal) !== entry || entry.revision !== this.revision) throw unavailable()
+    }
+    const { socket } = entry
+    entry.touch()
+    if (input.action === 'terminal_read') {
+      if (entry.wake) throw new VirtError('TERMINAL_BUSY', 'A terminal read is already pending')
+      if (!entry.size && !entry.ended) {
+        await new Promise(resolve => {
+          const timer = setTimeout(resolve, 15000)
+          entry.wake = () => { clearTimeout(timer); resolve() }
+          signal?.addEventListener('abort', entry.wake, { once: true })
+        })
+        signal?.removeEventListener('abort', entry.wake)
+        entry.wake = null
+      }
+      signal?.throwIfAborted()
+      if (this.terminals.get(input.terminal) !== entry || entry.revision !== this.revision) throw unavailable()
+      const data = Buffer.concat(entry.chunks, entry.size).toString('base64')
+      entry.chunks = []; entry.size = 0
+      if (entry.ended) entry.close()
+      else if (!data) socket.send('{"type":"ping"}')
+      return { data, closed: entry.ended }
+    }
+    if (entry.ended) throw unavailable()
+    if (socket.bufferedAmount > 256 * 1024) { entry.close(); throw unavailable() }
+    if (input.action === 'terminal_resize') {
+      const { cols, rows } = input
+      if (![cols, rows].every(n => Number.isInteger(n) && n > 0 && n <= 1000)) throw new VirtError('INVALID_ARGUMENTS', 'Invalid terminal dimensions')
+      socket.send(JSON.stringify({ type: 'resize', cols, rows }))
+    } else if (input.action === 'terminal_input' && typeof input.data === 'string' && input.data.length <= 16384) {
+      // Binary frames preserve UTF-8 and cannot be confused with resize/ping JSON.
+      socket.send(Buffer.from(input.data))
+    } else throw new VirtError('INVALID_ARGUMENTS', 'Invalid terminal input')
+    return {}
+  }
+  closeTerminals(instance) {
+    for (const entry of this.terminals.values()) if (instance == null || entry.id === instance) entry.close()
   }
   async sshTarget(instance, signal) {
     const area = this.admin ? 'admin' : 'user'
@@ -494,7 +628,7 @@ export class OneClickVirtService {
     const key = createHash('sha256').update(this.session.baseUrl + '/' + this.session.user.id).digest('hex').slice(0, 10)
     const machineId = 'ocv-' + key + '-' + instance
     const name = 'OneClickVirt · ' + (str(detail.alias) || str(detail.name) || 'Instance').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 128) + ' · #' + instance
-    return { machineId, name, host, port, username, password: typeof detail.password === 'string' ? detail.password : '' }
+    return { machineId, name, host, port, username, linux: isLinuxGuest(detail), password: typeof detail.password === 'string' ? detail.password : '' }
   }
   async withRemote(instanceId, signal, work) {
     const session = await this.restore(signal), revision = this.revision
@@ -589,11 +723,11 @@ export class OneClickVirtService {
   }
   async ensureExecHost(instanceId, target, adapter, check) {
     const { machineId, name, host, username, port } = target
-    const key = [host, username, port].join('/')
+    const key = [host, username, port, target.linux].join('/')
     const existing = this.execRegistrations.get(instanceId)
     if (existing && existing.key !== key) throw new VirtError('REMOTE_TARGET_CHANGED', 'Unregister the old execution host before registering a changed SSH target')
     if (existing) return existing
-    const close = await adapter.register({ machineId, name, host, username, port })
+    const close = await adapter.register({ machineId, name, host, username, port, linux: target.linux })
     try {
       await check()
       if (this.execAdapter !== adapter) throw new VirtError('EXEC_UNAVAILABLE', 'The execution host provider was unloaded')
@@ -683,7 +817,7 @@ export class OneClickVirtService {
     }
   }
   dispose() {
-    this.closed = true; ++this.revision
+    this.closed = true; ++this.revision; this.closeTerminals()
     for (const controller of this.controllers) controller.abort()
     this.session = null
     return this.clearExecHosts()

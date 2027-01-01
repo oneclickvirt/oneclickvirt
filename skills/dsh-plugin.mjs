@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { OneClickVirtService, VirtError } from './dsh-service.mjs'
+import { sshRegistry } from './dsh-exec.mjs'
+import { OneClickVirtService, VirtError, isLinuxGuest } from './dsh-service.mjs'
 
 const id = { type: 'integer', minimum: 1 }
 const page = { page: id, pageSize: { type: 'integer', minimum: 1, maximum: 100 } }
@@ -164,13 +165,21 @@ export function renderToolOutput(name, value, args = {}) {
 // working without shipping a second, potentially incompatible DSH runtime.
 async function nativeAdapter(scope) {
   const provider = '@deepseek-ai/dsh-exec-host-ssh'
-  let entrypoint
-  try { entrypoint = createRequire(import.meta.url).resolve(provider) }
-  catch {
-    const entry = process.argv[1] && realpathSync(process.argv[1])
-    if (!entry || !/[/\\]@deepseek-ai[/\\]dsh(?:-web|-desktop-host)?[/\\]lib[/\\]/.test(entry)) return
-    entrypoint = createRequire(entry).resolve(provider)
+  // Desktop keeps the official packages in app.asar, outside the user's
+  // plugin tree. Use DSH's own installation anchor, including pnpm layouts.
+  const anchors = [scope.get?.('profileContext', false)?.installAnchor, import.meta.url]
+  if (process.argv[1]) {
+    let entry
+    try { entry = realpathSync(process.argv[1]) } catch {}
+    if (/[/\\]@deepseek-ai[/\\]dsh(?:-web|-desktop-host)?[/\\]lib[/\\]/.test(entry)) anchors.push(entry)
   }
+  let entrypoint
+  for (const anchor of anchors.filter(Boolean)) {
+    const resolve = createRequire(anchor).resolve
+    try { entrypoint = createRequire(resolve('@deepseek-ai/dsh-client-ui-exec-host')).resolve(provider); break } catch {}
+    try { entrypoint = resolve(provider); break } catch {}
+  }
+  if (!entrypoint) return
   const ssh = await import(pathToFileURL(entrypoint))
   if (typeof ssh.apply !== 'function' || typeof scope.execHosts?.register !== 'function' || !scope.subprocess) return
   // capabilities() alone cannot ask for SSH trust on DSH 0.4. A constant
@@ -184,7 +193,7 @@ async function nativeAdapter(scope) {
       await probe(handle, {}, { signal, confirm })
       return scope.execHosts.capabilities(handle, { signal })
     }),
-    async register({ machineId, name, host, username, port }) {
+    async register({ machineId, name, host, username, port, linux }) {
       const dir = await mkdtemp(join(tmpdir(), 'ocv-exec-'))
       const configFile = join(dir, 'config')
       let unregister
@@ -196,7 +205,8 @@ async function nativeAdapter(scope) {
         // Isolate this alias from user SSH configuration and password prompts.
         await writeFile(configFile, 'Host ' + machineId + '\n  HostName ' + host + '\n  Port ' + port + '\n  User ' + username + '\n  BatchMode yes\n  ForwardAgent no\n', { mode: 0o600, flag: 'wx' })
         ssh.apply({
-          execHosts: scope.execHosts, subprocess: scope.subprocess, logger: scope.logger || console,
+          execHosts: linux ? sshRegistry(scope.execHosts) : scope.execHosts,
+          subprocess: scope.subprocess, logger: scope.logger || console,
           effect: register => { unregister = register() },
         }, {
           handle: machineId, displayName: name, host: machineId, configFile,
@@ -254,6 +264,9 @@ export function apply(ctx, config = {}) {
     service.host.connection = true
     scope.connection.fetch.register({ path: '/api/oneclickvirt.plugin', methods: ['POST'], requestBody: 'buffered', async fetch(request) {
       try {
+        if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') {
+          throw new VirtError('INVALID_ARGUMENTS', 'Expected a JSON request', 415)
+        }
         const text = await request.text()
         if (text.length > 65536) throw new VirtError('REQUEST_LIMIT', 'Request exceeds 64 KiB')
         const input = JSON.parse(text)
@@ -263,7 +276,21 @@ export function apply(ctx, config = {}) {
         else if (input.action === 'logout') data = await service.logout(request.signal)
         else if (input.action === 'captcha') data = await service.captcha(input, request.signal)
         else if (input.action === 'console') data = await service.console(input.instance_id, request.signal)
-        else if (input.action === 'native_workspace') {
+        else if (input.action === 'terminal_open') data = await service.openTerminal(input, request.signal)
+        else if (['terminal_read', 'terminal_input', 'terminal_resize', 'terminal_close'].includes(input.action)) data = await service.terminal(input, request.signal)
+        else if (input.action === 'enable_exec') {
+          // This shipped bundle has no plugin-manager page. Only the panel
+          // can request it, and neither the package nor the profile is input.
+          if (input.confirm !== true) throw new VirtError('CONFIRM_REQUIRED', 'Confirm enabling the DSH host service')
+          const guest = await service.call('get_instance_detail', { instance_id: input.instance_id }, request.signal)
+          if (guest?.id !== input.instance_id || !isLinuxGuest(guest)) throw new VirtError('TERMINAL_UNAVAILABLE', 'Select a Linux instance')
+          const manager = ctx.get?.('pluginManager', false)
+          if (typeof manager?.setBundleEnabled !== 'function') data = { outcome: 'unavailable' }
+          else {
+            const result = await manager.setBundleEnabled('@deepseek-ai/dsh-client-ui-exec-host', true)
+            data = { outcome: result?.application }
+          }
+        } else if (input.action === 'native_workspace') {
           // Trust is a short lived panel-only decision. Tool schemas exclude it.
           if (input.confirm !== true) throw new VirtError('CONFIRM_REQUIRED', 'Confirm remote workspace creation')
           data = await service.prepareNativeWorkspace(input.instance_id, input.remote_path, request.signal, { challenge: input.challenge })
@@ -272,6 +299,7 @@ export function apply(ctx, config = {}) {
           if (!operation) throw new VirtError('UNKNOWN_OPERATION', 'Unknown operation')
           validateArguments(operation.parameters, input.args || {})
           data = await service.call(input.name, input.args || {}, request.signal)
+          if (input.name === 'get_instance_detail' && data) data = { ...data, linuxTerminal: isLinuxGuest(data) }
         } else throw new VirtError('UNKNOWN_OPERATION', 'Unknown plugin operation')
         return Response.json({ data }, { headers: { 'Cache-Control': 'no-store' } })
       } catch (error) {

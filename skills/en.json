@@ -259,7 +259,7 @@
   "checkPluginUpdateAgain": "Check again",
   "remoteSandbox": "Prepare DSH Remote workspace",
   "remoteUnavailable": "DSH Remote unavailable",
-  "remoteUnavailableHint": "Enable Execution Host in DSH for native workspaces. Where available, dsh-remote also supports SSH mirrors. Refresh after enabling an extension.",
+  "remoteUnavailableHint": "Enable the built-in DSH host service to add a remote workspace. The SSH console works independently.",
   "remotePath": "Remote directory",
   "remotePathHint": "Choose an existing absolute directory accessible to the SSH user.",
   "remoteWorkspaceWarning": "DSH Remote creates a standby connection, a local mirror and a managed Host block in ~/.ssh/config. Use an SSH agent or explicitly allow the secure credential store to save the password for an already trusted host. This does not switch the active machine or chat.",
@@ -447,7 +447,12 @@
     "REMOTE_UNAVAILABLE": "Enable the requested remote workspace extension in DSH.",
     "FORBIDDEN": "This account or API token lacks the required permissions. For an older DSH device token, sign in again to renew its scopes.",
     "CONNECTION_FAILED": "The controller did not respond. Check Tasks before retrying a change.",
-    "INSTANCE_NOT_RUNNING": "Start or unlock the instance before connecting."
+    "INSTANCE_NOT_RUNNING": "Start or unlock the instance before connecting.",
+    "TERMINAL_UNAVAILABLE": "This terminal is unavailable. Check SSH access or choose another connection.",
+    "TERMINAL_CONNECT": "Connection failed. Check instance permissions, the SSH configuration and WebSocket forwarding.",
+    "TERMINAL_LIMIT": "Close an unused terminal before opening another one.",
+    "TERMINAL_CLOSED": "The terminal has disconnected. Reconnect to start a new session.",
+    "TERMINAL_OVERFLOW": "Input exceeded the buffer. Reconnect and paste smaller sections."
   },
   "durationDays": "{n}d",
   "durationHours": "{n}h",
@@ -537,5 +542,16 @@
   "diskSpec": "Disk specification",
   "networkDefault": "Platform default",
   "verifiedSSH": "SSH directory verified",
-  "mayCancel": "Cancellable"
+  "mayCancel": "Cancellable",
+  "execEnableHint": "Enable Execution Host for this DSH profile? DSH will list any named hosts in your local SSH configuration. This does not connect to a host or change the current chat.",
+  "confirmEnable": "Enable host service",
+  "execReady": "Execution Host is ready. Choose a directory to create a workspace.",
+  "execRestart": "DSH saved the host setting. Restart DSH and reopen the instance to load the host service.",
+  "execUnsupported": "This DSH version cannot enable Execution Host here. Use a compatible DSH 0.4 profile.",
+  "execEnableFailed": "DSH could not enable Execution Host. Check that the bundled host service is available and the profile is writable.",
+  "terminalConnecting": "Connecting…",
+  "terminalConnected": "Connected",
+  "terminalClosed": "Disconnected",
+  "terminalInput": "Linux terminal input",
+  "terminalReconnect": "Reconnect"
 }

@@ -338,9 +338,9 @@ Open **OneClickVirt** in the sidebar and sign in to your deployment. With rememb
 
 - **Overview** shows the resources and quotas your account can see. **Nodes** lists supported instance types. Administrators can check health and monitoring.
 - **Create instance** loads compatible images and specifications. Apply image minimums when needed, review the configuration and check **Tasks** for the final result.
-- **Instances** provides power controls, aliases, ports, snapshots, metrics, diagnostics and an embedded viewer when available. Chat tools can also query and manage resources. Expand the tool result to open the corresponding page.
+- **Instances** provides power controls, aliases, ports, snapshots, metrics, diagnostics and consoles. For a running Linux instance, **Open console** uses the controller’s SSH connection without requiring Execution Host. Chat tools can also query and manage resources. Expand the tool result to open the corresponding page.
 
-**Remote workspaces** require SSH access to a running instance. Enable **Execution Host** in a compatible DSH profile, then open **Instances → Details → Create native DSH workspace**. Use a key or SSH agent and an existing absolute directory. Check the SSH fingerprint against the guest console before trusting the host. DSH may install a runtime on the guest. Open the registered workspace and start a new chat. Check the reported isolation support and the session access mode before running commands.
+**Remote workspaces** require SSH access to a running instance. In **Instances → Details**, choose **Enable Execution Host in DSH** if prompted, then **Create native DSH workspace**. Use a key or SSH agent and an existing absolute directory. Check the SSH fingerprint against the guest console before trusting the host. DSH may install a runtime on the guest. Open the registered workspace and start a new chat. Check the reported isolation support and the session access mode before running commands.
 
 After confirmation, `oneclickvirt_prepare_remote_workspace` prepares a workspace without switching the current chat. The optional `dsh-remote` extension creates a local mirror and manages an entry in `~/.ssh/config`. Keep passwords, API tokens and console tickets out of chat.
 

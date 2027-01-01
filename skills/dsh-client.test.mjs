@@ -5,7 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
-import { fixture } from './dsh-fixture.mjs'
+import { fixture, terminalSockets } from './dsh-fixture.mjs'
 import { apply, renderToolOutput } from './dsh-plugin.mjs'
 test('native page keeps mounted state across navigation; both roles can create and edit aliases without leaking browser credentials', async t => {
   const backend = await fixture(), directory = await mkdtemp(path.join(os.tmpdir(), 'ocv-client-'))
@@ -30,10 +30,31 @@ test('native page keeps mounted state across navigation; both roles can create a
     removeMachine: async id => { remoteCalls.push({ method: 'removeMachine', id }) },
     pickRemoteWorkspace: async options => { remoteCalls.push({ method: 'pickRemoteWorkspace', options }); return { title: 'OneClickVirt Web VM', remotePath: options.remotePath, workspace: { id: 'workspace-7', title: 'OneClickVirt Web VM' } } },
   }
-  apply({ effect: fn => effects.push(fn()), inject: (names, fn) => { if (names[0] === 'connection') fn({ connection: { fetch: { register: route => { endpoint = route.fetch } } } }) } }, { stateDir: directory, environment: {}, dshRemote, execAdapter, nativeWorkspace })
+  const enabled = [], sockets = terminalSockets(t)
+  let injectWorkspace, outcome = 'failed'
+  const manager = {
+    async setBundleEnabled(name, value) {
+      enabled.push([name, value])
+      if (outcome === 'applied') injectWorkspace({
+        execHostOption: { createWorkspace: nativeWorkspace.locate }, execHostPolicy: {},
+        workspaceRegistry: { create: nativeWorkspace.register }, effect: fn => effects.push(fn()),
+      })
+      return { application: outcome }
+    },
+  }
+  apply({
+    get: name => name === 'pluginManager' ? manager : undefined,
+    effect: fn => effects.push(fn()),
+    inject: (names, fn) => {
+      if (names[0] === 'connection') fn({ connection: { fetch: { register: route => { endpoint = route.fetch } } } })
+      if (names[0] === 'execHostOption') injectWorkspace = fn
+    },
+  }, { stateDir: directory, environment: {}, dshRemote, execAdapter })
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://dsh.local', runScripts: 'outside-only', pretendToBeVisual: true }), window = dom.window
   const previous = { window: globalThis.window, document: globalThis.document, act: globalThis.IS_REACT_ACT_ENVIRONMENT }
   globalThis.window = window; globalThis.document = window.document; globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  window.HTMLCanvasElement.prototype.getContext = () => null
+  window.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} })
   window.ResizeObserver = class { observe() {} disconnect() {} }
   window.HTMLElement.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, width: 1200, height: 900 })
   // The bridge constructs Node Requests; use its AbortSignal realm as well.
@@ -144,12 +165,62 @@ test('native page keeps mounted state across navigation; both roles can create a
     await waitFor(() => window.document.querySelector('section[aria-label="Details"]'))
     assert(window.document.querySelector('.ocv-data-grid'), 'instance detail uses structured fields')
     assert(window.document.querySelector('.ocv-raw') && !window.document.querySelector('.ocv-raw[open]'), 'raw JSON stays collapsed')
+    if (role === 'admin') {
+      await settle(() => click('Enable Execution Host in DSH'))
+      await settle(() => click('Cancel'))
+      assert.equal(enabled.length, 0)
+      await settle(() => click('Enable Execution Host in DSH'))
+      await settle(() => click('Enable host service'))
+      await waitFor(() => window.document.querySelector('[role=dialog] [role=alert]')?.textContent.includes('could not enable'))
+      outcome = 'restart-required'
+      await settle(() => click('Enable host service'))
+      await waitFor(() => window.document.body.textContent.includes('Restart DSH'))
+      outcome = 'applied'
+      await settle(() => click('Enable Execution Host in DSH'))
+      await settle(() => click('Enable host service'))
+      await waitFor(() => elements('Create native DSH workspace').length)
+      assert.deepEqual(enabled, Array(3).fill(['@deepseek-ai/dsh-client-ui-exec-host', true]))
+      assert.deepEqual(openBundles, ['dsh-plugin-oneclickvirt'])
+    }
+    backend.state.custom = ({ route, send }) => {
+      if (route.endsWith('/instances/7/console')) {
+        send({ capabilities: [{ protocol: 'exec', available: true, terminal: true }, { protocol: 'serial', available: false, terminal: true }] })
+        return true
+      }
+    }
+    await settle(() => click('Open console'))
+    await waitFor(() => window.document.querySelector('.ocv-tty textarea') && window.document.querySelector('.ocv-tty-toolbar select'))
+    const currentSocket = () => sockets.at(-1)
+    await waitFor(() => currentSocket()?.sent.length && !currentSocket().closed)
+    const first = currentSocket()
+    assert.equal(first.url.pathname, '/api/v1/' + role + '/instances/7/ssh')
+    const selector = window.document.querySelector('.ocv-tty-toolbar select')
+    assert.deepEqual([...selector.options].map(item => item.value), ['ssh', 'exec'])
+    const terminal = window.document.querySelector('.ocv-tty textarea')
+    assert.equal(window.document.activeElement, terminal)
+    await settle(() => terminal.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', keyCode: 27, bubbles: true })))
+    assert(window.document.querySelector('.ocv-tty'), 'Escape belongs to the terminal')
+    await waitFor(() => first.sent.some(data => Buffer.isBuffer(data) && data.toString() === '\x1b'))
+    await settle(() => change(selector, 'exec'))
+    await waitFor(() => first.closed && currentSocket() !== first)
+    const second = currentSocket()
+    assert.equal(second.url.search, '?protocol=exec')
+    await settle(() => click('Reconnect'))
+    await waitFor(() => second.closed && currentSocket() !== second)
+    await settle(() => window.document.querySelector('.ocv-console-modal button').click())
+    await waitFor(() => currentSocket().closed)
+    backend.state.custom = null
+    // Existing viewer-only guests still use the same short-lived web ticket.
+    backend.state.detail = { ...backend.state.instances[0], osType: 'android' }
+    await settle(() => click(backend.state.instances[0].alias || 'host-original'))
     await settle(() => click('Open console'))
     await waitFor(() => window.document.querySelector('.ocv-console-frame'))
     const frame = window.document.querySelector('.ocv-console-frame')
     assert.match(frame.src, /\/api\/v1\/(admin|user)\/instances\/7\/console\/web\/test-ticket\/$/)
     assert(!window.document.body.textContent.includes('test-ticket'), 'console ticket is absent from visible chat or page text')
     await settle(() => window.document.querySelector('.ocv-console-modal button').click())
+    backend.state.detail = null
+    await settle(() => click(backend.state.instances[0].alias || 'host-original'))
     await settle(() => click('Create native DSH workspace'))
     await settle(() => click('Create remote workspace'))
     await waitFor(() => window.document.querySelector('[role="dialog"]')?.textContent.includes('SHA256:lab'))

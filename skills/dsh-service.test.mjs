@@ -5,7 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { SessionStore } from './dsh-store.mjs'
 import { OneClickVirtService, baseAddress, redact } from './dsh-service.mjs'
-import { fixture } from './dsh-fixture.mjs'
+import { fixture, terminalSockets } from './dsh-fixture.mjs'
 import { operations, validateArguments, apply, guide, renderToolOutput } from './dsh-plugin.mjs'
 async function setup(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'ocv-dsh-test-')), backend = await fixture()
@@ -421,4 +421,136 @@ test('DSH Remote rejects a shared NAT address collision and a password save with
   assert.equal(saved, 1)
   assert.equal(removed, 1)
   assert.equal(picked, 0)
+})
+
+test('terminal sessions are panel-only, role scoped and tied to the current Linux instance', async t => {
+  const sockets = terminalSockets(t)
+  assert(!operations.some(item => item.name === 'enable_exec' || item.name.startsWith('terminal_')))
+  for (const username of ['user', 'admin']) {
+    const f = await setup(t)
+    await f.login({ username })
+    const args = { instance_id: 7, protocol: 'ssh' }
+    const result = await f.service.openTerminal(args)
+    const socket = sockets.at(-1)
+    assert.deepEqual(Object.keys(result), ['terminal'])
+    assert.equal(socket.url.href, f.baseUrl.replace('http:', 'ws:') + '/api/v1/' + username + '/instances/7/ssh')
+    assert.equal(socket.options.headers.Authorization, 'Bearer device-token-1')
+    const run = (action, fields, signal) => f.service.terminal({ ...result, instance_id: 7, action: 'terminal_' + action, ...fields }, signal)
+    await assert.rejects(run('input', { instance_id: 8, data: 'x' }), { code: 'TERMINAL_CLOSED' })
+    await assert.rejects(run('resize', { cols: -1, rows: 10 }), { code: 'INVALID_ARGUMENTS' })
+    await assert.rejects(run('input', { data: 'x'.repeat(65537) }), { code: 'INVALID_ARGUMENTS' })
+    await run('resize', { cols: 80, rows: 25 })
+    await run('input', { data: '{"type":"ping"}' })
+    assert.deepEqual(socket.sent, [JSON.stringify({ type: 'resize', cols: 80, rows: 25 }), Buffer.from('{"type":"ping"}')])
+    const read = run('read')
+    await assert.rejects(run('read'), { code: 'TERMINAL_BUSY' })
+    socket.onmessage({ data: Buffer.from('中文✓') })
+    socket.onmessage({ data: new Uint8Array([0, 255]).buffer })
+    assert.deepEqual(Buffer.from((await read).data, 'base64'), Buffer.concat([Buffer.from('中文✓'), Buffer.from([0, 255])]))
+    const stop = new AbortController(), pending = run('read', {}, stop.signal)
+    stop.abort()
+    await assert.rejects(pending, { name: 'AbortError' })
+    socket.onmessage({ data: 'bye' })
+    socket.onclose()
+    assert.deepEqual(await run('read'), { data: Buffer.from('bye').toString('base64'), closed: true })
+    assert.equal(f.service.terminals.size, 0)
+    await assert.rejects(run('read'), { code: 'TERMINAL_CLOSED' })
+    const next = await f.service.openTerminal(args)
+    assert.notEqual(next.terminal, result.terminal)
+    const pendingRead = assert.rejects(run('read', next), { code: 'TERMINAL_CLOSED' })
+    await f.service.logout()
+    await pendingRead
+    assert(sockets.at(-1).closed)
+    assert.equal(f.service.terminals.size, 0)
+  }
+})
+
+test('terminal creation rejects arbitrary targets, unavailable protocols and non-Linux guests', async t => {
+  const f = await setup(t), sockets = terminalSockets(t)
+  await f.login()
+  const open = protocol => f.service.openTerminal({ instance_id: 7, protocol, url: 'wss://ignored.invalid' })
+  f.state.detail = { id: 7, username: 'guest', osType: 'windows', status: 'running' }
+  await assert.rejects(open('ssh'), { code: 'TERMINAL_UNAVAILABLE' })
+  f.state.detail = { ...f.state.detail, osType: 'debian12', isFrozen: true }
+  await assert.rejects(open('ssh'), { code: 'INSTANCE_NOT_RUNNING' })
+  f.state.detail = { ...f.state.detail, isFrozen: false, username: '' }
+  f.state.custom = ({ route, send }) => {
+    if (route.endsWith('/console')) {
+      send({ capabilities: [
+        { protocol: 'serial', available: true, terminal: true },
+        { protocol: 'attach', available: false, terminal: true },
+        { protocol: 'exec', available: true, terminal: false },
+      ] })
+      return true
+    }
+  }
+  for (const protocol of ['ssh', 'web', '../ssh', 'serial&user=1', 'attach', 'exec']) await assert.rejects(open(protocol), { code: 'TERMINAL_UNAVAILABLE' })
+  assert.equal(sockets.length, 0)
+  await open('serial')
+  assert.equal(sockets[0].url.href, f.baseUrl.replace('http:', 'ws:') + '/api/v1/admin/instances/7/console/terminal/ws?protocol=serial')
+  sockets[0].onmessage({ data: Buffer.alloc(2 * 1024 * 1024 + 1) })
+  assert(sockets[0].closed)
+  for (let i = 0; i < 4; i++) await open('serial')
+  await assert.rejects(open('serial'), { code: 'TERMINAL_LIMIT' })
+  await f.service.call('delete_instance', { instance_id: 7, confirm: true })
+  assert(sockets.every(socket => socket.closed))
+})
+
+test('a cancelled terminal handshake immediately releases the session slot', async t => {
+  const f = await setup(t), sockets = terminalSockets(t, { autoOpen: false })
+  await f.login()
+  const controller = new AbortController()
+  const pending = f.service.openTerminal({ instance_id: 7, protocol: 'ssh' }, controller.signal)
+  const until = Date.now() + 3000
+  while (!sockets.length && Date.now() < until) await new Promise(resolve => setTimeout(resolve, 5))
+  controller.abort()
+  await assert.rejects(pending, { code: 'TERMINAL_CONNECT' })
+  assert.equal(f.service.terminals.size, 0)
+  assert(sockets[0].closed)
+})
+
+test('active consoles recheck controller access and close after revocation or an instance lock', async t => {
+  const sockets = terminalSockets(t)
+  for (const changed of ['lock', 'revoke', 'logout']) {
+    const f = await setup(t)
+    await f.login()
+    const args = { instance_id: 7, protocol: 'ssh' }
+    const { terminal } = await f.service.openTerminal(args)
+    const socket = sockets.at(-1)
+    f.service.terminals.get(terminal).checked = 0
+    if (changed === 'lock') f.state.detail = { id: 7, osType: 'linux', status: 'running', isFrozen: true }
+    if (changed === 'revoke') f.state.tokens.delete('device-token-1')
+    if (changed === 'logout') await f.service.store.modify(() => ({ kind: 'grant', payload: { signedOut: true } }))
+    await assert.rejects(f.service.terminal({ terminal, instance_id: 7, action: 'terminal_input', data: 'x' }),
+      { code: { lock: 'TERMINAL_CLOSED', revoke: 'UNAUTHORIZED', logout: 'SESSION_CHANGED' }[changed] })
+    assert(socket.closed)
+    assert.deepEqual(socket.sent, [])
+    assert.equal(f.service.terminals.size, 0)
+  }
+})
+
+test('only a confirmed Linux panel action can enable the bundled DSH host service', async t => {
+  const f = await setup(t), changes = [], effects = []
+  let post
+  apply({
+    effect: fn => effects.push(fn()),
+    get: name => name === 'pluginManager' ? {
+      setBundleEnabled: (...args) => { changes.push(args); return { application: 'applied', diagnostic: 'private' } },
+    } : undefined,
+    inject(names, fn) {
+      if (names[0] === 'connection') fn({ connection: { fetch: { register: route => { post = route.fetch } } } })
+    },
+  }, { stateDir: f.directory, environment: { ONE_CLICK_VIRT_API_URL: f.baseUrl, ONE_CLICK_VIRT_API_TOKEN: 'test-user-token' } })
+  t.after(async () => { for (const fn of effects.reverse()) await fn?.() })
+  const submit = (data, type = 'application/json') => post(new Request('http://dsh.local/api/oneclickvirt.plugin', {
+    method: 'POST', body: JSON.stringify({ action: 'enable_exec', instance_id: 7, ...data }), headers: { 'Content-Type': type },
+  }))
+  assert.equal((await submit({ confirm: true }, 'text/plain')).status, 415)
+  assert.equal((await (await submit({})).json()).error.code, 'CONFIRM_REQUIRED')
+  f.state.detail = { id: 7, osType: 'ios' }
+  assert.equal((await (await submit({ confirm: true })).json()).error.code, 'TERMINAL_UNAVAILABLE')
+  assert.deepEqual(changes, [])
+  f.state.detail = { id: 7, osType: 'unknown', image: 'lab/ubuntu24.04' }
+  assert.deepEqual(await (await submit({ confirm: true, name: 'other', enabled: false })).json(), { data: { outcome: 'applied' } })
+  assert.deepEqual(changes, [['@deepseek-ai/dsh-client-ui-exec-host', true]])
 })

@@ -80,3 +80,20 @@ export async function fixture() {
   server.listen(0, '127.0.0.1'); await once(server, 'listening')
   return { state, baseUrl: 'http://127.0.0.1:' + server.address().port, close: async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)) } }
 }
+
+// Keep real DSH bridge requests and xterm rendering in the UI test. Only the
+// controller's WebSocket peer is replaced.
+export function terminalSockets(t, { autoOpen = true } = {}) {
+  const sockets = []
+  t.mock.method(globalThis, 'WebSocket', function (url, options) {
+    const socket = {
+      url, options, bufferedAmount: 0, sent: [],
+      send(data) { this.sent.push(data) },
+      close() { this.closed = true; this.onclose() },
+    }
+    sockets.push(socket)
+    if (autoOpen) queueMicrotask(() => socket.onopen())
+    return socket
+  })
+  return sockets
+}
