@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import os from 'node:os'
 import { SessionStore } from './dsh-store.mjs'
 
-export const VERSION = 'v20270101-094812'
+export const VERSION = 'v20270101-152549'
 const ADMIN_ROLES = new Set(['admin', 'normal_admin', 'super_admin'])
 // Public health checks need no grant. User tokens may only name routes below
 // /user/. The controller binds DELETE to the authenticated device token's ID.
