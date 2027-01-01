@@ -349,9 +349,9 @@ func TestBlissEFIAutoAnswerAndRecoveryMenu(t *testing.T) {
 set -eu
 case "$*" in
  *"-extract /install.img"*)
-   printf '070701\nconfirm\n%s\nsize\n%s\nend' "$CASE" "$SIZES" | gzip > "$7"
-   printf '%s\n' 'add_entry "$live" quiet' 'add_entry "Installation" INSTALL=1' > "${10}"
-   printf '070701\n%s\n' "$PROMPT" | gzip > "${13}";;
+   printf '070701\nconfirm\n%s\nextra\n%s\nsize\n%s\nend' "$CASE" "$INSTALLER" "$SIZES" | gzip > "$7"
+   printf '%s\n' 'add_entry "$live" quiet' 'add_entry "Installation" INSTALL=1' 'add_entry "Auto" AUTO_INSTALL=0' 'add_entry "Update" AUTO_INSTALL=update' > "${10}"
+   printf '070701\n%s\nruntime\n%s\n' "$PROMPT" "$RUNTIME" | gzip > "${13}";;
  *"-outdev "*)
    gzip -dc "$6" > "$4"
    cat "$9" >> "$4"
@@ -377,6 +377,27 @@ esac
 
 	# Calculate the remaining size to reach the final size`
 	t.Setenv("SIZES", sizes)
+	const extra = `	# Create boot entry for shim in nvram
+	# Check if the entry has been created, if not, it may due to the efivar got full
+	# Remove all /sys/firmware/efi/efivars/dump-* and run the command again
+label
+		dialog --backtitle "$BACK_TITLE" --title " Question " --nook --nocancel --inputbox \
+			"\nWould you like to customize the formatted drive name ?` + " \n" + `\n\nYou can change it here or press Enter to skip:" 10 63 "$INSTALL_LABEL" 2> /tmp/install_drive_name
+ota
+	## Ask if user want to prepare for delta update
+	## If NTFS is chosen, automatically choose no
+	if [ "$(blkid /dev/$1 | grep "ntfs")" ]; then
+finish
+	[ -n "$VESA" ] || runit="Run $OS_TITLE"
+	dialog --backtitle "$BACK_TITLE" --clear --title ' Congratulations! ' \`
+	t.Setenv("INSTALLER", extra)
+	t.Setenv("RUNTIME", `if [ -d system/apex/com.android.runtime.debug ]; then
+	ln -s ../android/system/apex/com.android.runtime.debug /apex/com.android.runtime
+elif [ -d system/apex/com.android.runtime.release ]; then
+	ln -s ../android/system/apex/com.android.runtime.release /apex/com.android.runtime
+elif [ -d system/apex/com.android.runtime ]; then
+	ln -s ../android/system/apex/com.android.runtime /apex/com.android.runtime
+fi`)
 	t.Setenv("PROMPT", `if [ -n "$AUTO_INSTALL" ]; then
 	echo -n "This will replace all operating-systems on this device with a read-only version of this OS. Are you sure you want to continue (y/n)? "
 	read answer
@@ -397,13 +418,22 @@ fi`)
 	}
 	payload, menu, found := strings.Cut(string(b), "end")
 	menu, prompt, hasPrompt := strings.Cut(menu, "070701\n")
-	if !found || !hasPrompt || len(payload) != len("070701\nconfirm\n"+choice+"\nsize\n"+sizes+"\n") ||
-		!strings.Contains(payload, "1|*Grub2*)") || strings.Contains(menu, "AUTO_INSTALL") ||
+	prompt, runtimeLink, hasLink := strings.Cut(prompt, "runtime\n")
+	if !found || !hasPrompt || !hasLink || len(payload) != len("070701\nconfirm\n"+choice+"\nextra\n"+extra+"\nsize\n"+sizes+"\n") ||
+		!strings.Contains(payload, "1|*Grub2*)") || strings.Contains(menu, "AUTO_INSTALL=force") ||
 		!strings.Contains(menu, "(hd0,gpt2)/android-2024-10-11/system.img") ||
 		!strings.Contains(menu, "SRC=/android-2024-10-11") ||
-		!strings.HasSuffix(menu, "fi\nadd_entry \"$live\" quiet\nadd_entry \"Installation\" INSTALL=1\n") {
+		!strings.Contains(menu, "fi\nadd_entry \"$live\" quiet\nadd_entry \"Quick Install (erase disk, no OTA)\" AUTO_INSTALL=ocv efi=noruntime\n") ||
+		!strings.HasSuffix(menu, "INSTALL=1 efi=noruntime\nadd_entry \"Auto\" AUTO_INSTALL=0 efi=noruntime\nadd_entry \"Update\" AUTO_INSTALL=update efi=noruntime\n") {
 		t.Fatal(string(b))
 	}
+	_, snippets, _ := strings.Cut(payload, "extra\n")
+	fallback, snippets, _ := strings.Cut(snippets, "label\n")
+	label, snippets, _ := strings.Cut(snippets, "ota\n")
+	ota, snippets, _ := strings.Cut(snippets, "finish\n")
+	finish, _, _ := strings.Cut(snippets, "size\n")
+	testBlissBootFiles(t, dir, fallback, runtimeLink)
+	testBlissQuickInstall(t, dir, label, ota, finish)
 	_, measure, ok := strings.Cut(payload, "size\n")
 	if !ok || strings.Count(measure, "stat -c %s") != 2 {
 		t.Fatal("missing OTA measurements", measure)
@@ -428,17 +458,19 @@ printf 'abcde' > sys
 	if err := os.WriteFile(filepath.Join(dir, "init"), []byte(prompt+`printf 'state=%s,%s,%s' "$AUTO_INSTALL" "$INSTALL" "$answer"`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, answer := range []string{"Y\n", "y\n", "n\n", "N\n", "\n", "yes\n", "1\n", " y\n", "y", ""} {
-		cmd := exec.Command("sh", "-c", "unset HAS_CTTY INSTALL answer\nexport AUTO_INSTALL=0\n"+prompt+"exec env HAS_CTTY=Yes sh ./init")
-		cmd.Dir = dir
-		cmd.Stdin = strings.NewReader(answer)
-		out, err := cmd.CombinedOutput()
-		want := "state=,,"
-		if answer == "y\n" || answer == "Y\n" {
-			want = "state=0,1,"
-		}
-		if err != nil || strings.Count(string(out), "(y/n)") != 1 || !strings.HasSuffix(string(out), want) {
-			t.Fatalf("confirmation %q: %q %v", answer, out, err)
+	for _, mode := range []string{"0", "ocv"} {
+		for _, answer := range []string{"Y\n", "y\n", "n\n", "N\n", "\n", "yes\n", "1\n", " y\n", "y", ""} {
+			cmd := exec.Command("sh", "-c", "unset HAS_CTTY INSTALL answer\nexport AUTO_INSTALL="+mode+"\n"+prompt+"exec env HAS_CTTY=Yes sh ./init")
+			cmd.Dir = dir
+			cmd.Stdin = strings.NewReader(answer)
+			out, err := cmd.CombinedOutput()
+			want := "state=,,"
+			if answer == "y\n" || answer == "Y\n" {
+				want = "state=" + mode + ",1,"
+			}
+			if err != nil || strings.Count(string(out), "(y/n)") != 1 || !strings.HasSuffix(string(out), want) {
+				t.Fatalf("confirmation %q: %q %v", answer, out, err)
+			}
 		}
 	}
 	if out, err := run(blissEFIDigest); err != nil || len(out) != 0 {
@@ -453,5 +485,67 @@ printf 'abcde' > sys
 	}
 	if b, err := os.ReadFile(src); err != nil || string(b) != "original" {
 		t.Fatal("input modified")
+	}
+}
+
+func testBlissBootFiles(t *testing.T, dir, fallback, runtimeLink string) {
+	t.Helper()
+	// Run the generated snippets with both roots inside the fixture.
+	fallback = strings.ReplaceAll(fallback, "/efi/EFI", "efi/EFI")
+	runtimeLink = strings.ReplaceAll(runtimeLink, " /apex/", " apex/")
+	runtimeLink = strings.ReplaceAll(runtimeLink, " /android/", " android/")
+	cmd := exec.Command("sh", "-ec", `
+efi=64 efidir=/EFI/BlissOS grubefi=grubx64.efi
+mkdir -p efi/EFI/BlissOS
+echo grub > efi/EFI/BlissOS/grubx64.efi
+add_boot() {
+`+fallback+`
+}
+add_boot
+test "$(cat efi/EFI/BOOT/BOOTX64.EFI)" = grub
+echo existing > efi/EFI/BOOT/BOOTX64.EFI
+add_boot
+test "$(cat efi/EFI/BOOT/BOOTX64.EFI)" = existing
+unset INSTALL
+mkdir -p android/apex apex android/system/apex/com.android.runtime.release
+ln -s android/system system
+`+runtimeLink+`
+test -d apex/com.android.runtime
+test -d android/apex/com.android.runtime
+test "$(readlink android/apex/com.android.runtime)" = ../system/apex/com.android.runtime.release
+`)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Bliss EFI or runtime link: %v %s", err, out)
+	}
+}
+
+func testBlissQuickInstall(t *testing.T, dir, label, ota, finish string) {
+	t.Helper()
+	label = strings.ReplaceAll(label, "/tmp/install_drive_name", "label.txt")
+	for _, mode := range []string{"ocv", "0", "update", ""} {
+		cmd := exec.Command("sh", "-c", `
+AUTO_INSTALL=$1 INSTALL_LABEL=BlissOS
+dialog() { echo selected >&2; }
+blkid() { echo ext4; }
+rebooting() { echo reboot; exit 0; }
+`+label+`
+cat label.txt
+`+ota+`
+echo single
+else
+echo choose
+fi
+`+finish+`--menu done 2>/dev/null
+echo menu
+`, "sh", mode)
+		cmd.Dir = dir
+		want := "selected\nchoose\nmenu\n"
+		if mode == "ocv" {
+			want = "BlissOS\nsingle\nreboot\n"
+		}
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
+			t.Fatalf("AUTO_INSTALL=%q: %v %q, want %q", mode, err, out, want)
+		}
 	}
 }

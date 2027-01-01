@@ -413,8 +413,8 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
     ))
     lines.append("")
     lines.append(t(
-        "With the bundled ReDroid viewer, wait for Android startup, a responsive foreground window and a scrcpy WebSocket handshake with valid display dimensions. Verify input by opening Settings and returning Home. For a Proxmox BlissOS 16.9.7 FOSS installation, keep the DVD attached until you can boot from disk. If the EFI partition is empty, use **Boot installed BlissOS 16.9.7** when the prepared DVD offers it. Verify the target disk before confirming any installation. Never reinstall to diagnose a missing boot entry.",
-        "使用内置 ReDroid 查看器时，等待 Android 启动、前台窗口就绪和 scrcpy 返回有效的屏幕分辨率，再打开设置并返回主页确认触控。PVE 上安装 BlissOS 16.9.7 FOSS 后，先保留安装盘，确认系统盘可以独立引导。若 EFI 分区为空且兼容光盘提供 **Boot installed BlissOS 16.9.7**，先用它进入已有系统。确认安装前要核对目标盘，切勿为排查引导问题直接重装。"
+        "With the bundled ReDroid viewer, wait for Android startup, a responsive foreground window and a scrcpy WebSocket handshake with valid display dimensions. Verify input by opening Settings and returning Home. On the prepared Proxmox BlissOS 16.9.7 FOSS Generic DVD, **Quick Install (erase disk, no OTA)** erases the selected disk after two confirmations and restarts automatically. Use it only on a verified blank disk. Keep the DVD attached until you can boot from disk. If the EFI partition is empty, use **Boot installed BlissOS 16.9.7** when the prepared DVD offers it. Verify the target disk before confirming any installation. Never reinstall to diagnose a missing boot entry.",
+        "使用内置 ReDroid 查看器时，等待 Android 启动、前台窗口就绪和 scrcpy 返回有效的屏幕分辨率，再打开设置并返回主页确认触控。PVE 上的 BlissOS 16.9.7 FOSS Generic 兼容光盘提供 **Quick Install (erase disk, no OTA)**。仅在核对目标为空盘后使用。两次确认后会清空整盘，跳过双槽 OTA，装完自动重启。确认系统盘可以独立引导前，先保留安装盘。若 EFI 分区为空且兼容光盘提供 **Boot installed BlissOS 16.9.7**，先用它进入已有系统。确认安装前要核对目标盘，切勿为排查引导问题直接重装。"
     ))
     lines.append("")
     what_can_do_title = t("What this skill can do:", "此 Skill 可以完成：")

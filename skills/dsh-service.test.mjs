@@ -164,6 +164,7 @@ test('headless apply registers tools without connection or credentials services'
   assert.equal(listed.list[0].id, 7)
   assert(guide().steps.some(step => step.includes('1800-second guest boot limit')))
   assert(guide().steps.some(step => step.includes('scrcpy handshake') && step.includes('Boot installed BlissOS 16.9.7')))
+  assert(guide().steps.some(step => step.includes('Quick Install (erase disk, no OTA)') && step.includes('verified blank disk')))
   assert(guide().steps.some(step => step.includes('OCV_NET') && step.includes('ipconfig0')))
   assert(guide().templates.create_ubuntu_vm)
   assert.equal(registered.find(item => item.name === 'oneclickvirt_create_instance').isConcurrencySafe(), false)

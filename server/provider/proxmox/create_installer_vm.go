@@ -163,7 +163,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 			return err
 		}
 		updateProgress(35, "准备 Bliss OS UEFI 安装和系统盘引导...")
-		name := "ocv-bliss-" + blissEFIDigest[:16] + "-v4.iso"
+		name := "ocv-bliss-" + blissEFIDigest[:16] + "-v5.iso"
 		script := prepareBlissEFI(isoPath, "/var/lib/vz/template/iso/"+name, blissEFIDigest)
 		output, prepareErr := p.sshClient.ExecuteViaTempScript(script, nil, remaining)
 		if prepareErr == nil && strings.TrimSpace(output) == "ready" {
@@ -405,9 +405,9 @@ func isBlissEFIMedia(raw string) bool {
 
 // This release's auto installer supplies "1" to the EFI menu, which only
 // handles named choices. Accept its affirmative answer for Grub2 without
-// changing explicit Skip, rEFInd, the disk confirmation or the OTA choice.
-// Also let the DVD boot a previously installed, non-OTA disk with an empty
-// ESP. Never mount a guest filesystem or run its installer on the host.
+// changing explicit Skip or rEFInd. The quick entry keeps both disk
+// confirmations and uses the stock label and a single system slot.
+// Never mount a guest filesystem or run its installer on the host.
 func prepareBlissEFI(source, dest, digest string) string {
 	return prepareAndroidISO(source, dest, digest, `
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -428,6 +428,32 @@ def patch(src, dst, *changes):
         f.write(data)
 patch("stock.gz", "install.img", (b'\t\t\t*Grub2*)\n\t\t\t\tinstall_grub_efi $1',
       b'\t1|*Grub2*)\n\t\t\t\tinstall_grub_efi $1'),
+      # EFI runtime services can reset this kernel when it mounts efivarfs.
+      # Without NVRAM, use the standalone GRUB image, not the shim which
+      # requires a second file. Leave existing EFI fallback loaders alone.
+      (b'''	# Create boot entry for shim in nvram
+	# Check if the entry has been created, if not, it may due to the efivar got full
+	# Remove all /sys/firmware/efi/efivars/dump-* and run the command again''',
+       b'''	if [ "$efi" = 64 ] && [ ! -e /efi/EFI/BOOT/BOOTX64.EFI ]; then
+		mkdir -p /efi/EFI/BOOT && cp "efi$efidir/$grubefi" /efi/EFI/BOOT/BOOTX64.EFI
+	fi'''),
+      (br'''		dialog --backtitle "$BACK_TITLE" --title " Question " --nook --nocancel --inputbox \
+			"\nWould you like to customize the formatted drive name ?''' + b' \n' +
+       br'''\n\nYou can change it here or press Enter to skip:" 10 63 "$INSTALL_LABEL" 2> /tmp/install_drive_name''',
+       b'''		if [ "$AUTO_INSTALL" = ocv ]; then
+			echo "$INSTALL_LABEL" > /tmp/install_drive_name
+		else
+			dialog --nook --nocancel --inputbox "Drive label:" 10 63 "$INSTALL_LABEL" 2> /tmp/install_drive_name
+		fi'''),
+      (b'''	## Ask if user want to prepare for delta update
+	## If NTFS is chosen, automatically choose no
+	if [ "$(blkid /dev/$1 | grep "ntfs")" ]; then''',
+       b'''	if [ "$AUTO_INSTALL" = ocv ] || [ "$(blkid /dev/$1 | grep "ntfs")" ]; then'''),
+      (br'''	[ -n "$VESA" ] || runit="Run $OS_TITLE"
+	dialog --backtitle "$BACK_TITLE" --clear --title ' Congratulations! ' ''',
+       br'''	[ "$AUTO_INSTALL" = ocv ] && rebooting
+	[ -n "$VESA" ] || runit="Run $OS_TITLE"
+	dialog --clear '''),
       # BusyBox wc scans both OTA slots, including sparse extents.
       # Keep the original byte count fallback and the exact cpio offsets.
       (b'''	# Get the current size of the file
@@ -456,16 +482,38 @@ else
  unset AUTO_INSTALL INSTALL
  echo "Booting Live"
 fi
-fi'''))
+fi'''),
+      # /apex belongs to the initramfs. Recreate the link relative to
+      # the installed root before switch_root drops the original one.
+      (b'''if [ -d system/apex/com.android.runtime.debug ]; then
+	ln -s ../android/system/apex/com.android.runtime.debug /apex/com.android.runtime
+elif [ -d system/apex/com.android.runtime.release ]; then
+	ln -s ../android/system/apex/com.android.runtime.release /apex/com.android.runtime
+elif [ -d system/apex/com.android.runtime ]; then
+	ln -s ../android/system/apex/com.android.runtime /apex/com.android.runtime
+fi''', b'''for rt in com.android.runtime.debug com.android.runtime.release com.android.runtime; do
+	[ -d "system/apex/$rt" ] || continue
+	ln -s "../android/system/apex/$rt" /apex/com.android.runtime
+	if [ -z "$INSTALL" ] && [ ! -e /android/apex/com.android.runtime ]; then
+		ln -s "../system/apex/$rt" /android/apex/com.android.runtime
+	fi
+	break
+done'''))
 menu = (work / "menu").read_text()
 anchor = 'add_entry "$live" quiet\n'
 if menu.count(anchor) != 1:
     raise SystemExit("unexpected Bliss EFI menu")
 boot = """if [ -f (hd0,gpt2)/android-2024-10-11/system.img -a -f (hd0,gpt2)/android-2024-10-11/kernel -a -f (hd0,gpt2)/android-2024-10-11/initrd.img ]; then
-    add_boot_entry "/android-2024-10-11" "Boot installed BlissOS 16.9.7" quiet SRC=/android-2024-10-11
+    add_boot_entry "/android-2024-10-11" "Boot installed BlissOS 16.9.7" quiet efi=noruntime SRC=/android-2024-10-11
 fi
 """
-(work / "new").write_text(menu.replace(anchor, boot + anchor))
+quick = 'add_entry "Quick Install (erase disk, no OTA)" AUTO_INSTALL=ocv efi=noruntime\n'
+for opt in ("INSTALL=1", "AUTO_INSTALL=0", "AUTO_INSTALL=update"):
+    suffix = " " + opt + "\n"
+    if menu.count(suffix) != 1:
+        raise SystemExit("unexpected Bliss EFI install options")
+    menu = menu.replace(suffix, " " + opt + " efi=noruntime\n")
+(work / "new").write_text(menu.replace(anchor, boot + anchor + quick))
 PY
 xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/install.img" /install.img -map "$work/new" /efi/boot/android.cfg -map "$work/initrd.img" /initrd.img -boot_image any replay >"$work/log" 2>&1
 `)

@@ -21,7 +21,7 @@ Before creation, super administrators can use `list_images` to check image statu
 
 For Dockurr Windows 10 and 11 desktop presets, follow Setup in Web Console. If the panel shows OCVUser, read the initial local password in the instance details and change it in Windows. Never relay passwords or console tickets through MCP or DSH. Confirm the desktop after installation. Android Emulator checks the VNC greeting as well as the web page. New containers isolate temporary display locks from persistent Android data.
 
-With the bundled ReDroid viewer, wait for Android startup, a responsive foreground window and a scrcpy WebSocket handshake with valid display dimensions. Verify input by opening Settings and returning Home. For a Proxmox BlissOS 16.9.7 FOSS installation, keep the DVD attached until you can boot from disk. If the EFI partition is empty, use **Boot installed BlissOS 16.9.7** when the prepared DVD offers it. Verify the target disk before confirming any installation. Never reinstall to diagnose a missing boot entry.
+With the bundled ReDroid viewer, wait for Android startup, a responsive foreground window and a scrcpy WebSocket handshake with valid display dimensions. Verify input by opening Settings and returning Home. On the prepared Proxmox BlissOS 16.9.7 FOSS Generic DVD, **Quick Install (erase disk, no OTA)** erases the selected disk after two confirmations and restarts automatically. Use it only on a verified blank disk. Keep the DVD attached until you can boot from disk. If the EFI partition is empty, use **Boot installed BlissOS 16.9.7** when the prepared DVD offers it. Verify the target disk before confirming any installation. Never reinstall to diagnose a missing boot entry.
 
 What this skill can do:
 
