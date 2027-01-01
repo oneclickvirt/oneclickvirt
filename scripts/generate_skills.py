@@ -364,12 +364,16 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
     lines.append("")
     lines.append(t(
         "In DSH, use Overview for quotas, Nodes for compatible instance types, and Create instance to review the selected image and resource minimums. "
-        "Use Instances for power actions, aliases, port mappings, snapshots, metrics, diagnostics and available Web consoles. Verify queued work in Tasks. Expand a chat tool result to return to the panel. "
+        "Use Instances for power actions, aliases, port mappings, snapshots, metrics, diagnostics and consoles. "
+        "For Linux, Open console uses controller SSH directly. Enable Execution Host from the instance details for a native workspace. "
+        "Verify queued work in Tasks. Expand a chat tool result to return to the panel. "
         "For a running SSH guest, confirm the instance and an existing absolute directory before calling `oneclickvirt_prepare_remote_workspace`. Prefer `mode=native` with Execution Host and local SSH keys or an agent. "
         "Only the user may verify new SSH fingerprints against the guest console in the instance panel. Never trust a key from chat. Open a new chat in the registered workspace and check isolation support and access policy before running commands. "
         "Optional `mode=remote` requires dsh-remote and can modify ~/.ssh/config. Never send passwords, tokens or console tickets in chat.",
         "在 DSH 中使用“概览”查看配额，在“节点”确认可用类型，在“创建实例”核对镜像和最低配置。"
-        "“实例”提供电源操作、别名、端口映射、快照、资源监控、诊断和可用的网页控制台。请在“任务”确认最终结果，展开对话工具卡片可返回对应页面。"
+        "“实例”提供电源操作、别名、端口映射、快照、资源监控、诊断和控制台。"
+        "Linux 实例的“打开控制台”可直接使用主控 SSH。创建原生工作区时，可在实例详情启用主机服务。"
+        "请在“任务”确认最终结果，展开对话工具卡片可返回对应页面。"
         "确认运行中的 SSH 实例和已存在的绝对路径后，才能调用 `oneclickvirt_prepare_remote_workspace`。优先启用 DSH 的“主机”扩展并选择 `mode=native`，使用本机 SSH 密钥或 SSH Agent。"
         "新主机指纹需由用户在实例详情页面与客户机控制台独立核对，禁止从对话授信。登记后在该工作区新建对话，执行命令前核对隔离能力与访问策略。"
         "可选的 `mode=remote` 需要 dsh-remote，可能改写 ~/.ssh/config。不要在对话中传递密码、Token 或控制台票据。"
