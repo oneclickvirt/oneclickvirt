@@ -92,22 +92,10 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				continue
 			}
 			updates := map[string]interface{}{}
-			recentPublishedArchive := publishedImageBuildDate(image.URL) >= inactivePublishedImageBuildDate
-			if target, ok := currentTemplates[SystemImageDedupKey(image)]; ok &&
-				publishedImageBuildDate(target.URL) >= inactivePublishedImageBuildDate {
-				recentPublishedArchive = true
-			}
-			if recentPublishedArchive &&
-				image.Status == "active" && image.CreatedAt.Equal(image.UpdatedAt) {
-				// A recent built-in archive may already have been imported while its
-				// former default was active. Bring only untouched system seeds back
-				// to opt-in, preserving explicit administrator status changes.
-				updates["status"] = "inactive"
-			}
+			target, hasTemplate := currentTemplates[SystemImageDedupKey(image)]
+			date := publishedImageBuildDate(image.URL)
 			if strings.HasPrefix(image.URL, blissOfficialURL) {
-				target, ok := currentTemplates[SystemImageDedupKey(image)]
-				date := publishedImageBuildDate(image.URL)
-				if !ok || date == "" || publishedImageBuildDate(target.URL) <= date ||
+				if !hasTemplate || date == "" || publishedImageBuildDate(target.URL) <= date ||
 					!image.UpdatedAt.Equal(image.CreatedAt) {
 					continue
 				}
@@ -128,9 +116,18 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				}
 				continue
 			}
-			if target, ok := currentTemplates[SystemImageDedupKey(image)]; ok &&
-				publishedImageBuildDate(image.URL) != "" && publishedImageBuildDate(target.URL) > publishedImageBuildDate(image.URL) {
-				replacements[image.URL] = target.URL
+			if hasTemplate && date != "" {
+				// Only the Debian/Alpine family defaults previously enabled new
+				// templates automatically. Never retire an existing identity
+				// because the publisher rebuilt the archive.
+				if (image.OSType == "debian" || image.OSType == "alpine") &&
+					target.Status == "inactive" && image.Status == "active" &&
+					image.CreatedAt.Equal(image.UpdatedAt) {
+					updates["status"] = "inactive"
+				}
+				if publishedImageBuildDate(target.URL) > date {
+					replacements[image.URL] = target.URL
+				}
 			}
 			if target, ok := replacements[image.URL]; ok {
 				updates["url"] = target

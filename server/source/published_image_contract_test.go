@@ -448,58 +448,60 @@ func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
 	}
 }
 
-func TestRecentPublishedSeedMigrationDisablesOnlyUntouchedDefaults(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "recent-seeds.db")), &gorm.Config{})
+func TestPublishedTemplateRefreshPreservesAdminActivation(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "published-seeds.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
 		t.Fatal(err)
 	}
-	desired := buildDesiredSystemImages([]string{
-		"https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.25_3.25_x86_64_default_20261227_amd64.tar.zst",
-	})
-	if len(desired) == 0 {
-		t.Fatal("no recent published Alpine seed was generated")
+	oldURL := "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.26_3.26_x86_64_default_20261220_amd64.tar.zst"
+	newURL := strings.Replace(oldURL, "20261220", "20270102", 1)
+	current := buildDesiredSystemImages([]string{newURL})
+	if len(current) != 2 {
+		t.Fatalf("expected PVE and QEMU entries, got %d", len(current))
 	}
-	var rows []system.SystemImage
-	for _, seed := range desired {
-		oldURL := strings.Replace(seed.URL, "20261227", "20261220", 1)
-		if oldURL == seed.URL {
-			t.Fatalf("test image URL has no publication date: %s", seed.URL)
-		}
-		old := seed
-		old.URL = oldURL
-		old.Status = "active"
-		rows = append(rows, old)
-		manual := old
-		manual.UpdatedAt = manual.CreatedAt.Add(time.Minute)
-		rows = append(rows, manual)
-	}
+	rows := append([]system.SystemImage(nil), current...)
+	rows[0].URL, rows[1].URL = oldURL, oldURL
+	rows[0].ProviderType, rows[1].ProviderType = "proxmox", "qemu"
+	rows[0].Status, rows[1].Status = "active", "inactive"
+	rows[1].UpdatedAt = rows[1].CreatedAt.Add(time.Minute)
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := repairSeededImageURLs(db, desired); err != nil {
+	if err := repairSeededImageURLs(db, current); err != nil {
 		t.Fatal(err)
 	}
 	var got []system.SystemImage
 	if err := db.Order("id").Find(&got).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != len(rows) {
-		t.Fatalf("image count changed from %d to %d", len(rows), len(got))
+	if len(got) != 2 {
+		t.Fatalf("rows changed: %d", len(got))
 	}
-	for i := range got {
-		want := "inactive"
-		if i%2 == 1 {
-			want = "active"
-		}
-		if got[i].URL != desired[i/2].URL {
-			t.Errorf("row %d URL = %q, want migrated URL %q", i, got[i].URL, desired[i/2].URL)
+	for i, want := range []string{"inactive", "inactive"} {
+		if got[i].URL != newURL {
+			t.Errorf("row %d URL=%s", i, got[i].URL)
 		}
 		if got[i].Status != want {
-			t.Errorf("row %d (%s) status = %q, want %q", i, got[i].ProviderType, got[i].Status, want)
+			t.Errorf("row %d status=%s, want %s", i, got[i].Status, want)
 		}
+	}
+	// A manual status update remains intact through another publisher rebuild.
+	if err := db.Model(&system.SystemImage{}).Where("id = ?", got[0].ID).Updates(map[string]any{"status": "active", "updated_at": time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	newerURL := strings.Replace(newURL, "20270102", "20270109", 1)
+	newer := buildDesiredSystemImages([]string{newerURL})
+	if err := repairSeededImageURLs(db, newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.First(&got[0], got[0].ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got[0].Status != "active" {
+		t.Fatalf("manual activation was overwritten: %+v", got[0])
 	}
 }
 

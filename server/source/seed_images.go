@@ -232,16 +232,11 @@ func SystemImageDedupKey(image system.SystemImage) string {
 		}, "\x00")
 	}
 
-	parts := []string{
-		"identity",
-		providerType,
-		instanceType,
-		architecture,
-		osType,
-		osVersion,
-		systemImageURLFamily(image.URL),
-	}
-	return strings.Join(parts, "\x00")
+	return systemImageIdentityKey(providerType, instanceType, architecture, osType, osVersion, systemImageURLFamily(image.URL))
+}
+
+func systemImageIdentityKey(providerType, instanceType, architecture, osType, osVersion, family string) string {
+	return strings.Join([]string{"identity", providerType, instanceType, architecture, osType, osVersion, family}, "\x00")
 }
 
 func normalizeSystemImageURL(imageURL string) string {
@@ -297,13 +292,12 @@ func systemImageURLFamily(imageURL string) string {
 }
 
 const (
-	oracle7Arm64LXDURL              = "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/oracle_7_7_arm64_default.zip"
-	oracle7Arm64InitSeconds         = 360
-	android9EmulatorURL             = "docker://budtmo/docker-android:emulator_9.0"
-	android9BootSeconds             = 3600
-	inactivePublishedImageBuildDate = "20261227"
-	windowsVirtIODirectory          = "https://download.testip.xyz/windows-virtio/"
-	legacyWindowsVirtIODirectory    = "https://download.testip.xyz/Windows-VirtIO/"
+	oracle7Arm64LXDURL           = "https://github.com/oneclickvirt/lxd_images/releases/download/oracle/oracle_7_7_arm64_default.zip"
+	oracle7Arm64InitSeconds      = 360
+	android9EmulatorURL          = "docker://budtmo/docker-android:emulator_9.0"
+	android9BootSeconds          = 3600
+	windowsVirtIODirectory       = "https://download.testip.xyz/windows-virtio/"
+	legacyWindowsVirtIODirectory = "https://download.testip.xyz/Windows-VirtIO/"
 )
 
 // Older feeds can be cached beyond a release. Match only the built-in files
@@ -368,22 +362,6 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 			continue
 		}
 
-		imageStatus := defaultSystemImageStatus(imageInfo.ProviderType, imageInfo.InstanceType, imageInfo.OSType)
-		// These archives were previously omitted entirely, including their
-		// QEMU/LXC copies. Expose them for administrator selection without
-		// enabling them on existing installations during catalogue sync.
-		if imageInfo.ProviderType == "proxmox" && imageInfo.InstanceType == "container" &&
-			imageInfo.Architecture == "amd64" && imageInfo.OSType == "debian" &&
-			(imageInfo.OSVersion == "12" || imageInfo.OSVersion == "13") {
-			imageStatus = "inactive"
-		}
-		// Keep dated archives added in the latest catalogue rollout opt-in on
-		// fresh installs. Existing rows retain their administrator-selected
-		// status during URL migration, while older published defaults keep their
-		// historical activation behavior.
-		if buildDate := publishedImageBuildDate(imageInfo.URL); buildDate >= inactivePublishedImageBuildDate {
-			imageStatus = "inactive"
-		}
 		minMemoryMB, minDiskMB := getMinHardwareRequirements(imageInfo.OSType, imageInfo.InstanceType)
 		if profile, ok := utils.GuestProfileForImage(imageInfo.OSType, imageInfo.InstanceType, imageInfo.Name, imageInfo.URL); ok {
 			minMemoryMB = max(minMemoryMB, int(profile.MinMemoryMB))
@@ -397,7 +375,6 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 			InstanceType: imageInfo.InstanceType,
 			Architecture: imageInfo.Architecture,
 			URL:          imageInfo.URL,
-			Status:       imageStatus,
 			Description:  imageInfo.Description,
 			OSType:       imageInfo.OSType,
 			OSVersion:    imageInfo.OSVersion,
@@ -546,29 +523,61 @@ func appendSystemImageIfNew(images *[]system.SystemImage, keys map[string]bool, 
 		return false
 	}
 	keys[key] = true
+	// Decide after expanding provider and architecture copies. A new copy
+	// need not have the same default as the original archive.
+	image.Status = "inactive"
+	if defaultActiveImageKeys[key] {
+		image.Status = "active"
+	}
 	*images = append(*images, image)
 	return true
 }
 
-func defaultSystemImageStatus(providerType, instanceType, osType string) string {
-	// The published LXD Alpine VM archives currently boot without a usable
-	// lxd-agent.  They can be imported and started, but the provider cannot run
-	// the commands required to finish instance configuration.  Keep those
-	// images visible for administrators to opt into, but do not advertise them
-	// as active defaults on a fresh installation.
-	if strings.EqualFold(providerType, "lxd") &&
-		strings.EqualFold(instanceType, "vm") &&
-		utils.NormalizeOSType(osType) == "alpine" {
-		return "inactive"
+// These are the active identities from the 2026-12-18 catalogue. A rebuild
+// changes the download URL, not the identity used to deduplicate it. Newly
+// discovered releases and provider combinations require administrator opt-in.
+var defaultActiveImageKeys = func() map[string]bool {
+	keys := make(map[string]bool)
+	add := func(providers, kind, arches, family, osType, versions string) {
+		for _, provider := range strings.Fields(providers) {
+			for _, arch := range strings.Fields(arches) {
+				for _, version := range strings.Fields(versions) {
+					keys[systemImageIdentityKey(provider, kind, arch, osType, version, family)] = true
+				}
+			}
+		}
 	}
 
-	switch utils.NormalizeOSType(osType) {
-	case "debian", "alpine":
-		return "active"
-	default:
-		return "inactive"
-	}
-}
+	const both = "amd64 arm64"
+	const oci = "docker podman containerd orbstack kubevirt"
+	const lxc = "proxmox qemu"
+	const kvm = "proxmox qemu kubevirt"
+	const alpine = "3.19 3.20 3.21 3.22 3.23 3.24 3.25 edge"
+
+	add(oci, "container", both, "tar.gz", "alpine", "3.19")
+	add(oci, "container", both, "tar.gz", "debian", "12")
+	add(kvm, "vm", "amd64", "qcow2", "alpine", "3.20 3.21 3.22 edge stable")
+	add(kvm, "vm", "amd64", "qcow2", "debian", "9 10 11 12 13")
+
+	add("lxd incus", "vm", both, "zip", "debian", "11 12 13")
+	add("incus", "vm", both, "zip", "alpine", alpine)
+	add("lxd", "container", both, "zip", "debian", "11 12 13")
+	add("lxd", "container", both, "zip", "alpine", "3.17 3.18 "+alpine)
+	add("incus", "container", both, "zip", "debian", "10 11 12 13")
+	add("incus", "container", "amd64", "zip", "alpine", "3.16 3.17 3.18 "+alpine)
+	add("incus", "container", "arm64", "zip", "alpine", "3.18 "+alpine)
+
+	add(lxc, "container", both, "tar.xz", "alpine", "3.16 3.17 3.18 "+alpine)
+	add(lxc, "container", "amd64", "tar.xz", "debian", "10 11 14")
+	add(lxc, "container", "arm64", "tar.xz", "debian", "10 11 12 13")
+	add(lxc, "container", "amd64", "tar.zst", "alpine", "3.21 3.22 3.23 3.24 3.25")
+	// The original PVE archive names use a date or a revision as OSVersion.
+	add(lxc, "container", "amd64", "tar.zst", "alpine",
+		"20180913 20190224 20190626 20200425 20200823 20210419 20210623 20211202 20220622 20221129 20230607")
+	add(lxc, "container", "amd64", "tar.zst", "debian",
+		"6.0-7 7.11-1 8.6-1 8.7-1 8.11-1 9.0-2 9.3-1 9.5-1 9.7-1 10.0-1 10.5-1 10.7-1 11.0-1 11.3-0 11.3-1 11.6-1 11.7-1 12.0-1 12.2-1")
+	return keys
+}()
 
 func isUnresolvedSystemImageOS(osType string) bool {
 	value := strings.ToLower(strings.TrimSpace(osType))

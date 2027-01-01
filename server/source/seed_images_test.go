@@ -113,38 +113,28 @@ func TestIDroidDefaultsInactiveButRequiresKnownArm64Capabilities(t *testing.T) {
 	}
 }
 
-func TestRecentlyPublishedArchivesDefaultInactiveAndLegacyDefaultsRemainActive(t *testing.T) {
+func TestDefaultImageActivationMatchesLegacyProvidersAndOptInsNewOnes(t *testing.T) {
 	tests := []struct {
-		name   string
-		url    string
-		status string
+		name, url  string
+		wantActive bool
 	}{
-		{
-			name:   "legacy Alpine publication keeps its old default",
-			url:    "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.22_3.22_x86_64_default_20261220_amd64.tar.zst",
-			status: "active",
-		},
-		{
-			name:   "new Alpine publication is opt-in",
-			url:    "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.25_3.25_x86_64_default_20261227_amd64.tar.zst",
-			status: "inactive",
-		},
-		{
-			name:   "new Debian publication is opt-in",
-			url:    "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/debian_13_trixie_x86_64_default_20261227_amd64.tar.zst",
-			status: "inactive",
-		},
+		{"legacy maintained Alpine version stays enabled after rebuild", "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/alpine/alpine_3.25_3.25_x86_64_cloud.tar.xz", true},
+		{"new maintained Alpine version is opt-in", "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.26_3.26_x86_64_default_20270102_amd64.tar.zst", false},
+		{"new maintained Debian version is opt-in", "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/debian_14_forky_x86_64_default_20270102_amd64.tar.zst", false},
+		{"new LXD Alpine version is opt-in", "https://github.com/oneclickvirt/lxd_images/releases/download/alpine/alpine_3.26_3.26_amd64_cloud.zip", false},
+		{"old Debian release stays enabled", "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/debian/debian_11_bullseye_x86_64_cloud.tar.xz", true},
+		{"administrator-selected iDroid stays opt-in", "docker://ghcr.io/tiann/idroid:v0.15.0", false},
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			images := buildDesiredSystemImages([]string{tt.url})
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			images := buildDesiredSystemImages([]string{tc.url})
 			if len(images) == 0 {
-				t.Fatalf("generated no images for %s", tt.url)
+				t.Fatalf("no image generated for %s", tc.url)
 			}
 			for _, image := range images {
-				if image.Status != tt.status {
-					t.Fatalf("%s status = %q, want %q for %s", image.ProviderType, image.Status, tt.status, tt.url)
+				got := image.Status == "active"
+				if got != tc.wantActive {
+					t.Errorf("%s/%s %s active=%t, want %t", image.ProviderType, image.Architecture, image.URL, got, tc.wantActive)
 				}
 			}
 		})
