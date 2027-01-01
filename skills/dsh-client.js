@@ -2,7 +2,7 @@ window.__ModuleLoader__.load({
   id: 'dsh-plugin-oneclickvirt',
   factory(require) {
     const React = require('react'), h = React.createElement
-    const releaseVersion = /* OCV_RELEASE */ 'v20270101-033506'
+    const releaseVersion = /* OCV_RELEASE */ 'v20270101-085350'
     const packageVersion = releaseVersion.replace(/^v(\d{8})-(\d{2})(\d{2})(\d{2})$/, (_match, date, hour, minute, second) => date + '.' + Number(hour + minute + second) + '.0')
     const compareVersions = (left, right) => {
       const parse = value => {
