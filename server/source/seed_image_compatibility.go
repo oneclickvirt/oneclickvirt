@@ -92,6 +92,13 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				continue
 			}
 			updates := map[string]interface{}{}
+			if buildDate := publishedImageBuildDate(image.URL); buildDate >= inactivePublishedImageBuildDate &&
+				image.Status == "active" && image.CreatedAt.Equal(image.UpdatedAt) {
+				// A recent built-in archive may already have been imported while its
+				// former default was active. Bring only untouched system seeds back
+				// to opt-in, preserving explicit administrator status changes.
+				updates["status"] = "inactive"
+			}
 			if strings.HasPrefix(image.URL, blissOfficialURL) {
 				target, ok := currentTemplates[SystemImageDedupKey(image)]
 				date := publishedImageBuildDate(image.URL)
@@ -153,7 +160,11 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				}
 			}
 			if len(updates) > 0 {
-				if err := tx.Model(&system.SystemImage{}).Where("id = ? AND created_by IS NULL AND url = ? AND os_version = ? AND architecture = ? AND instance_type = ?", image.ID, image.URL, image.OSVersion, image.Architecture, image.InstanceType).Updates(updates).Error; err != nil {
+				query := tx.Model(&system.SystemImage{}).Where("id = ? AND created_by IS NULL AND url = ? AND os_version = ? AND architecture = ? AND instance_type = ?", image.ID, image.URL, image.OSVersion, image.Architecture, image.InstanceType)
+				if updates["status"] == "inactive" {
+					query = query.Where("status = ? AND created_at = updated_at", image.Status)
+				}
+				if err := query.Updates(updates).Error; err != nil {
 					return err
 				}
 			}

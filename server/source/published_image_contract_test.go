@@ -448,6 +448,52 @@ func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
 	}
 }
 
+func TestRecentPublishedSeedMigrationDisablesOnlyUntouchedDefaults(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "recent-seeds.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	desired := buildDesiredSystemImages([]string{
+		"https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.25_3.25_x86_64_default_20261227_amd64.tar.zst",
+	})
+	if len(desired) == 0 {
+		t.Fatal("no recent published Alpine seed was generated")
+	}
+	var rows []system.SystemImage
+	for _, seed := range desired {
+		seed.Status = "active"
+		rows = append(rows, seed)
+		manual := seed
+		manual.UpdatedAt = manual.CreatedAt.Add(time.Minute)
+		rows = append(rows, manual)
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repairSeededImageURLs(db, desired); err != nil {
+		t.Fatal(err)
+	}
+	var got []system.SystemImage
+	if err := db.Order("id").Find(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(rows) {
+		t.Fatalf("image count changed from %d to %d", len(rows), len(got))
+	}
+	for i := range got {
+		want := "inactive"
+		if i%2 == 1 {
+			want = "active"
+		}
+		if got[i].Status != want {
+			t.Errorf("row %d (%s) status = %q, want %q", i, got[i].ProviderType, got[i].Status, want)
+		}
+	}
+}
+
 func TestBlissRefreshKeepsLegacyNamesAndRespectsManualChanges(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "bliss.db")), &gorm.Config{})
 	if err != nil {
