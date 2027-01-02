@@ -10,6 +10,7 @@ import (
 
 	"oneclickvirt/global"
 	adminModel "oneclickvirt/model/admin"
+	"oneclickvirt/model/system"
 	"oneclickvirt/service/interfaces"
 
 	"go.uber.org/zap"
@@ -47,16 +48,17 @@ func TestInstanceActionWithTaskReturnsStableIdentity(t *testing.T) {
 				t.Fatal(err)
 			}
 			sqlDB.SetMaxOpenConns(1)
-			previousDB, previousLog := global.APP_DB, global.APP_LOG
-			global.APP_DB, global.APP_LOG = db, zap.NewNop()
+			previousDB, previousLog := global.GetDB(), global.APP_LOG
+			global.SetDB(db)
+			global.APP_LOG = zap.NewNop()
 			t.Cleanup(func() {
-				global.APP_DB, global.APP_LOG = previousDB, previousLog
+				global.SetDB(previousDB)
+				global.APP_LOG = previousLog
 				_ = sqlDB.Close()
 			})
 			for _, query := range []string{
 				"CREATE TABLE instances (id INTEGER PRIMARY KEY, user_id INTEGER, provider_id INTEGER, status TEXT, instance_type TEXT, image TEXT, deleted_at DATETIME)",
 				"CREATE TABLE providers (id INTEGER PRIMARY KEY, type TEXT, architecture TEXT)",
-				"CREATE TABLE system_images (id INTEGER PRIMARY KEY, name TEXT, provider_type TEXT, instance_type TEXT, architecture TEXT, os_type TEXT, url TEXT, image_import_timeout_seconds INTEGER, instance_init_timeout_seconds INTEGER, guest_boot_timeout_seconds INTEGER, created_at DATETIME, deleted_at DATETIME)",
 				"CREATE TABLE tasks (id INTEGER PRIMARY KEY, instance_id INTEGER, task_type TEXT, status TEXT, deleted_at DATETIME)",
 			} {
 				if err := db.Exec(query).Error; err != nil {
@@ -66,7 +68,17 @@ func TestInstanceActionWithTaskReturnsStableIdentity(t *testing.T) {
 			if err := db.Exec("INSERT INTO providers (id, type, architecture) VALUES (2, 'lxd', 'amd64')").Error; err != nil {
 				t.Fatal(err)
 			}
-			if err := db.Exec("INSERT INTO system_images (id, name, provider_type, instance_type, architecture, os_type, url, image_import_timeout_seconds, instance_init_timeout_seconds, guest_boot_timeout_seconds, created_at) VALUES (1, 'debian:12', 'lxd', 'container', 'amd64', 'linux', 'https://images.example/debian-12.tar.zst', 7200, 1200, 0, CURRENT_TIMESTAMP)").Error; err != nil {
+			if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+				t.Fatal(err)
+			}
+			// A retired source with a lower ID must not supply the rebuild timeout.
+			current := system.SystemImage{
+				Name: "debian:12", ProviderType: "lxd", InstanceType: "container", Architecture: "amd64", OSType: "linux",
+				URL: "https://images.example/debian-12.tar.zst", Status: "active", ImageImportTimeoutSeconds: 7200, InstanceInitTimeoutSeconds: 1200,
+			}
+			retired := current
+			retired.URL, retired.Status, retired.ImageImportTimeoutSeconds = "https://images.example/archive.tar.zst", "inactive", 18000
+			if err := db.Create(&[]system.SystemImage{retired, current}).Error; err != nil {
 				t.Fatal(err)
 			}
 			if err := db.Exec("INSERT INTO instances (id, user_id, provider_id, status, instance_type, image) VALUES (3, 9, 2, ?, 'container', 'debian:12')", tc.status).Error; err != nil {
@@ -94,7 +106,7 @@ func TestInstanceActionWithTaskReturnsStableIdentity(t *testing.T) {
 			}}
 			taskID, err := NewService(creator).InstanceActionWithTask(3, adminModel.InstanceActionRequest{Action: "rebuild", Image: "debian:12"}, 0)
 			if calls != tc.wantCalls {
-				t.Fatalf("CreateTask calls=%d, want %d", calls, tc.wantCalls)
+				t.Fatalf("CreateTask calls=%d, want %d, error=%v", calls, tc.wantCalls, err)
 			}
 			if tc.createError || tc.wantCalls == 0 {
 				if err == nil || taskID != 0 {
