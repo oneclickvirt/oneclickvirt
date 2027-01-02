@@ -213,6 +213,10 @@ test('native page keeps mounted state across navigation; both roles can create a
     // Existing viewer-only guests still use the same short-lived web ticket.
     backend.state.detail = { ...backend.state.instances[0], osType: 'android' }
     await settle(() => click(backend.state.instances[0].alias || 'host-original'))
+    await waitFor(() => {
+      const consoleAction = elements('Open console')[0]
+      return consoleAction && !consoleAction.disabled
+    })
     await settle(() => click('Open console'))
     await waitFor(() => window.document.querySelector('.ocv-console-frame'))
     const frame = window.document.querySelector('.ocv-console-frame')
