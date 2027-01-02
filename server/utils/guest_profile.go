@@ -380,3 +380,39 @@ func kernelVersionAtLeast(actual, minimum string) bool {
 	}
 	return true
 }
+
+// These builds share the installer layout and /android-2024-10-11 path.
+// Pin the entire ISO per edition so two variants never share a cached DVD.
+func BlissEFIDigest(raw string) string {
+	const base = "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/"
+	switch InstallerSource(raw) {
+	case base + "FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso":
+		return "735cb962ec6bd92b62eb82a812831a38d79a0dfdf12b7973d2d0f7ab001ba68e"
+	case base + "Gapps/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-gapps-20241011.iso":
+		return "17137711fb42236640ac6fe4421fcb3bd15710065fcf75c20807c018f42e3751"
+	case base + "FOSS/Go/Bliss-Go-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso":
+		return "1074f02c4c171d11a6f820a95ec3fccf939412ff1b6528f58e4a560e30923cca"
+	}
+	return ""
+}
+
+// DockurrUnattendedVersion is shared by the launcher and image selector.
+func DockurrUnattendedVersion(version string) bool {
+	switch strings.ToLower(version) {
+	case "10", "10l", "10e", "11", "11l", "11e", "latest":
+		return true
+	}
+	return false
+}
+
+// Android-x86 compatibility entries must match the pinned upstream media.
+// A filename alone is not enough to identify an installer.
+const (
+	AndroidOreoK49ISO = "https://sourceforge.net/projects/android-x86/files/Release%208.1/android-x86_64-8.1-r6-k49.iso"
+	AndroidPieR2ISO   = "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso"
+)
+
+func InstallerSource(raw string) string {
+	media, _, _ := strings.Cut(strings.TrimSpace(raw), "?")
+	return strings.TrimSuffix(media, "/download")
+}

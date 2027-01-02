@@ -22,12 +22,13 @@ import (
 
 // SystemImageResponse 系统镜像响应结构
 type SystemImageResponse struct {
+	systemModel.ImagePresentation
 	systemModel.SystemImage
 	BootWarning string `json:"bootWarning,omitempty"` // 仅已确认无法启动的归档返回兼容性提示
 }
 
 func systemImageResponse(image systemModel.SystemImage) SystemImageResponse {
-	return SystemImageResponse{SystemImage: image, BootWarning: image.BootWarning()}
+	return SystemImageResponse{SystemImage: image, ImagePresentation: images.Presentation(image), BootWarning: image.BootWarning()}
 }
 
 // CreateSystemImageRequest 创建系统镜像请求
@@ -40,6 +41,8 @@ type CreateSystemImageRequest struct {
 	Checksum                   string `json:"checksum"`
 	Size                       int64  `json:"size"`
 	Description                string `json:"description"`
+	DescriptionZh              string `json:"descriptionZh" binding:"max=512"`
+	DescriptionEn              string `json:"descriptionEn" binding:"max=512"`
 	OSType                     string `json:"osType"`
 	OSVersion                  string `json:"osVersion"`
 	Tags                       string `json:"tags"`
@@ -53,24 +56,26 @@ type CreateSystemImageRequest struct {
 
 // UpdateSystemImageRequest 更新系统镜像请求
 type UpdateSystemImageRequest struct {
-	Name                       string `json:"name"`
-	ProviderType               string `json:"providerType" binding:"omitempty,oneof=proxmox lxd incus docker podman containerd orbstack qemu kubevirt vmware virtualbox multipass vagrant"`
-	InstanceType               string `json:"instanceType" binding:"omitempty,oneof=vm container"`
-	Architecture               string `json:"architecture" binding:"omitempty,oneof=amd64 arm64 s390x"`
-	URL                        string `json:"url" binding:"omitempty,url"`
-	Checksum                   string `json:"checksum"`
-	Size                       int64  `json:"size"`
-	Status                     string `json:"status" binding:"omitempty,oneof=active inactive"`
-	Description                string `json:"description"`
-	OSType                     string `json:"osType"`
-	OSVersion                  string `json:"osVersion"`
-	Tags                       string `json:"tags"`
-	MinMemoryMB                *int   `json:"minMemoryMB" binding:"omitempty,min=1"`
-	MinDiskMB                  *int   `json:"minDiskMB" binding:"omitempty,min=1"`
-	ImageImportTimeoutSeconds  *int   `json:"imageImportTimeoutSeconds" binding:"omitempty,min=0,max=172800"`  // Image download/import wait in seconds. 0 uses provider default.
-	InstanceInitTimeoutSeconds *int   `json:"instanceInitTimeoutSeconds" binding:"omitempty,min=0,max=172800"` // Provider instance creation wait in seconds. 0 uses provider default.
-	GuestBootTimeoutSeconds    *int   `json:"guestBootTimeoutSeconds" binding:"omitempty,min=0,max=172800"`    // Guest boot and SSH readiness wait in seconds. 0 uses provider default.
-	UseCDN                     *bool  `json:"useCdn"`
+	Name                       string  `json:"name"`
+	ProviderType               string  `json:"providerType" binding:"omitempty,oneof=proxmox lxd incus docker podman containerd orbstack qemu kubevirt vmware virtualbox multipass vagrant"`
+	InstanceType               string  `json:"instanceType" binding:"omitempty,oneof=vm container"`
+	Architecture               string  `json:"architecture" binding:"omitempty,oneof=amd64 arm64 s390x"`
+	URL                        string  `json:"url" binding:"omitempty,url"`
+	Checksum                   string  `json:"checksum"`
+	Size                       int64   `json:"size"`
+	Status                     string  `json:"status" binding:"omitempty,oneof=active inactive"`
+	Description                string  `json:"description"`
+	DescriptionZh              *string `json:"descriptionZh" binding:"omitempty,max=512"`
+	DescriptionEn              *string `json:"descriptionEn" binding:"omitempty,max=512"`
+	OSType                     string  `json:"osType"`
+	OSVersion                  string  `json:"osVersion"`
+	Tags                       string  `json:"tags"`
+	MinMemoryMB                *int    `json:"minMemoryMB" binding:"omitempty,min=1"`
+	MinDiskMB                  *int    `json:"minDiskMB" binding:"omitempty,min=1"`
+	ImageImportTimeoutSeconds  *int    `json:"imageImportTimeoutSeconds" binding:"omitempty,min=0,max=172800"`  // Image download/import wait in seconds. 0 uses provider default.
+	InstanceInitTimeoutSeconds *int    `json:"instanceInitTimeoutSeconds" binding:"omitempty,min=0,max=172800"` // Provider instance creation wait in seconds. 0 uses provider default.
+	GuestBootTimeoutSeconds    *int    `json:"guestBootTimeoutSeconds" binding:"omitempty,min=0,max=172800"`    // Guest boot and SSH readiness wait in seconds. 0 uses provider default.
+	UseCDN                     *bool   `json:"useCdn"`
 }
 
 type SyncSystemImagesRequest struct {
@@ -79,7 +84,7 @@ type SyncSystemImagesRequest struct {
 
 // GetSystemImageList 获取系统镜像列表
 // @Summary 获取系统镜像列表
-// @Description 获取系统镜像列表，支持分页和过滤条件。bootWarning 为可选只读字段，requires_cgroup_v1 表示该归档无法在纯 cgroup v2 宿主机启动，idroid_display_unavailable 表示该标签在 ARM64 测试中未显示画面。android_emulator_nested_anr 表示该 Docker 标签在嵌套 KVM 测试中因系统界面无响应而未进入桌面。
+// @Description setupMode 描述开设步骤，descriptionZh 和 descriptionEn 用于双语展示。同一后端、实例类型、架构和镜像名仅启用一条。获取系统镜像列表，支持分页和过滤条件。bootWarning 为可选只读字段，requires_cgroup_v1 表示该归档无法在纯 cgroup v2 宿主机启动，idroid_display_unavailable 表示该标签在 ARM64 测试中未显示画面。android_emulator_nested_anr 表示该 Docker 标签在嵌套 KVM 测试中因系统界面无响应而未进入桌面。
 // @Tags 系统镜像管理
 // @Accept json
 // @Produce json
@@ -129,8 +134,9 @@ func GetSystemImageList(c *gin.Context) {
 		db = db.Where("status = ?", status)
 	}
 	if search != "" {
-		db = db.Where("name LIKE ? OR description LIKE ? OR os_type LIKE ?",
-			"%"+search+"%", "%"+search+"%", "%"+search+"%")
+		pattern := "%" + search + "%"
+		db = db.Where("name LIKE ? OR description LIKE ? OR description_zh LIKE ? OR description_en LIKE ? OR os_type LIKE ?",
+			pattern, pattern, pattern, pattern, pattern)
 	}
 
 	// 计算总数
@@ -288,6 +294,8 @@ func CreateSystemImage(c *gin.Context) {
 		Size:                       req.Size,
 		Status:                     "active",
 		Description:                req.Description,
+		DescriptionZh:              strings.TrimSpace(req.DescriptionZh),
+		DescriptionEn:              strings.TrimSpace(req.DescriptionEn),
 		OSType:                     req.OSType,
 		OSVersion:                  req.OSVersion,
 		Tags:                       req.Tags,
@@ -303,7 +311,10 @@ func CreateSystemImage(c *gin.Context) {
 	// 使用数据库抽象层创建
 	dbService := database.GetDatabaseService()
 	if err := dbService.ExecuteTransaction(context.Background(), func(tx *gorm.DB) error {
-		return tx.Create(&image).Error
+		if err := tx.Create(&image).Error; err != nil {
+			return err
+		}
+		return images.ReconcileActive(tx, []uint{image.ID})
 	}); err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
@@ -371,7 +382,7 @@ func UpdateSystemImage(c *gin.Context) {
 		finalURL = req.URL
 	}
 	finalOSType := image.OSType
-	if req.OSType != "" {
+	if req.OSType != "" && req.OSType != image.OSType {
 		finalOSType = normalizeSystemImageOSType(req.OSType, finalName, finalURL)
 	}
 	finalOSVersion := image.OSVersion
@@ -379,31 +390,38 @@ func UpdateSystemImage(c *gin.Context) {
 		finalOSVersion = req.OSVersion
 	}
 
-	// 验证文件扩展名和唯一性（更新 Provider/URL 时同样适用）
-	if err := validateImageURL(finalProviderType, finalInstanceType, finalURL); err != nil {
-		common.ResponseWithError(c, common.NewError(common.CodeValidationError, err.Error()))
-		return
-	}
-	var duplicate systemModel.SystemImage
-	candidate := systemModel.SystemImage{
-		ProviderType: finalProviderType,
-		InstanceType: finalInstanceType,
-		Architecture: finalArchitecture,
-		URL:          finalURL,
-		OSType:       finalOSType,
-		OSVersion:    finalOSVersion,
-	}
-	if duplicateMessage, err := findDuplicateSystemImage(candidate, image.ID); err != nil {
-		common.ResponseWithError(c, common.ClassifyError(err))
-		return
-	} else if duplicateMessage != "" {
-		common.ResponseWithError(c, common.NewError(common.CodeConflict, duplicateMessage))
-		return
-	}
-	if err := global.GetDB().Where("name = ? AND provider_type = ? AND instance_type = ? AND architecture = ? AND id <> ?",
-		finalName, finalProviderType, finalInstanceType, finalArchitecture, image.ID).First(&duplicate).Error; err == nil {
-		common.ResponseWithError(c, common.NewError(common.CodeConflict, "该镜像名称已存在"))
-		return
+	// Older catalogues include multiple sources for the same selectable
+	// name. Editing notes or switching the active source must still work.
+	identityChanged := finalName != image.Name || finalProviderType != image.ProviderType ||
+		finalInstanceType != image.InstanceType || finalArchitecture != image.Architecture ||
+		finalURL != image.URL || finalOSType != image.OSType || finalOSVersion != image.OSVersion
+	if identityChanged {
+		// 验证文件扩展名和唯一性（更新 Provider/URL 时同样适用）
+		if err := validateImageURL(finalProviderType, finalInstanceType, finalURL); err != nil {
+			common.ResponseWithError(c, common.NewError(common.CodeValidationError, err.Error()))
+			return
+		}
+		var duplicate systemModel.SystemImage
+		candidate := systemModel.SystemImage{
+			ProviderType: finalProviderType,
+			InstanceType: finalInstanceType,
+			Architecture: finalArchitecture,
+			URL:          finalURL,
+			OSType:       finalOSType,
+			OSVersion:    finalOSVersion,
+		}
+		if duplicateMessage, err := findDuplicateSystemImage(candidate, image.ID); err != nil {
+			common.ResponseWithError(c, common.ClassifyError(err))
+			return
+		} else if duplicateMessage != "" {
+			common.ResponseWithError(c, common.NewError(common.CodeConflict, duplicateMessage))
+			return
+		}
+		if err := global.GetDB().Where("name = ? AND provider_type = ? AND instance_type = ? AND architecture = ? AND id <> ?",
+			finalName, finalProviderType, finalInstanceType, finalArchitecture, image.ID).First(&duplicate).Error; err == nil {
+			common.ResponseWithError(c, common.NewError(common.CodeConflict, "该镜像名称已存在"))
+			return
+		}
 	}
 
 	// 更新字段
@@ -432,6 +450,12 @@ func UpdateSystemImage(c *gin.Context) {
 	if req.Status != "" {
 		updates["status"] = req.Status
 		updates["status_manually_set"] = true
+	}
+	if req.DescriptionZh != nil {
+		updates["description_zh"] = strings.TrimSpace(*req.DescriptionZh)
+	}
+	if req.DescriptionEn != nil {
+		updates["description_en"] = strings.TrimSpace(*req.DescriptionEn)
 	}
 	if req.Description != "" {
 		updates["description"] = req.Description
@@ -465,19 +489,19 @@ func UpdateSystemImage(c *gin.Context) {
 	}
 	updates["updated_at"] = time.Now()
 
-	if err := global.GetDB().Model(&image).Updates(updates).Error; err != nil {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&image).Updates(updates).Error; err != nil {
+			return err
+		}
+		if req.Status == "active" || identityChanged {
+			if err := images.ReconcileActive(tx, []uint{image.ID}); err != nil {
+				return err
+			}
+		}
+		return tx.First(&image, image.ID).Error
+	}); err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
-	}
-
-	if req.ImageImportTimeoutSeconds != nil {
-		image.ImageImportTimeoutSeconds = *req.ImageImportTimeoutSeconds
-	}
-	if req.InstanceInitTimeoutSeconds != nil {
-		image.InstanceInitTimeoutSeconds = *req.InstanceInitTimeoutSeconds
-	}
-	if req.GuestBootTimeoutSeconds != nil {
-		image.GuestBootTimeoutSeconds = *req.GuestBootTimeoutSeconds
 	}
 	common.ResponseSuccess(c, systemImageResponse(image), "更新成功")
 }
@@ -577,12 +601,18 @@ func BatchUpdateSystemImageStatus(c *gin.Context) {
 		return
 	}
 
-	if err := global.GetDB().Model(&systemModel.SystemImage{}).Where("id IN ?", req.IDs).
-		Updates(map[string]interface{}{
-			"status":              req.Status,
-			"status_manually_set": true,
-			"updated_at":          time.Now(),
-		}).Error; err != nil {
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&systemModel.SystemImage{}).Where("id IN ?", req.IDs).
+			Updates(map[string]interface{}{
+				"status": req.Status, "status_manually_set": true, "updated_at": time.Now(),
+			}).Error; err != nil {
+			return err
+		}
+		if req.Status == "active" {
+			return images.ReconcileActive(tx, req.IDs)
+		}
+		return nil
+	}); err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return
 	}
@@ -614,7 +644,11 @@ func GetAvailableSystemImages(c *gin.Context) {
 		return
 	}
 
-	common.ResponseSuccess(c, images)
+	response := make([]SystemImageResponse, 0, len(images))
+	for _, image := range images {
+		response = append(response, systemImageResponse(image))
+	}
+	common.ResponseSuccess(c, response)
 }
 
 func normalizeSystemImageOSType(osType, name, imageURL string) string {

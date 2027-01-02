@@ -204,10 +204,10 @@ func TestCatalogUsesNodeImagesAndOmitsDownloadCredentials(t *testing.T) {
 		if r.Method != "GET" || r.URL.Path != "/api/v1/user/images/filtered" || r.URL.Query().Get("provider_id") != "3" || r.URL.Query().Get("instance_type") != "container" {
 			t.Fatalf("unexpected request %s", r.URL)
 		}
-		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":200,"data":[{"name":"idroid","osType":"ios","architecture":"arm64","minDiskMB":40960,"imageUrl":"signed-secret","description":"private"}]}`))}, nil
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"code":200,"data":[{"name":"idroid","osType":"ios","architecture":"arm64","minDiskMB":40960,"imageUrl":"signed-secret","description":"private","descriptionEn":"private-en","descriptionZh":"private-zh","setupMode":"auto_init"}]}`))}, nil
 	})}
 	output, err := s.executeTool("catalog", map[string]interface{}{"provider_id": 3, "instance_type": "container"})
-	if err != nil || !strings.Contains(output, `"osType":"ios"`) || !strings.Contains(output, `"minDiskMB":40960`) || strings.Contains(output, "signed-secret") || strings.Contains(output, "private") {
+	if err != nil || !strings.Contains(output, `"osType":"ios"`) || !strings.Contains(output, `"minDiskMB":40960`) || !strings.Contains(output, `"setupMode":"auto_init"`) || strings.Contains(output, "signed-secret") || strings.Contains(output, "private") {
 		t.Fatalf("bad catalog: %s %v", output, err)
 	}
 	if _, err = s.executeTool("catalog", map[string]interface{}{"provider_id": 3, "instance_type": "any"}); err == nil {

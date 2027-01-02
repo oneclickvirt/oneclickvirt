@@ -352,8 +352,16 @@
               :key="img.id"
               :value="img.id"
               :label="img.displayName || img.name"
-            />
+            >
+              <ImageSetup
+                :image="img"
+                compact
+              >
+                {{ img.displayName || img.name }}
+              </ImageSetup>
+            </el-option>
           </el-select>
+          <ImageSetup :image="availableImages.find(img => img.id === createForm.imageId)" />
         </el-form-item>
         <el-row
           v-if="createForm.creationMode !== 'copy'"
@@ -639,6 +647,7 @@
 </template>
 
 <script setup>
+import ImageSetup from '@/components/ImageSetup.vue'
 import { useI18n } from 'vue-i18n'
 import useRedemptionCodes from './useRedemptionCodes'
 

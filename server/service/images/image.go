@@ -88,7 +88,7 @@ func (s *ImageService) isImageCompatible(systemImage system.SystemImage, provide
 	}
 
 	// 检查架构兼容性
-	if systemImage.Architecture != architecture {
+	if utils.NormalizeArchitecture(systemImage.Architecture) != utils.NormalizeArchitecture(architecture) {
 		return false
 	}
 
@@ -103,7 +103,7 @@ func (s *ImageService) isImageCompatible(systemImage system.SystemImage, provide
 // getImageDownloadURL 获取镜像下载URL
 func (s *ImageService) getImageDownloadURL(systemImage system.SystemImage, architecture string) string {
 	// 检查架构是否匹配
-	if systemImage.Architecture != architecture {
+	if utils.NormalizeArchitecture(systemImage.Architecture) != utils.NormalizeArchitecture(architecture) {
 		return ""
 	}
 
@@ -242,7 +242,7 @@ func (s *ImageService) PrepareImageForInstance(req image.DownloadImageRequest) (
 	// 验证参数匹配
 	if !utils.SystemImageProviderTypeMatches(req.ProviderType, systemImage.ProviderType) ||
 		systemImage.InstanceType != req.InstanceType ||
-		systemImage.Architecture != req.Architecture {
+		utils.NormalizeArchitecture(systemImage.Architecture) != utils.NormalizeArchitecture(req.Architecture) {
 		global.APP_LOG.Warn("镜像参数不匹配",
 			zap.Uint("imageId", req.ImageID),
 			zap.String("reqProviderType", req.ProviderType),
@@ -307,7 +307,7 @@ func (s *ImageService) GetAvailableImagesWithOS(providerType, instanceType, arch
 		query = query.Where("instance_type = ?", instanceType)
 	}
 	if architecture != "" {
-		query = query.Where("architecture = ?", architecture)
+		query = query.Where("architecture IN ?", architectureNames(architecture))
 	}
 	if osType != "" {
 		osType = utils.NormalizeOSType(osType)
@@ -331,7 +331,7 @@ func (s *ImageService) GetAvailableImagesWithOS(providerType, instanceType, arch
 		zap.String("architecture", architecture),
 		zap.String("osType", osType))
 
-	return images, nil
+	return uniqueChoices(images, providerType), nil
 }
 
 // GetFilteredImages 根据Provider和实例类型获取过滤后的镜像列表

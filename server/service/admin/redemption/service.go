@@ -213,7 +213,7 @@ func (s *Service) BatchCreate(req adminModel.BatchCreateRedemptionCodesRequest, 
 	}
 	if req.CreationMode == "standard" {
 		var systemImage systemModel.SystemImage
-		if err := global.GetDB().Where("id = ?", req.ImageId).First(&systemImage).Error; err != nil {
+		if err := global.GetDB().Where("id = ? AND status = ?", req.ImageId, "active").First(&systemImage).Error; err != nil {
 			return fmt.Errorf("获取系统镜像失败: %w", err)
 		}
 		imageCreateTimeout := utils.GetCreateTaskTimeoutForImageWithOverrides(provider.Type, systemImage.InstanceType, systemImage.OSType, systemImage.URL,

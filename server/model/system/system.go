@@ -52,10 +52,13 @@ type SystemImage struct {
 	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`               // 软删除时间
 
 	// 基本信息
-	Name        string `json:"name" gorm:"not null;size:128"`        // 自定义镜像名称
-	Description string `json:"description" gorm:"size:512"`          // 镜像描述
-	URL         string `json:"url" gorm:"not null;size:512"`         // 镜像下载地址
-	Status      string `json:"status" gorm:"default:active;size:16"` // 镜像状态：active, inactive
+	Name        string `json:"name" gorm:"not null;size:128"` // 自定义镜像名称
+	Description string `json:"description" gorm:"size:512"`   // 镜像描述
+	// Optional translations. Keep the legacy description intact for older clients.
+	DescriptionZh string `json:"-" gorm:"size:512"`
+	DescriptionEn string `json:"-" gorm:"size:512"`
+	URL           string `json:"url" gorm:"not null;size:512"`         // 镜像下载地址
+	Status        string `json:"status" gorm:"default:active;size:16"` // 镜像状态：active, inactive
 	// StatusManuallySet separates an operator's choice from catalogue refreshes,
 	// which also update UpdatedAt when a published image URL changes.
 	StatusManuallySet bool `json:"-" gorm:"not null;default:false"`
@@ -90,6 +93,14 @@ type SystemImage struct {
 
 	// 管理信息
 	CreatedBy *uint `json:"createdBy"` // 创建者用户ID（可为空，系统镜像）
+}
+
+// ImagePresentation is derived at read time so new and upgraded catalogues
+// share the same guidance. SetupMode describes the provisioning workflow.
+type ImagePresentation struct {
+	SetupMode     string `json:"setupMode"`
+	DescriptionZh string `json:"descriptionZh"`
+	DescriptionEn string `json:"descriptionEn"`
 }
 
 // BootWarning is derived from the selected archive, never from its display

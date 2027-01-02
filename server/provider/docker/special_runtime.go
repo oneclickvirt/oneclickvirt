@@ -354,11 +354,7 @@ func dockurrUnattendedDesktop(image *dockerSpecialRuntimeImage) bool {
 	if image == nil || image.Image != "dockurr/windows:latest" {
 		return false
 	}
-	switch strings.ToLower(image.Version) {
-	case "10", "10l", "10e", "11", "11l", "11e", "latest":
-		return true
-	}
-	return false
+	return utils.DockurrUnattendedVersion(image.Version)
 }
 
 // Stage credentials outside /storage (which may be shared with the guest).

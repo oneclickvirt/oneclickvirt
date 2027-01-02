@@ -10,6 +10,7 @@ import (
 	agentSvc "oneclickvirt/service/agent"
 	"oneclickvirt/service/auth"
 	configTaskService "oneclickvirt/service/config"
+	"oneclickvirt/service/images"
 	"oneclickvirt/service/lifecycle"
 	"oneclickvirt/service/log"
 	"oneclickvirt/service/pmacct"
@@ -274,8 +275,12 @@ func initializeJWTService() {
 }
 
 // syncSystemImagesOnStartup 主控启动时补齐系统镜像。
-// 该同步仅做批量缺失插入，不包裹长事务，避免老库升级后新增初始化镜像缺失。
+// 先合并本地重复启用项，再异步补齐目录。远程获取不占用写事务。
 func syncSystemImagesOnStartup() {
+	// Repair existing choices before a possibly slow or offline feed fetch.
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error { return images.ReconcileActive(tx, nil) }); err != nil {
+		global.APP_LOG.Warn("合并同名镜像启用状态失败", zap.Error(err))
+	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {

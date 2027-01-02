@@ -24,7 +24,7 @@ func ResolveCreateImage(db *gorm.DB, providerType, architecture, instanceType, n
 	}
 	base := db.Model(&system.SystemImage{}).Where("provider_type IN ? AND instance_type = ? AND status = ?", providers, instanceType, "active")
 	if arch := strings.TrimSpace(architecture); arch != "" {
-		base = base.Where("architecture = ?", arch)
+		base = base.Where("architecture IN ?", architectureNames(arch))
 	}
 	base = base.Order(clause.OrderBy{Expression: clause.Expr{
 		SQL: "CASE WHEN provider_type = ? THEN 0 ELSE 1 END, created_at DESC, id DESC", Vars: []any{providers[0]},
@@ -39,7 +39,7 @@ func ResolveCreateImage(db *gorm.DB, providerType, architecture, instanceType, n
 		}
 		return nil
 	}
-	if err := lookup("LOWER(name) = ?", name); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := lookup("LOWER(TRIM(name)) = ?", name); !errors.Is(err, gorm.ErrRecordNotFound) {
 		return image, err
 	}
 	osName, version := name, ""
@@ -68,10 +68,10 @@ func ResolveResetImage(db *gorm.DB, providerType, architecture, instanceType, na
 	if db == nil || len(providers) == 0 || strings.TrimSpace(name) == "" {
 		return image, gorm.ErrRecordNotFound
 	}
-	err := db.Where("name = ? AND provider_type IN ? AND instance_type = ? AND architecture = ?",
-		strings.TrimSpace(name), providers, instanceType, architecture).
-		Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN provider_type = ? THEN 0 ELSE 1 END, id ASC", Vars: []any{providers[0]}}}).
-		First(&image).Error
+	err := db.Where("LOWER(TRIM(name)) = ? AND provider_type IN ? AND instance_type = ? AND architecture IN ?",
+		strings.ToLower(strings.TrimSpace(name)), providers, instanceType, architectureNames(architecture)).
+		Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN status = 'active' THEN 0 ELSE 1 END, CASE WHEN provider_type = ? THEN 0 ELSE 1 END, id ASC", Vars: []any{providers[0]}}}).
+		Take(&image).Error
 	return image, err
 }
 

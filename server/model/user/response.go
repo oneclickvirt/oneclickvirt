@@ -4,6 +4,7 @@ import (
 	"time"
 
 	providerModel "oneclickvirt/model/provider"
+	"oneclickvirt/model/system"
 )
 
 type UserDashboardResponse struct {
@@ -280,6 +281,7 @@ type AvailableProviderResponse struct {
 
 // SystemImageResponse 系统镜像响应
 type SystemImageResponse struct {
+	system.ImagePresentation
 	BootWarning                string `json:"bootWarning,omitempty"`
 	ImageImportTimeoutSeconds  int    `json:"imageImportTimeoutSeconds,omitempty"`
 	InstanceInitTimeoutSeconds int    `json:"instanceInitTimeoutSeconds,omitempty"`

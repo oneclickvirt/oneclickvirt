@@ -314,18 +314,24 @@
                   :label="image.name" 
                   :value="image.id"
                 >
-                  <span style="display: inline-flex; align-items: center; gap: 6px;">
-                    <OsIcon
-                      :name="image.name"
-                      :size="18"
-                    />
+                  <ImageSetup
+                    :image="image"
+                    compact
+                  >
+                    <template #icon>
+                      <OsIcon
+                        :name="image.name"
+                        :size="18"
+                      />
+                    </template>
                     {{ image.name }}
-                  </span>
-                  <span style="float: right; color: #8492a6; font-size: 12px; margin-left: 10px">
-                    {{ formatImageRequirements(image) }}
-                  </span>
+                    <template #requirements>
+                      {{ formatImageRequirements(image) }}
+                    </template>
+                  </ImageSetup>
                 </el-option>
               </el-select>
+              <ImageSetup :image="selectedImageInfo" />
               <div
                 v-if="selectedImageInfo"
                 class="form-hint"
@@ -598,6 +604,7 @@
 </template>
 
 <script setup>
+import ImageSetup from '@/components/ImageSetup.vue'
 import OsIcon from '@/components/OsIcon.vue'
 import useApplyPage from './useApplyPage'
 import { useI18n } from 'vue-i18n'

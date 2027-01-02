@@ -195,7 +195,7 @@
         <el-table-column
           prop="name"
           :label="$t('admin.systemImages.imageName')"
-          min-width="185"
+          min-width="256"
         >
           <template #default="{ row }">
             <div class="image-name">
@@ -214,6 +214,10 @@
                 {{ $t(bootWarningKey(row.bootWarning) + 'Tag') }}
               </el-tag>
             </el-tooltip>
+            <ImageSetup
+              :image="row"
+              :hide-badge="!!bootWarningKey(row.bootWarning)"
+            />
           </template>
         </el-table-column>
         <el-table-column
@@ -607,12 +611,18 @@
             :title="$t(bootWarningKey(editBootWarning) + 'Note')"
           />
         </el-form-item>
-        <el-form-item :label="$t('common.description')">
+        <el-form-item
+          v-for="field in ['descriptionZh', 'descriptionEn']"
+          :key="field"
+          :label="$t('admin.systemImages.' + field)"
+        >
           <el-input
-            v-model="form.description"
+            v-model="form[field]"
             type="textarea"
             :rows="3"
-            :placeholder="$t('admin.systemImages.descriptionPlaceholder')"
+            maxlength="512"
+            show-word-limit
+            :placeholder="$t('admin.systemImages.descriptionFallback')"
           />
         </el-form-item>
       </el-form>
@@ -634,6 +644,7 @@
 
 
 <script setup>
+import ImageSetup from '@/components/ImageSetup.vue'
 import { onMounted } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import OsIcon from '@/components/OsIcon.vue'

@@ -124,7 +124,7 @@
     <el-dialog
       v-model="showResetImageDialog"
       :title="t('user.instanceDetail.selectResetImage')"
-      width="500px"
+      width="min(520px, 94vw)"
       destroy-on-close
     >
       <div v-loading="loadingResetImages">
@@ -141,16 +141,23 @@
             :value="img.name"
             border
             style="margin: 0; width: 100%;"
+            class="reset-image-choice"
           >
-            <span style="display: inline-flex; align-items: center; gap: 6px;">
-              <OsIcon
-                :name="img.name"
-                :size="20"
-              />
+            <ImageSetup
+              :image="img"
+              compact
+            >
+              <template #icon>
+                <OsIcon
+                  :name="img.name"
+                  :size="20"
+                />
+              </template>
               {{ img.display_name || img.name }}
-            </span>
+            </ImageSetup>
           </el-radio>
         </el-radio-group>
+        <ImageSetup :image="resetImages.find(img => img.name === selectedResetImage)" />
       </div>
       <template #footer>
         <el-button @click="showResetImageDialog = false">
@@ -170,6 +177,7 @@
 </template>
 
 <script setup>
+import ImageSetup from '@/components/ImageSetup.vue'
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -316,3 +324,10 @@ onUnmounted(() => {
 </script>
 
 <style src="./detail.css" scoped></style>
+
+<style scoped>
+.reset-image-choice :deep(.el-radio__label) {
+  flex: 1;
+  min-width: 0;
+}
+</style>

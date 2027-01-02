@@ -95,7 +95,7 @@ export function renderToolOutput(name, value, args = {}) {
   }
   const image = row => ['#' + row.id, row.name, row.displayName !== row.name && row.displayName, row.architecture, row.instanceType, row.status,
     row.minCpu && 'min CPU ' + row.minCpu, row.minMemoryMB && 'min RAM ' + row.minMemoryMB + ' MB', row.minDiskMB && 'min disk ' + row.minDiskMB + ' MB',
-    row.missingMinimums && 'missing resource limits for user creation', row.bootWarning && 'warning=' + row.bootWarning, row.guestBootTimeoutSeconds && 'boot ' + row.guestBootTimeoutSeconds + 's'].filter(Boolean).map(textValue).join(' · ')
+    row.missingMinimums && 'missing resource limits for user creation', row.setupMode && 'setup=' + row.setupMode, row.bootWarning && 'warning=' + row.bootWarning, row.guestBootTimeoutSeconds && 'boot ' + row.guestBootTimeoutSeconds + 's'].filter(Boolean).map(textValue).join(' · ')
   if (name === 'guide') {
     lines.push(value.login, 'Account: ' + value.account + ' · Native host: ' + textValue(value.nativeExecutionHost) + ' · Native workspace: ' + textValue(value.nativeWorkspace) + ' · DSH Remote: ' + textValue(value.remoteWorkspace))
     for (const step of value.steps) lines.push('• ' + step)

@@ -146,7 +146,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 				return err
 			}
 			updateProgress(35, "准备 Android-x86 标准显卡兼容启动菜单...")
-			ethernet := compat.mode == "0x343" && managed && normalizedArch == "amd64" && !config.CopyMode
+			ethernet := compat.digest == pieR2Digest && managed && normalizedArch == "amd64" && !config.CopyMode
 			name := compat.menuName(ethernet)
 			script := compat.prepareMenu(isoPath, "/var/lib/vz/template/iso/"+name, ethernet)
 			output, menuErr := p.sshClient.ExecuteViaTempScript(script, nil, remaining)
@@ -319,14 +319,20 @@ type androidVideoMode struct {
 	mode   string
 }
 
+const (
+	pieR2Digest   = "f7eb8fc56f29ad5432335dc054183acf086c539f3990f0b6e9ff58bd6df4604e"
+	oreoK49Digest = "44790d7275b1a8707625285b6b2a4a7f4b06e3659a6424c9ea7e5aca2face2bb"
+)
+
 func androidInstallerVideo(imageURL string) (androidVideoMode, bool) {
-	const upstream = "https://sourceforge.net/projects/android-x86/files/Release%20"
-	switch strings.TrimSuffix(strings.SplitN(imageURL, "?", 2)[0], "/download") {
-	case upstream + "8.1/android-x86_64-8.1-r6.iso":
+	switch utils.InstallerSource(imageURL) {
+	case utils.AndroidOreoK49ISO:
+		return androidVideoMode{oreoK49Digest, "788"}, true
+	case "https://sourceforge.net/projects/android-x86/files/Release%208.1/android-x86_64-8.1-r6.iso":
 		return androidVideoMode{"f9f374d3c09fa3f28d9f7902df21a9226839fbc7acf2b099c58059cb63d129d6", "788"}, true
-	case upstream + "9.0/android-x86_64-9.0-r2.iso":
+	case utils.AndroidPieR2ISO:
 		// 16-bit VESA on Pie produces a cropped, discolored framebuffer.
-		return androidVideoMode{"f7eb8fc56f29ad5432335dc054183acf086c539f3990f0b6e9ff58bd6df4604e", "0x343"}, true
+		return androidVideoMode{pieR2Digest, "0x343"}, true
 	}
 	return androidVideoMode{}, false
 }
@@ -336,8 +342,8 @@ var pieNetworkInit string
 
 func (v androidVideoMode) menuName(ethernet bool) string {
 	suffix := "-v2.iso"
-	if ethernet && v.mode == "0x343" {
-		suffix = "-v4-nat.iso"
+	if ethernet && v.digest == pieR2Digest {
+		suffix = "-v5-nat.iso"
 	}
 	return "ocv-live-" + v.digest[:16] + suffix
 }
@@ -350,7 +356,7 @@ func (v androidVideoMode) prepareMenu(source, dest string, ethernet bool) string
 	// Pie renames eth0 to wifi_eth before Android's EthernetTracker can
 	// configure it. Keep the legacy menu for unmanaged networks and Oreo.
 	network := "net_args=''"
-	if ethernet && v.mode == "0x343" {
+	if ethernet && v.digest == pieR2Digest {
 		network = `net_args=' nr_cpus=1 VIRT_WIFI=0 OCV_NET=1'
 xorriso -osirrox on -indev "$src" -extract /initrd.img "$work/init.gz" >"$work/log" 2>&1
 python3 -IS - "$work/init.gz" "$work/initrd.img" <<'PY'
@@ -358,7 +364,13 @@ python3 -IS - "$work/init.gz" "$work/initrd.img" <<'PY'
 PY
 set -- "$@" -map "$work/initrd.img" /initrd.img`
 	}
-	return prepareAndroidISO(source, dest, v.digest, "mode="+shellSingleQuote(v.mode)+`
+	// Combine the upstream No Setup Wizard option with the compatibility
+	// entries only. Leave the stock wizard and the disk confirmation intact.
+	wizard := ""
+	if v.digest == oreoK49Digest || (ethernet && v.digest == pieR2Digest) {
+		wizard = " SETUPWIZARD=0"
+	}
+	return prepareAndroidISO(source, dest, v.digest, "mode="+shellSingleQuote(v.mode)+"\nwizard="+shellSingleQuote(wizard)+`
 xorriso -osirrox on -indev "$src" -extract /isolinux/isolinux.cfg "$work/in" >"$work/log" 2>&1
 grep -qx 'label livem' "$work/in"
 grep -qx 'label auto_install' "$work/in"
@@ -382,36 +394,25 @@ PY
   set -- -map "$work/install.img" /install.img
 fi
 `+network+`
-awk -v mode="$mode" -v net="$net_args" '/^label livem$/ {
+awk -v mode="$mode" -v net="$net_args" -v wizard="$wizard" '/^label livem$/ {
   print "label ocvvesa"
-  print "    menu label Live CD - Compatibility graphics (VESA)"
+  hint = wizard ? " - No setup wizard" : ""
+  print "    menu label Live CD (VESA)" hint
   print "    kernel /kernel"
-  print "    append initrd=/initrd.img root=/dev/ram0 quiet SRC= DATA= nomodeset vga=" mode " xforcevesa HWACCEL=0 maxcpus=1" net
+  print "    append initrd=/initrd.img root=/dev/ram0 quiet SRC= DATA=" wizard " nomodeset vga=" mode " xforcevesa HWACCEL=0 maxcpus=1" net
   print ""
   print "label ocvinstall"
-  print "    menu label Install (VESA) - Erase disk after confirmation"
+  print "    menu label Install (VESA)" hint " - Erase disk after confirmation"
   print "    kernel /kernel"
-  print "    append initrd=/initrd.img root=/dev/ram0 AUTO_INSTALL=0 VESA=1 nomodeset xforcevesa HWACCEL=0 maxcpus=1" net
+  print "    append initrd=/initrd.img root=/dev/ram0 AUTO_INSTALL=0 VESA=1" wizard " nomodeset xforcevesa HWACCEL=0 maxcpus=1" net
   print ""
 } { print }' "$work/in" >"$work/new"
 xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/new" /isolinux/isolinux.cfg "$@" -boot_image any replay >"$work/log" 2>&1
 `)
 }
 
-// These builds share the installer layout and /android-2024-10-11 path.
-// Pin the entire ISO per edition so two variants never share a cached DVD.
 func blissEFIDigest(raw string) string {
-	const base = "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/"
-	media, _, _ := strings.Cut(raw, "?")
-	switch strings.TrimSuffix(media, "/download") {
-	case base + "FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso":
-		return "735cb962ec6bd92b62eb82a812831a38d79a0dfdf12b7973d2d0f7ab001ba68e"
-	case base + "Gapps/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-gapps-20241011.iso":
-		return "17137711fb42236640ac6fe4421fcb3bd15710065fcf75c20807c018f42e3751"
-	case base + "FOSS/Go/Bliss-Go-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso":
-		return "1074f02c4c171d11a6f820a95ec3fccf939412ff1b6528f58e4a560e30923cca"
-	}
-	return ""
+	return utils.BlissEFIDigest(raw)
 }
 
 // This release's auto installer supplies "1" to the EFI menu, which only

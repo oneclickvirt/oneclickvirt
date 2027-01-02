@@ -10363,7 +10363,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取系统镜像列表，支持分页和过滤条件。bootWarning 为可选只读字段，requires_cgroup_v1 表示该归档无法在纯 cgroup v2 宿主机启动，idroid_display_unavailable 表示该标签在 ARM64 测试中未显示画面。android_emulator_nested_anr 表示该 Docker 标签在嵌套 KVM 测试中因系统界面无响应而未进入桌面。",
+                "description": "setupMode 描述开设步骤，descriptionZh 和 descriptionEn 用于双语展示。同一后端、实例类型、架构和镜像名仅启用一条。获取系统镜像列表，支持分页和过滤条件。bootWarning 为可选只读字段，requires_cgroup_v1 表示该归档无法在纯 cgroup v2 宿主机启动，idroid_display_unavailable 表示该标签在 ARM64 测试中未显示画面。android_emulator_nested_anr 表示该 Docker 标签在嵌套 KVM 测试中因系统界面无响应而未进入桌面。",
                 "consumes": [
                     "application/json"
                 ],
@@ -25022,6 +25022,14 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "descriptionEn": {
+                    "type": "string",
+                    "maxLength": 512
+                },
+                "descriptionZh": {
+                    "type": "string",
+                    "maxLength": 512
+                },
                 "guestBootTimeoutSeconds": {
                     "description": "Guest boot and SSH readiness wait in seconds. 0 uses provider default.",
                     "type": "integer",
@@ -25271,6 +25279,14 @@ const docTemplate = `{
                 },
                 "description": {
                     "type": "string"
+                },
+                "descriptionEn": {
+                    "type": "string",
+                    "maxLength": 512
+                },
+                "descriptionZh": {
+                    "type": "string",
+                    "maxLength": 512
                 },
                 "guestBootTimeoutSeconds": {
                     "description": "Guest boot and SSH readiness wait in seconds. 0 uses provider default.",
@@ -25882,6 +25898,12 @@ const docTemplate = `{
                 "description": {
                     "type": "string"
                 },
+                "descriptionEn": {
+                    "type": "string"
+                },
+                "descriptionZh": {
+                    "type": "string"
+                },
                 "displayName": {
                     "type": "string"
                 },
@@ -25919,6 +25941,9 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "providerType": {
+                    "type": "string"
+                },
+                "setupMode": {
                     "type": "string"
                 },
                 "useCdn": {

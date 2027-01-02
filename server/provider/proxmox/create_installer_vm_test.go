@@ -85,6 +85,8 @@ func TestAndroidVideoCompatibilityIsMediaSpecific(t *testing.T) {
 	const base = "https://sourceforge.net/projects/android-x86/files/Release%20"
 	for _, tc := range []struct{ url, mode string }{
 		{base + "8.1/android-x86_64-8.1-r6.iso/download", "788"},
+		{base + "8.1/android-x86_64-8.1-r6-k49.iso/download?mirror=1", "788"},
+		{"https://example.invalid/android-x86_64-8.1-r6-k49.iso", ""},
 		{base + "9.0/android-x86_64-9.0-r2.iso/download?mirror=1", "0x343"},
 		{base + "9.0/android-x86_64-9.0-r2-k49.iso/download", ""},
 		{"https://example.invalid/android-x86_64-8.1-r6.iso", ""},
@@ -146,11 +148,22 @@ esac
 		}
 	}
 	write("pinned")
-	for _, mode := range []string{"788", "0x343"} {
-		dst := filepath.Join(dir, mode+".iso")
-		v := androidVideoMode{fmt.Sprintf("%x", sha256.Sum256([]byte("pinned"))), mode}
+	const base = "https://sourceforge.net/projects/android-x86/files/Release%20"
+	for _, release := range []string{"8.1/android-x86_64-8.1-r6.iso", "8.1/android-x86_64-8.1-r6-k49.iso", "9.0/android-x86_64-9.0-r2.iso"} {
+		v, ok := androidInstallerVideo(base + release + "/download")
+		if !ok {
+			t.Fatal(release)
+		}
+		mode := v.mode
+		skipWizard := strings.HasSuffix(release, "-k49.iso")
+		if skipWizard && v.digest != "44790d7275b1a8707625285b6b2a4a7f4b06e3659a6424c9ea7e5aca2face2bb" {
+			t.Fatal("unexpected Oreo K49 pin", v.digest)
+		}
+		dst := filepath.Join(dir, v.menuName(false))
+		// Substitute only the source digest for the miniature ISO fixture.
+		script := strings.Replace(v.prepareMenu(src, dst, false), v.digest, fmt.Sprintf("%x", sha256.Sum256([]byte("pinned"))), 1)
 		run := func() ([]byte, error) {
-			return exec.Command("sh", "-c", v.prepareMenu(src, dst, false)).CombinedOutput()
+			return exec.Command("sh", "-c", script).CombinedOutput()
 		}
 		if out, err := run(); err != nil || strings.TrimSpace(string(out)) != "ready" {
 			t.Fatalf("menu %s: %s %v", mode, out, err)
@@ -166,6 +179,14 @@ esac
 			!strings.Contains(live, "vga="+mode) || !strings.Contains(install, "AUTO_INSTALL=0 VESA=1") ||
 			strings.Contains(install, "vga=") || strings.Contains(menu, "AUTO_INSTALL=force") {
 			t.Fatal(menu)
+		}
+		for _, entry := range []string{live, install} {
+			if strings.Contains(entry, " SETUPWIZARD=0 ") != skipWizard || strings.Contains(entry, "No setup wizard") != skipWizard {
+				t.Fatal(release, entry)
+			}
+		}
+		if !strings.Contains(install, "Erase disk after confirmation") {
+			t.Fatal(install)
 		}
 		if (mode == "0x343") != strings.Contains(menu, `vga=" vga=0x343"`) || strings.Contains(menu, assignment) {
 			t.Fatal(menu)
@@ -191,7 +212,7 @@ func TestPieManagedNetworkInit(t *testing.T) {
 	const upstream = "https://sourceforge.net/projects/android-x86/files/Release%20"
 	pie, _ := androidInstallerVideo(upstream + "9.0/android-x86_64-9.0-r2.iso")
 	oreo, _ := androidInstallerVideo(upstream + "8.1/android-x86_64-8.1-r6.iso")
-	if pie.menuName(true) == pie.menuName(false) || oreo.menuName(true) != oreo.menuName(false) {
+	if !strings.HasSuffix(pie.menuName(true), "-v5-nat.iso") || !strings.HasSuffix(pie.menuName(false), "-v2.iso") || oreo.menuName(true) != oreo.menuName(false) {
 		t.Fatal("wrong ISO cache identity")
 	}
 	for _, tc := range []struct {
@@ -202,7 +223,7 @@ func TestPieManagedNetworkInit(t *testing.T) {
 		if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
 			t.Fatal(err, string(out))
 		}
-		for _, needle := range []string{"nr_cpus=1 VIRT_WIFI=0 OCV_NET=1", "ocvnet.bin", "ro.adb.secure=1", "-map \"$work/initrd.img\" /initrd.img"} {
+		for _, needle := range []string{"wizard=' SETUPWIZARD=0'", "nr_cpus=1 VIRT_WIFI=0 OCV_NET=1", "ocvnet.bin", "ro.adb.secure=1", "-map \"$work/initrd.img\" /initrd.img"} {
 			if strings.Contains(script, needle) != tc.seed {
 				t.Fatal(tc, needle)
 			}

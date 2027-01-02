@@ -23,7 +23,7 @@ export function useSystemImageManagement() {
 
   const form = reactive({
     name: '', providerType: '', instanceType: '', architecture: '',
-    url: '', checksum: '', size: null, description: '',
+    url: '', checksum: '', size: null, description: '', descriptionZh: '', descriptionEn: '',
     osType: '', osVersion: '', tags: '',
     minMemoryMB: null, minDiskMB: null,
     imageImportTimeoutSeconds: 0, instanceInitTimeoutSeconds: 0, guestBootTimeoutSeconds: 0,
@@ -51,7 +51,21 @@ export function useSystemImageManagement() {
     architecture: [{ required: true, message: t('admin.systemImages.architectureRequired'), trigger: 'change' }],
     url: [
       { required: true, message: t('admin.systemImages.urlRequired'), trigger: 'blur' },
-      { type: 'url', message: t('admin.systemImages.urlInvalid'), trigger: 'blur' }
+      {
+        trigger: 'blur',
+        message: t('admin.systemImages.urlInvalid'),
+        validator: (_, value) => {
+          if (value?.startsWith('docker://')) {
+            return ['docker', 'orbstack'].includes(form.providerType) && form.instanceType === 'container' &&
+              /^docker:\/\/[a-z0-9][a-z0-9._-]*(?::\d+)?(?:\/[a-z0-9][a-z0-9._-]*)+(?::[a-z0-9_.-]+)?$/i.test(value)
+          }
+          try {
+            return ['https:', 'http:', 'ftp:'].includes(new URL(value).protocol)
+          } catch {
+            return false
+          }
+        }
+      }
     ],
     minMemoryMB: [
       { required: true, message: t('admin.systemImages.minMemoryRequired'), trigger: 'blur' },
@@ -116,6 +130,7 @@ export function useSystemImageManagement() {
       name: row.name, providerType: row.providerType, instanceType: row.instanceType,
       architecture: row.architecture, url: row.url, checksum: row.checksum || '',
       size: row.size || null, description: row.description || '',
+      descriptionZh: row.descriptionZh || '', descriptionEn: row.descriptionEn || '',
       osType: row.osType || '', osVersion: row.osVersion || '', tags: row.tags || '',
       minMemoryMB: row.minMemoryMB || null, minDiskMB: row.minDiskMB || null,
       imageImportTimeoutSeconds: row.imageImportTimeoutSeconds || 0,
@@ -132,6 +147,12 @@ export function useSystemImageManagement() {
       await formRef.value.validate()
       submitting.value = true
       const data = { ...form }
+      // The API also returns generated guidance. Only persist explicit edits.
+      if (isEdit.value) {
+        for (const field of ['description', 'descriptionZh', 'descriptionEn']) {
+          if (data[field] === (originalImage.value?.[field] || '')) delete data[field]
+        }
+      }
       if (isEdit.value) { await systemImageApi.update(editId.value, data); ElMessage.success(t('admin.systemImages.updateSuccess')) }
       else { await systemImageApi.create(data); ElMessage.success(t('admin.systemImages.createSuccess')) }
       dialogVisible.value = false; fetchData()
@@ -146,11 +167,13 @@ export function useSystemImageManagement() {
     } catch (error) { if (error !== 'cancel') ElMessage.error(t('admin.systemImages.deleteFailed') + ': ' + error.message) }
   }
 
+  const sourceHint = status => status === 'active' ? ' ' + t('admin.systemImages.exclusiveSource') : ''
+
   const handleToggleStatus = async (row) => {
     const newStatus = row.status === 'active' ? 'inactive' : 'active'
     const action = newStatus === 'active' ? t('admin.systemImages.activate') : t('common.disable')
     try {
-      await ElMessageBox.confirm(t('admin.systemImages.toggleStatusConfirm', { action, name: row.name }), t('admin.systemImages.confirm'), { confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'), type: 'warning' })
+      await ElMessageBox.confirm(t('admin.systemImages.toggleStatusConfirm', { action, name: row.name }) + sourceHint(newStatus), t('admin.systemImages.confirm'), { confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'), type: 'warning' })
       await systemImageApi.update(row.id, { status: newStatus }); ElMessage.success(t('admin.systemImages.toggleStatusSuccess', { action })); fetchData()
     } catch (error) { if (error !== 'cancel') ElMessage.error(t('admin.systemImages.toggleStatusFailed', { action }) + ': ' + error.message) }
   }
@@ -166,7 +189,7 @@ export function useSystemImageManagement() {
   const handleBatchStatus = async (status) => {
     const action = status === 'active' ? t('admin.systemImages.activate') : t('common.disable')
     try {
-      await ElMessageBox.confirm(t('admin.systemImages.batchStatusConfirm', { action, count: selectedRows.value.length }), t('admin.systemImages.confirm'), { confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'), type: 'warning' })
+      await ElMessageBox.confirm(t('admin.systemImages.batchStatusConfirm', { action, count: selectedRows.value.length }) + sourceHint(status), t('admin.systemImages.confirm'), { confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'), type: 'warning' })
       const ids = selectedRows.value.map(row => row.id)
       await systemImageApi.batchUpdateStatus({ ids, status }); ElMessage.success(t('admin.systemImages.batchStatusSuccess', { action })); selectedRows.value = []; fetchData()
     } catch (error) { if (error !== 'cancel') ElMessage.error(t('admin.systemImages.batchStatusFailed', { action }) + ': ' + error.message) }
@@ -181,7 +204,7 @@ export function useSystemImageManagement() {
     if (formRef.value) formRef.value.resetFields()
     Object.assign(form, {
       name: '', providerType: '', instanceType: '', architecture: '',
-      url: '', checksum: '', size: null, description: '',
+      url: '', checksum: '', size: null, description: '', descriptionZh: '', descriptionEn: '',
       osType: '', osVersion: '', tags: '',
       minMemoryMB: null, minDiskMB: null,
       imageImportTimeoutSeconds: 0, instanceInitTimeoutSeconds: 0, guestBootTimeoutSeconds: 0,

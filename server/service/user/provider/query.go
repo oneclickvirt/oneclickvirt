@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"oneclickvirt/config"
@@ -251,18 +252,25 @@ func (s *Service) GetAvailableProviders(userID uint) ([]userModel.AvailableProvi
 
 // GetSystemImages 获取系统镜像列表
 func (s *Service) GetSystemImages(userID uint, req userModel.SystemImagesRequest) ([]userModel.SystemImageResponse, error) {
-	var images []systemModel.SystemImage
-
-	// 从数据库获取镜像
-	query := global.GetDB().Where("status = ?", "active")
-
-	if err := query.Order("os_type ASC, name ASC").Find(&images).Error; err != nil {
+	service := images.ImageService{}
+	rows, err := service.GetAvailableImagesWithOS(req.ProviderType, req.InstanceType, req.Architecture, req.OsType)
+	if err != nil {
 		return nil, err
 	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].OSType != rows[j].OSType {
+			return rows[i].OSType < rows[j].OSType
+		}
+		return rows[i].Name < rows[j].Name
+	})
+	return selectableImages(rows), nil
+}
 
-	var response []userModel.SystemImageResponse
-	for _, img := range images {
+func selectableImages(rows []systemModel.SystemImage) []userModel.SystemImageResponse {
+	response := make([]userModel.SystemImageResponse, 0, len(rows))
+	for _, img := range rows {
 		response = append(response, userModel.SystemImageResponse{
+			ImagePresentation:          images.Presentation(img),
 			BootWarning:                img.BootWarning(),
 			ImageImportTimeoutSeconds:  img.ImageImportTimeoutSeconds,
 			InstanceInitTimeoutSeconds: img.InstanceInitTimeoutSeconds,
@@ -284,7 +292,7 @@ func (s *Service) GetSystemImages(userID uint, req userModel.SystemImagesRequest
 		})
 	}
 
-	return response, nil
+	return response
 }
 
 // GetInstanceConfig 获取实例配置选项 - 根据用户配额和节点限制动态过滤
@@ -452,36 +460,12 @@ func (s *Service) GetFilteredSystemImages(userID uint, providerID uint, instance
 
 	// 使用镜像服务获取过滤后的镜像
 	imageService := &images.ImageService{}
-	images, err := imageService.GetFilteredImages(providerID, instanceType)
+	rows, err := imageService.GetFilteredImages(providerID, instanceType)
 	if err != nil {
 		return nil, err
 	}
 
-	var response []userModel.SystemImageResponse
-	for _, img := range images {
-		response = append(response, userModel.SystemImageResponse{
-			BootWarning:                img.BootWarning(),
-			ImageImportTimeoutSeconds:  img.ImageImportTimeoutSeconds,
-			InstanceInitTimeoutSeconds: img.InstanceInitTimeoutSeconds,
-			GuestBootTimeoutSeconds:    img.GuestBootTimeoutSeconds,
-			ID:                         img.ID,
-			Name:                       img.Name,
-			DisplayName:                img.Name,
-			Version:                    img.OSVersion,
-			Architecture:               img.Architecture,
-			OsType:                     img.OSType,
-			ProviderType:               img.ProviderType,
-			InstanceType:               img.InstanceType,
-			ImageURL:                   img.URL,
-			Description:                img.Description,
-			IsActive:                   img.Status == "active",
-			MinMemoryMB:                img.MinMemoryMB,
-			MinDiskMB:                  img.MinDiskMB,
-			UseCDN:                     img.UseCDN,
-		})
-	}
-
-	return response, nil
+	return selectableImages(rows), nil
 }
 
 // GetProviderCapabilities 获取Provider能力

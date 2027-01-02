@@ -428,3 +428,102 @@ func TestBootWarningMatchesOnlyTestedContainerArchives(t *testing.T) {
 		}
 	}
 }
+
+func TestImageChoiceAPIActivatesOneAndLocalizesDescriptions(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	oldDB, oldLog := global.GetDB(), global.APP_LOG
+	global.SetDB(db)
+	global.APP_LOG = zap.NewNop()
+	t.Cleanup(func() { global.SetDB(oldDB); global.APP_LOG = oldLog; _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&systemModel.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("user_id", uint(1)); c.Next() })
+	router.POST("/images", CreateSystemImage)
+	router.PUT("/images/:id", UpdateSystemImage)
+	router.PUT("/images/batch", BatchUpdateSystemImageStatus)
+	router.GET("/images", GetSystemImageList)
+	router.GET("/choices", GetAvailableSystemImages)
+	call := func(method, path, body string, dest any) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		var resp struct {
+			Code int
+			Data json.RawMessage
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || rec.Code != 200 || resp.Code != 200 {
+			t.Fatalf("%s %s: %d %s", method, path, rec.Code, rec.Body.String())
+		}
+		if dest != nil {
+			if err := json.Unmarshal(resp.Data, dest); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	type fields struct {
+		ID                                                           uint
+		SetupMode, DescriptionZh, DescriptionEn, Description, Status string
+	}
+	var img fields
+	call("POST", "/images", `{"name":"manual","url":"https://example.org/foo.qcow2","providerType":"qemu","instanceType":"vm","architecture":"amd64","minMemoryMB":512,"minDiskMB":2048,"descriptionZh":"说明","descriptionEn":"English note"}`, &img)
+	if img.SetupMode != "unverified" || img.DescriptionZh != "说明" || img.DescriptionEn != "English note" {
+		t.Fatal(img)
+	}
+	row := systemModel.SystemImage{Name: "redroid", ProviderType: "docker", Architecture: "amd64", InstanceType: "container", OSType: "android", Status: "active", URL: "docker://redroid/redroid:14.0.0-latest", Description: "Docker Android 14.0.0-latest runtime image"}
+	legacy := []systemModel.SystemImage{row, row, row}
+	legacy[1].Status = "inactive"
+	legacy[2].Architecture = "arm64"
+	if err := db.Create(&legacy).Error; err != nil {
+		t.Fatal(err)
+	}
+	id := legacy[1].ID
+	path := fmt.Sprintf("/images/%d", id)
+	call("PUT", path, `{"status":"active","descriptionZh":"  手动说明  ","descriptionEn":"Personalized","url":"docker://redroid/redroid:14.0.0-latest"}`, &img)
+	if img.ID != id || img.SetupMode != "unattended" || img.DescriptionZh != "手动说明" || img.DescriptionEn != "Personalized" || img.Description != row.Description {
+		t.Fatal(img)
+	}
+	var results struct {
+		Total int
+		List  []fields
+	}
+	call("GET", "/images?search=Personalized", "", &results)
+	if results.Total != 1 || len(results.List) != 1 || results.List[0].ID != id {
+		t.Fatal(results)
+	}
+	call("PUT", path, `{"descriptionEn":""}`, &img)
+	if img.DescriptionZh != "手动说明" || img.DescriptionEn == "" || img.DescriptionEn == "Personalized" || img.DescriptionEn == row.Description {
+		t.Fatal(img)
+	}
+	check := func(want uint) {
+		t.Helper()
+		var saved []systemModel.SystemImage
+		if err := db.Where("status = ? AND provider_type = ?", "active", "docker").Order("id").Find(&saved).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(saved) != 2 || saved[0].ID != want || saved[1].ID != legacy[2].ID {
+			t.Fatal(saved)
+		}
+		var choices []fields
+		call("GET", "/choices?providerType=docker&architecture=amd64", "", &choices)
+		if len(choices) != 1 || choices[0].ID != want || choices[0].SetupMode != "unattended" || choices[0].DescriptionZh == "" || choices[0].DescriptionEn == "" {
+			t.Fatal(choices)
+		}
+	}
+	check(id)
+	call("PUT", "/images/batch", fmt.Sprintf(`{"ids":[%d],"status":"active"}`, legacy[0].ID), nil)
+	check(legacy[0].ID)
+	call("PUT", "/images/batch", fmt.Sprintf(`{"ids":[%d,%d],"status":"active"}`, id, legacy[0].ID), nil)
+	check(id)
+}

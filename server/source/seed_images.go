@@ -6,14 +6,17 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
 	"oneclickvirt/global"
 	"oneclickvirt/model/system"
+	"oneclickvirt/service/images"
 	"oneclickvirt/utils"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 type SystemImageSyncResult struct {
@@ -159,11 +162,15 @@ func SyncSystemImagesFromURL(sourceURL string) (*SystemImageSyncResult, error) {
 
 	// 一次性加载已有镜像身份，避免逐条查询导致 N+1。
 	var existingImages []system.SystemImage
-	if err := global.GetDB().Select("id", "provider_type", "instance_type", "architecture", "os_type", "os_version", "url").Find(&existingImages).Error; err != nil {
+	if err := global.GetDB().Select("id", "name", "status", "status_manually_set", "provider_type", "instance_type", "architecture", "os_type", "os_version", "url").Find(&existingImages).Error; err != nil {
 		return nil, fmt.Errorf("查询已有系统镜像失败: %w", err)
 	}
 	existingKeys := make(map[string]struct{}, len(existingImages)+len(desiredImages))
+	reserved := make(map[images.ChoiceKey]bool)
 	for _, img := range existingImages {
+		if img.Status == "active" || img.StatusManuallySet {
+			reserved[images.ChoiceOf(img)] = true
+		}
 		existingKeys[SystemImageDedupKey(img)] = struct{}{}
 	}
 
@@ -173,16 +180,24 @@ func SyncSystemImagesFromURL(sourceURL string) (*SystemImageSyncResult, error) {
 		if _, exists := existingKeys[key]; exists {
 			continue
 		}
+		if reserved[images.ChoiceOf(img)] {
+			img.Status = "inactive"
+		}
 		missingImages = append(missingImages, img)
 		existingKeys[key] = struct{}{}
 	}
 
-	if len(missingImages) == 0 {
-		return result, nil
-	}
-
-	if err := global.GetDB().CreateInBatches(&missingImages, 100).Error; err != nil {
-		return nil, fmt.Errorf("批量创建遗漏系统镜像失败: %w", err)
+	// Keep the download and parsing outside the write transaction. A refresh
+	// with zero new rows still repairs old duplicate active names.
+	if err := global.GetDB().Transaction(func(tx *gorm.DB) error {
+		if len(missingImages) > 0 {
+			if err := tx.CreateInBatches(&missingImages, 100).Error; err != nil {
+				return err
+			}
+		}
+		return images.ReconcileActive(tx, nil)
+	}); err != nil {
+		return nil, fmt.Errorf("同步系统镜像启用状态失败: %w", err)
 	}
 
 	result.Processed = len(missingImages)
@@ -325,6 +340,9 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 	desiredKeys := make(map[string]bool)
 	desiredImages := make([]system.SystemImage, 0, len(sortedURLs))
 
+	// Insert native archives first, then use cross-runtime copies only for
+	// missing identities (regardless of the remote feed's sort order).
+	var ociFallbacks []system.SystemImage
 	legacy := legacyVirtIOURLs()
 	for _, imageURL := range prioritizeCloudImages(sortedURLs) {
 		if current, ok := legacy[imageURL]; ok {
@@ -490,11 +508,24 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 				extraImage.ProviderType = extraProvider
 				extraImage.InstanceType = "container"
 				extraImage.Description = fmt.Sprintf("%s container %s image", providerDisplayName(extraProvider), imageInfo.Name)
-				appendSystemImageIfNew(&desiredImages, desiredKeys, extraImage)
+				ociFallbacks = append(ociFallbacks, extraImage)
 			}
 		}
 	}
 
+	// For runtimes without their own release, keep the same fallback even
+	// if the upstream list reverses the order of the archive repositories.
+	sort.SliceStable(ociFallbacks, func(i, j int) bool {
+		const docker = "https://github.com/oneclickvirt/docker/releases/"
+		a, b := ociFallbacks[i].URL, ociFallbacks[j].URL
+		if strings.HasPrefix(a, docker) != strings.HasPrefix(b, docker) {
+			return strings.HasPrefix(a, docker)
+		}
+		return a < b
+	})
+	for _, image := range ociFallbacks {
+		appendSystemImageIfNew(&desiredImages, desiredKeys, image)
+	}
 	return desiredImages
 }
 
