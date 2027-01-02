@@ -517,6 +517,46 @@ func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
 	}
 }
 
+func TestSyncDeactivatesUntouchedNewSeedsAndPreservesAdminActivation(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "recent-unversioned-seeds.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	const lxdURL = "https://github.com/oneclickvirt/lxd_images/releases/download/alpine/alpine_3.23_3.23_amd64_cloud.zip"
+	const incusURL = "https://github.com/oneclickvirt/incus_images/releases/download/alpine/alpine_3.25_3.25_x86_64_cloud.zip"
+	rows := buildDesiredSystemImages([]string{lxdURL, incusURL})
+	if len(rows) != 2 {
+		t.Fatalf("expected two recent image rows, got %d", len(rows))
+	}
+	for _, row := range rows {
+		if row.Status != "inactive" {
+			t.Fatalf("new image %s started %q, want inactive", row.URL, row.Status)
+		}
+	}
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&system.SystemImage{}).Where("url IN ?", []string{lxdURL, incusURL}).UpdateColumn("status", "active").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&system.SystemImage{}).Where("url = ?", incusURL).UpdateColumn("updated_at", gorm.Expr("datetime(created_at, '+1 minute')")).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repairSeededImageURLs(db, rows); err != nil {
+		t.Fatal(err)
+	}
+	var got []system.SystemImage
+	if err := db.Order("id").Find(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].URL != lxdURL || got[0].Status != "inactive" || got[1].URL != incusURL || got[1].Status != "active" {
+		t.Fatalf("sync did not restore only untouched image defaults: %#v", got)
+	}
+}
+
 func TestPublishedTemplateRefreshPreservesAdminActivation(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "published-seeds.db")), &gorm.Config{})
 	if err != nil {

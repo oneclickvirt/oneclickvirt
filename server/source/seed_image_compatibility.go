@@ -54,9 +54,7 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 	virtio := legacyVirtIOURLs()
 	currentTemplates := map[string]system.SystemImage{}
 	for _, image := range desired {
-		if publishedImageBuildDate(image.URL) != "" {
-			currentTemplates[SystemImageDedupKey(image)] = image
-		}
+		currentTemplates[SystemImageDedupKey(image)] = image
 	}
 	broken := "https://github.com/oneclickvirt/kvm_images/releases/download/centos8-stream/centos8-stream.qcow2"
 	return db.Transaction(func(tx *gorm.DB) error {
@@ -126,15 +124,17 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				}
 				continue
 			}
-			if hasTemplate && date != "" {
-				// Only the Debian/Alpine family defaults previously enabled new
-				// templates automatically. Never retire an existing identity
-				// because the publisher rebuilt the archive.
+			if hasTemplate {
+				// New built-in identities may have been imported as active by an
+				// earlier catalogue policy. Bring back only untouched system
+				// defaults. An administrator's status change updates UpdatedAt.
 				if (image.OSType == "debian" || image.OSType == "alpine") &&
 					target.Status == "inactive" && image.Status == "active" &&
 					image.CreatedAt.Equal(image.UpdatedAt) {
 					updates["status"] = "inactive"
 				}
+			}
+			if hasTemplate && date != "" {
 				if publishedImageBuildDate(target.URL) > date {
 					replacements[image.URL] = target.URL
 				}

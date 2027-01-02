@@ -541,9 +541,10 @@ func appendSystemImageIfNew(images *[]system.SystemImage, keys map[string]bool, 
 	return true
 }
 
-// These are the active identities from the 2026-12-18 catalogue. A rebuild
-// changes the download URL, not the identity used to deduplicate it. Newly
-// discovered releases and provider combinations require administrator opt-in.
+// These are the active identities from the 2026-12-18 catalogue. Keep this
+// baseline explicit so later catalogue additions remain opt-in. A rebuild of
+// an existing image identity keeps its historical default, while new
+// versions, archive families, architectures, and providers start inactive.
 var defaultActiveImageKeys = func() map[string]bool {
 	keys := make(map[string]bool)
 	add := func(providers, kind, arches, family, osType, versions string) {
@@ -558,32 +559,25 @@ var defaultActiveImageKeys = func() map[string]bool {
 
 	const both = "amd64 arm64"
 	const oci = "docker podman containerd orbstack kubevirt"
-	const lxc = "proxmox qemu"
-	const kvm = "proxmox qemu kubevirt"
-	const alpine = "3.19 3.20 3.21 3.22 3.23 3.24 3.25 edge"
+	const vmProviders = "proxmox qemu"
 
 	add(oci, "container", both, "tar.gz", "alpine", "3.19")
 	add(oci, "container", both, "tar.gz", "debian", "12")
-	add(kvm, "vm", "amd64", "qcow2", "alpine", "3.20 3.21 3.22 edge stable")
-	add(kvm, "vm", "amd64", "qcow2", "debian", "9 10 11 12 13")
-
-	add("lxd incus", "vm", both, "zip", "debian", "11 12 13")
-	add("incus", "vm", both, "zip", "alpine", alpine)
-	add("lxd", "container", both, "zip", "debian", "11 12 13")
-	add("lxd", "container", both, "zip", "alpine", "3.17 3.18 "+alpine)
+	add("incus", "container", "amd64", "zip", "alpine", "3.16 3.17 3.18 3.19 3.20 3.21 3.22 3.23 edge")
+	add("incus", "container", "arm64", "zip", "alpine", "3.18 3.19 3.20 3.21 3.22 3.23 edge")
 	add("incus", "container", both, "zip", "debian", "10 11 12 13")
-	add("incus", "container", "amd64", "zip", "alpine", "3.16 3.17 3.18 "+alpine)
-	add("incus", "container", "arm64", "zip", "alpine", "3.18 "+alpine)
-
-	add(lxc, "container", both, "tar.xz", "alpine", "3.16 3.17 3.18 "+alpine)
-	add(lxc, "container", "amd64", "tar.xz", "debian", "10 11 14")
-	add(lxc, "container", "arm64", "tar.xz", "debian", "10 11 12 13")
-	add(lxc, "container", "amd64", "tar.zst", "alpine", "3.21 3.22 3.23 3.24 3.25")
-	// The original PVE archive names use a date or a revision as OSVersion.
-	add(lxc, "container", "amd64", "tar.zst", "alpine",
-		"20180913 20190224 20190626 20200425 20200823 20210419 20210623 20211202 20220622 20221129 20230607")
-	add(lxc, "container", "amd64", "tar.zst", "debian",
-		"6.0-7 7.11-1 8.6-1 8.7-1 8.11-1 9.0-2 9.3-1 9.5-1 9.7-1 10.0-1 10.5-1 10.7-1 11.0-1 11.3-0 11.3-1 11.6-1 11.7-1 12.0-1 12.2-1")
+	add("incus", "vm", both, "zip", "alpine", "3.19 3.20 3.21 3.22 3.23 edge")
+	add("incus", "vm", both, "zip", "debian", "11 12 13")
+	add("kubevirt", "vm", "amd64", "qcow2", "alpine", "3.20 3.21 3.22 edge stable")
+	add("kubevirt", "vm", "amd64", "qcow2", "debian", "11 12 13")
+	add("lxd", "container", both, "zip", "alpine", "3.17 3.18 3.19 3.20 3.21 edge")
+	add("lxd", "container", both, "zip", "debian", "11 12 13")
+	add("lxd", "vm", both, "zip", "debian", "11 12 13")
+	add(vmProviders, "container", both, "tar.xz", "alpine", "3.16 3.17 3.18 3.19 3.20 3.21 3.22 3.23 edge")
+	add(vmProviders, "container", "amd64", "tar.xz", "debian", "10 11")
+	add(vmProviders, "container", "arm64", "tar.xz", "debian", "10 11 12 13")
+	add(vmProviders, "vm", "amd64", "qcow2", "alpine", "3.20 3.21 3.22 edge stable")
+	add(vmProviders, "vm", "amd64", "qcow2", "debian", "11 12 13")
 	return keys
 }()
 
