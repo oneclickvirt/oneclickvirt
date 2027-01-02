@@ -37,6 +37,9 @@ func (i *IncusProvider) shouldUseWindowsInstallerSSH(ctx context.Context, config
 }
 
 func (i *IncusProvider) createWindowsInstallerVM(ctx context.Context, config provider.InstanceConfig, progressCallback provider.ProgressCallback) error {
+	if reason := utils.InstallerUnavailableReason("incus", "", config.ImageURL); reason != "" {
+		return fmt.Errorf("%s", reason)
+	}
 	updateProgress := func(percentage int, message string) {
 		if progressCallback != nil {
 			progressCallback(percentage, message)

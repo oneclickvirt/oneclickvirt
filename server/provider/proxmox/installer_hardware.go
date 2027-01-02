@@ -32,7 +32,7 @@ func (p *ProxmoxProvider) canUseBlissGL(ctx context.Context) bool {
 }
 
 type installerHardware struct {
-	nic, flags, bootOrder string
+	nic, flags, disk, bootOrder string
 }
 
 // PVE 5.4 and 6.4 support Q35 and OVMF but their qm schemas predate efitype,
@@ -57,13 +57,19 @@ func installerTarget(raw, version string) (string, installerOptions, error) {
 
 func selectInstallerHardware(raw, storage, macCPU string, opts installerOptions) installerHardware {
 	media := installerMediaPath(raw)
+	ostype := proxmoxInstallerOSType(raw)
+	hw := installerHardware{nic: "e1000", disk: "sata0", bootOrder: "sata0;ide2"}
 	switch {
 	case isProxmoxMacOSInstallerImageURL(raw):
-		return installerHardware{"vmxnet3", macOSMachineFlags(storage, macCPU), "sata1;sata0;sata2"}
-	case proxmoxInstallerOSType(raw) == "l26":
+		hw.nic, hw.flags, hw.bootOrder = "vmxnet3", macOSMachineFlags(storage, macCPU), "sata1;sata0;sata2"
+	case ostype == "wxp":
+		// The SP3 text-mode installer has PIIX IDE but no AHCI driver.
+		// NETRTSNT.INF includes the emulated RTL8139 adapter.
+		hw.nic, hw.disk, hw.bootOrder = "rtl8139", "ide0", "ide0;ide2"
+	case ostype == "l26":
 		// The new system disk starts empty. Fall through to the DVD once,
 		// then prefer the installed bootloader without ejecting the ISO.
-		hw := installerHardware{"virtio", " --vga virtio", "sata0;ide2"}
+		hw.nic, hw.flags = "virtio", " --vga virtio"
 		switch {
 		case opts.legacyVGA:
 			hw.flags = " --vga std"
@@ -79,16 +85,14 @@ func selectInstallerHardware(raw, storage, macCPU string, opts installerOptions)
 		case strings.Contains(media, "android-x86"):
 			hw.flags = " --vga vmware"
 		}
-		return hw
 	case provider.IsWindows11Installer(media):
-		return installerHardware{"e1000", " --machine q35 --bios ovmf --efidisk0 " + shellSingleQuote(storage+":1,efitype=4m,pre-enrolled-keys=1") + " --tpmstate0 " + shellSingleQuote(storage+":1,version=v2.0"), "sata0;ide2"}
+		hw.flags = " --machine q35 --bios ovmf --efidisk0 " + shellSingleQuote(storage+":1,efitype=4m,pre-enrolled-keys=1") + " --tpmstate0 " + shellSingleQuote(storage+":1,version=v2.0")
 	case strings.Contains(media, "/windows-virtio/") && strings.HasPrefix(path.Base(media), "virtio_"):
-		return installerHardware{"virtio", " --machine q35 --scsihw virtio-scsi-pci --vga virtio", "sata0;ide2"}
-	case strings.HasPrefix(proxmoxInstallerOSType(raw), "win"):
-		return installerHardware{"e1000", "", "sata0;ide2"}
-	default:
-		return installerHardware{"e1000", "", "ide2;sata0"}
+		hw.nic, hw.flags = "virtio", " --machine q35 --scsihw virtio-scsi-pci --vga virtio"
+	case !strings.HasPrefix(ostype, "win"):
+		hw.bootOrder = "ide2;sata0"
 	}
+	return hw
 }
 
 // Only request optional CPUID features exposed by this host. Nested KVM

@@ -35,6 +35,18 @@ func (tr *createRouteTransport) RoundTrip(*http.Request) (*http.Response, error)
 	return nil, errors.New("unexpected controller API request")
 }
 
+func TestStockXPRejectedBeforeIncusDownload(t *testing.T) {
+	cfg := provider.InstanceConfig{
+		InstanceType: "vm",
+		ImageURL:     "https://download.testip.xyz/windows/zh-hans_windows_xp_professional_with_service_pack_3_x86_cd_vl_x14-74070.iso",
+	}
+	// No node executor is needed to reject an old catalogue entry.
+	p := &IncusProvider{}
+	if err := p.createWindowsInstallerVM(context.Background(), cfg, nil); err == nil || !strings.Contains(err.Error(), "WIM") {
+		t.Fatalf("expected preflight rejection, got %v", err)
+	}
+}
+
 func TestIncusContainerCopyAndGPUUseNodeExecutorBeforeAPI(t *testing.T) {
 	previousLog := global.APP_LOG
 	global.APP_LOG = zap.NewNop()

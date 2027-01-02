@@ -55,7 +55,7 @@ func (p *ProxmoxProvider) vmCreationVersion() string {
 }
 
 // PVE 5 requires a boot device class (c = disk, d = optical drive).
-// Cloud images already set bootdisk=scsi0, while ISO guests use SATA.
+// Cloud images already set bootdisk=scsi0. ISO guests use SATA or IDE.
 func vmBootArgs(version, order string) string {
 	if utils.PVEMajorVersion(version) == 5 {
 		switch order {
@@ -63,6 +63,8 @@ func vmBootArgs(version, order string) string {
 			return "--boot c"
 		case "sata0;ide2":
 			return "--boot cd --bootdisk sata0"
+		case "ide0;ide2":
+			return "--boot cd --bootdisk ide0"
 		case "ide2;sata0":
 			return "--boot dc --bootdisk sata0"
 		}
@@ -157,14 +159,14 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 		}
 	}
 
-	if isBlissEFIMedia(imageURL) {
+	if digest := blissEFIDigest(imageURL); digest != "" {
 		remaining, err := proxmoxInstallerStepTimeout(imageImportDeadline, 5*time.Minute, false)
 		if err != nil {
 			return err
 		}
 		updateProgress(35, "准备 Bliss OS UEFI 安装和系统盘引导...")
-		name := "ocv-bliss-" + blissEFIDigest[:16] + "-v5.iso"
-		script := prepareBlissEFI(isoPath, "/var/lib/vz/template/iso/"+name, blissEFIDigest)
+		name := "ocv-bliss-" + digest[:16] + "-v5.iso"
+		script := prepareBlissEFI(isoPath, "/var/lib/vz/template/iso/"+name, digest)
 		output, prepareErr := p.sshClient.ExecuteViaTempScript(script, nil, remaining)
 		if prepareErr == nil && strings.TrimSpace(output) == "ready" {
 			isoFileName = name
@@ -223,7 +225,7 @@ func (p *ProxmoxProvider) createInstallerVM(ctx context.Context, vmid int, confi
 
 	updateProgress(55, "配置安装盘和空白磁盘...")
 	diskArg := fmt.Sprintf("%s:%s", storage, diskFormatted)
-	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --sata0 %s", vmid, shellSingleQuote(diskArg))); err != nil {
+	if _, err := p.sshClient.Execute(fmt.Sprintf("qm set %d --%s %s", vmid, hardware.disk, shellSingleQuote(diskArg))); err != nil {
 		return fmt.Errorf("创建空白系统盘失败: %v", err)
 	}
 	if macOSInstaller {
@@ -396,11 +398,20 @@ xorriso -indev "$src" -outdev "$work/live.iso" -map "$work/new" /isolinux/isolin
 `)
 }
 
-const blissEFIDigest = "735cb962ec6bd92b62eb82a812831a38d79a0dfdf12b7973d2d0f7ab001ba68e"
-
-func isBlissEFIMedia(raw string) bool {
-	const media = "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso"
-	return strings.TrimSuffix(strings.SplitN(raw, "?", 2)[0], "/download") == media
+// These builds share the installer layout and /android-2024-10-11 path.
+// Pin the entire ISO per edition so two variants never share a cached DVD.
+func blissEFIDigest(raw string) string {
+	const base = "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/"
+	media, _, _ := strings.Cut(raw, "?")
+	switch strings.TrimSuffix(media, "/download") {
+	case base + "FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso":
+		return "735cb962ec6bd92b62eb82a812831a38d79a0dfdf12b7973d2d0f7ab001ba68e"
+	case base + "Gapps/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-gapps-20241011.iso":
+		return "17137711fb42236640ac6fe4421fcb3bd15710065fcf75c20807c018f42e3751"
+	case base + "FOSS/Go/Bliss-Go-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso":
+		return "1074f02c4c171d11a6f820a95ec3fccf939412ff1b6528f58e4a560e30923cca"
+	}
+	return ""
 }
 
 // This release's auto installer supplies "1" to the EFI menu, which only
@@ -740,6 +751,8 @@ func proxmoxInstallerFileNames(imageName, imageURL, architecture string) (string
 func proxmoxInstallerOSType(imageURL string) string {
 	cleanURL := installerMediaPath(imageURL)
 	switch {
+	case utils.IsStockXPInstaller(imageURL):
+		return "wxp"
 	case strings.Contains(cleanURL, "windows"):
 		if provider.IsWindows11Installer(cleanURL) || strings.Contains(cleanURL, "windows_server_2022") {
 			return "win11"

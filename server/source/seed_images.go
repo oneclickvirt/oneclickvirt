@@ -221,6 +221,11 @@ func SystemImageDedupKey(image system.SystemImage) string {
 	architecture := strings.ToLower(strings.TrimSpace(image.Architecture))
 	osType := utils.NormalizeOSType(image.OSType)
 	osVersion := strings.ToLower(strings.TrimSpace(image.OSVersion))
+	// The old parser used the service pack number as the version. Keep
+	// the original identity even when an administrator edited that label.
+	if osType == "windows" && utils.IsStockXPInstaller(image.URL) {
+		osVersion = "3"
+	}
 
 	if isUnresolvedSystemImageOS(osType) || osVersion == "" {
 		return strings.Join([]string{
@@ -461,6 +466,9 @@ func buildDesiredSystemImages(sortedURLs []string) []system.SystemImage {
 		// empty VM. Keep VirtIO-prepatched PVE ISO images PVE-only.
 		if imageInfo.ProviderType == "proxmox" && imageInfo.InstanceType == "vm" && isOrdinaryWindowsInstallerISOURL(imageInfo.URL) {
 			for _, extraProvider := range []string{"lxd", "incus"} {
+				if utils.InstallerUnavailableReason(extraProvider, "", imageInfo.URL) != "" {
+					continue
+				}
 				extraImage := baseImage
 				extraImage.ProviderType = extraProvider
 				extraImage.InstanceType = "vm"
@@ -870,7 +878,12 @@ func installerImageNameFromFile(fileName string) string {
 	return strings.Trim(name, "-")
 }
 
+const xpSP3Version = "XP SP3"
+
 func extractWindowsVersionFromFilename(fileName string) string {
+	if utils.IsStockXPInstaller(fileName) {
+		return xpSP3Version
+	}
 	lower := strings.ToLower(fileName)
 	for _, version := range []string{"2025", "2022", "2019", "2016", "2012", "2008"} {
 		if strings.Contains(lower, "server_"+version) || strings.Contains(lower, "server-"+version) || strings.Contains(lower, "server"+version) {

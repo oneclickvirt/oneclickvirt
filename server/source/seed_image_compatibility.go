@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"oneclickvirt/model/system"
+	"oneclickvirt/utils"
 
 	"gorm.io/gorm"
 )
@@ -61,6 +62,15 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		var images []system.SystemImage
 		if err := repairMobileRuntimeDefaults(tx, desired); err != nil {
+			return err
+		}
+		// Correct the generated label in place. Old LXD and Incus rows
+		// stay available to administrators and keep their original status.
+		if err := tx.Model(&system.SystemImage{}).
+			Where("created_by IS NULL AND created_at = updated_at AND url = ? AND name = ?", utils.StockXPInstallerURL, installerImageNameFromFile(imageURLBaseForParsing(utils.StockXPInstallerURL))).
+			Where("os_type = ? AND os_version = ? AND architecture = ? AND instance_type = ?", "windows", "3", "amd64", "vm").
+			Where("provider_type IN ?", []string{"proxmox", "lxd", "incus"}).
+			UpdateColumn("os_version", xpSP3Version).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("created_by IS NULL AND (url LIKE ? OR url LIKE ? OR url = ? OR url LIKE ? OR url LIKE ? OR url LIKE ?)", "https://github.com/oneclickvirt/%/releases/download/%", "https://mirrors.tuna.tsinghua.edu.cn/osdn/android-x86/71931/%", oldOpenCoreImageURL, blissOfficialURL+"%", "docker://dockurr/macos:%", legacyWindowsVirtIODirectory+"%").Find(&images).Error; err != nil {

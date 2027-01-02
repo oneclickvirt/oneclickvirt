@@ -313,6 +313,22 @@ func TestGuestProfileRejectsUnderProvisionedAndroidEmulatorHost(t *testing.T) {
 	}
 }
 
+func TestStockXPInstallerRestrictions(t *testing.T) {
+	const cd = "zh-hans_windows_xp_professional_with_service_pack_3_x86_cd_vl_x14-74070.iso"
+	for _, kind := range []string{"lxd", "incus"} {
+		for _, raw := range []string{cd, "https://mirror.test/windows/" + strings.ToUpper(cd) + "/download?ref=1"} {
+			if reason := InstallerUnavailableReason(kind, "", raw); !strings.Contains(reason, "WIM") {
+				t.Fatalf("%s %s: %q", kind, raw, reason)
+			}
+		}
+	}
+	for _, raw := range []string{"windows.iso?ref=" + cd, "virtio_" + cd, cd + ".qcow2", "windows_xp_custom.iso"} {
+		if IsStockXPInstaller(raw) || InstallerUnavailableReason("incus", "6.0", raw) != "" {
+			t.Fatalf("misidentified %s", raw)
+		}
+	}
+}
+
 func TestLegacyPVEMediaRestrictions(t *testing.T) {
 	for _, tc := range []struct {
 		kind, version, url, want string

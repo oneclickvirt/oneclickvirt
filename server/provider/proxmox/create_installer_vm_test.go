@@ -248,6 +248,8 @@ func TestVMBootArgs(t *testing.T) {
 		{"5.4-15", "scsi0", "--boot c"},
 		{"pve-manager/5.4-15/d0ec33c6", "sata0;ide2", "--boot cd --bootdisk sata0"},
 		{"5.4-15", "ide2;sata0", "--boot dc --bootdisk sata0"},
+		{"5.4-15", "ide0;ide2", "--boot cd --bootdisk ide0"},
+		{"6.4-15", "ide0;ide2", "--boot 'order=ide0;ide2'"},
 		{"6.4-15", "sata0;ide2", "--boot 'order=sata0;ide2'"},
 		{"9.3.1", "sata1;sata0;sata2", "--boot 'order=sata1;sata0;sata2'"},
 		{"unknown", "scsi0", "--boot 'order=scsi0'"},
@@ -284,6 +286,19 @@ func TestInstallerTargetByPVEVersion(t *testing.T) {
 	}
 }
 
+func TestStockXPInstallerHardware(t *testing.T) {
+	const iso = "https://download.testip.xyz/windows/zh-hans_windows_xp_professional_with_service_pack_3_x86_cd_vl_x14-74070.iso"
+	for _, version := range []string{"5.4-15", "6.4-15", "7.4-20", "8.4.1", "9.3.1"} {
+		raw := iso + "?ref=windows_11"
+		kind, opts, err := installerTarget(raw, version)
+		hw := selectInstallerHardware(raw, "local", "", opts)
+		if err != nil || kind != "wxp" || hw.disk != "ide0" || hw.nic != "rtl8139" ||
+			hw.bootOrder != "ide0;ide2" || hw.flags != "" || supportsWindowsNetworkMedia(raw) {
+			t.Fatalf("XP on %s: %s %+v %v", version, kind, hw, err)
+		}
+	}
+}
+
 func TestInstallerMediaHardware(t *testing.T) {
 	for _, tc := range []struct {
 		name, url          string
@@ -291,6 +306,7 @@ func TestInstallerMediaHardware(t *testing.T) {
 		ostype, nic, order string
 		flags              []string
 	}{
+		{"Windows 7", "https://download.testip.xyz/windows/cn_windows_7_professional_with_sp1_vl_build_x64_dvd_u_677816.iso", false, false, "win10", "e1000", "sata0;ide2", nil},
 		{"pie", "https://example.org/android-x86_64-9.0-r2.iso/download?x=macos", false, false, "l26", "virtio", "sata0;ide2", []string{"--vga vmware"}},
 		{"nested VESA", "https://example.org/android-x86_64-8.1-r6.iso", true, false, "l26", "virtio", "sata0;ide2", []string{"--vga std"}},
 		{"no GPU", "https://example.org/Bliss-Go-v15.9.1.iso/download", false, false, "l26", "virtio", "sata0;ide2", []string{"--machine q35", "--bios ovmf", "--efidisk0 'local-lvm:1,efitype=4m,pre-enrolled-keys=0'", "--vga virtio "}},
@@ -301,7 +317,7 @@ func TestInstallerMediaHardware(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hw := selectInstallerHardware(tc.url, "local-lvm", "", installerOptions{legacyVGA: tc.legacy, virgl: tc.gl})
-			if !isProxmoxInstallerImageURL(tc.url) || proxmoxInstallerOSType(tc.url) != tc.ostype || hw.nic != tc.nic || hw.bootOrder != tc.order || (tc.flags == nil && hw.flags != "") {
+			if !isProxmoxInstallerImageURL(tc.url) || proxmoxInstallerOSType(tc.url) != tc.ostype || hw.nic != tc.nic || hw.disk != "sata0" || hw.bootOrder != tc.order || (tc.flags == nil && hw.flags != "") {
 				t.Fatalf("unexpected installer hardware: %+v", hw)
 			}
 			for _, flag := range tc.flags {
@@ -332,12 +348,31 @@ func TestMacOSCPUFeaturesFollowHost(t *testing.T) {
 	}
 }
 
-func TestBlissEFIAutoAnswerAndRecoveryMenu(t *testing.T) {
-	const url = "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso"
-	if !isBlissEFIMedia(url+"/download?mirror=1") || !isBlissEFIMedia(url) ||
-		isBlissEFIMedia(strings.Replace(url, "FOSS", "Gapps", 1)) || isBlissEFIMedia(url+".other") {
-		t.Fatal("Bliss EFI patch must target the verified release only")
+const bliss16Base = "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/"
+const bliss16FOSS = bliss16Base + "FOSS/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso"
+
+func TestBlissEFIVerifiedMedia(t *testing.T) {
+	cache := make(map[string]bool)
+	for raw, want := range map[string]string{
+		bliss16FOSS: "735cb962ec6bd92b62eb82a812831a38d79a0dfdf12b7973d2d0f7ab001ba68e",
+		bliss16Base + "Gapps/Generic/Bliss-v16.9.7-x86_64-OFFICIAL-gapps-20241011.iso": "17137711fb42236640ac6fe4421fcb3bd15710065fcf75c20807c018f42e3751",
+		bliss16Base + "FOSS/Go/Bliss-Go-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso":     "1074f02c4c171d11a6f820a95ec3fccf939412ff1b6528f58e4a560e30923cca",
+	} {
+		if blissEFIDigest(raw) != want || blissEFIDigest(raw+"/download?mirror=1") != want || cache[want[:16]] {
+			t.Fatalf("wrong digest or cache collision for %s", raw)
+		}
+		cache[want[:16]] = true
 	}
+	for _, raw := range []string{strings.Replace(bliss16FOSS, "FOSS", "Gapps", 1), bliss16FOSS + ".other",
+		strings.Replace(bliss16FOSS, "20241011", "20241012", 1), "https://mirror.test/?url=" + bliss16FOSS,
+		bliss16Base + "Gapps/Go/Bliss-Go-v16.9.7-x86_64-OFFICIAL-gapps-20241012.iso"} {
+		if blissEFIDigest(raw) != "" {
+			t.Fatalf("unverified media selected: %s", raw)
+		}
+	}
+}
+
+func TestBlissEFIAutoAnswerAndRecoveryMenu(t *testing.T) {
 	for _, dep := range []string{"python3", "gzip", "sha256sum"} {
 		if _, err := exec.LookPath(dep); err != nil {
 			t.Skipf("%s unavailable", dep)
@@ -473,7 +508,7 @@ printf 'abcde' > sys
 			}
 		}
 	}
-	if out, err := run(blissEFIDigest); err != nil || len(out) != 0 {
+	if out, err := run(blissEFIDigest(bliss16FOSS)); err != nil || len(out) != 0 {
 		t.Fatal("reused derivative for an unverified source", string(out), err)
 	}
 	t.Setenv("CASE", choice+choice)

@@ -280,6 +280,21 @@ func TestParseCompactVersionQcow2ImageURLs(t *testing.T) {
 	}
 }
 
+func TestStockXPInstallerOnlySeedsInactivePVE(t *testing.T) {
+	const iso = "https://download.testip.xyz/windows/zh-hans_windows_xp_professional_with_service_pack_3_x86_cd_vl_x14-74070.iso"
+	got := buildDesiredSystemImages([]string{iso, iso})
+	if len(got) != 1 || got[0].ProviderType != "proxmox" || got[0].URL != iso || got[0].Status != "inactive" || got[0].OSVersion != "XP SP3" {
+		t.Fatalf("unexpected stock XP installer targets: %+v", got)
+	}
+	for _, version := range []string{"3", "custom"} {
+		old := got[0]
+		old.OSVersion = version
+		if SystemImageDedupKey(old) != SystemImageDedupKey(got[0]) {
+			t.Fatalf("duplicate XP seed after correcting %q", version)
+		}
+	}
+}
+
 func TestOrdinaryWindowsInstallerAddsLXDAndIncusVMImages(t *testing.T) {
 	images := buildDesiredSystemImages([]string{
 		"https://download.testip.xyz/windows/zh-cn_windows_server_2019_x64_dvd_19d65722.iso",

@@ -2,6 +2,7 @@ package utils
 
 import (
 	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -11,6 +12,15 @@ var windows11Media = regexp.MustCompile(`(?i)(^|[^a-z0-9])windows[-_ ]?11([^0-9]
 
 func IsWindows11Installer(raw string) bool {
 	return windows11Media.MatchString(strings.SplitN(strings.SplitN(raw, "?", 2)[0], "#", 2)[0])
+}
+
+const stockXPInstallerCD = "zh-hans_windows_xp_professional_with_service_pack_3_x86_cd_vl_x14-74070.iso"
+const StockXPInstallerURL = "https://download.testip.xyz/windows/" + stockXPInstallerCD
+
+// Only the stock x86 CD in the catalogue has been checked. Repacked media
+// can include different mass storage drivers and an entirely different layout.
+func IsStockXPInstaller(raw string) bool {
+	return path.Base(InstallerMediaPath(raw)) == stockXPInstallerCD
 }
 
 // Ignore query parameters and fragments. Signed URLs often contain the
@@ -41,8 +51,12 @@ func PVEMajorVersion(version string) int {
 
 // Only exclude known-incompatible installation media, never qcow2 guests.
 func InstallerUnavailableReason(kind, version, imageURL string) string {
+	kind = NormalizeSystemImageProviderType(kind)
+	if (kind == "lxd" || kind == "incus") && IsStockXPInstaller(imageURL) {
+		return "这张 Windows XP SP3 光盘缺少 LXD 和 Incus 重打包所需的 WIM 安装文件，请使用 Proxmox 的 IDE 安装方式"
+	}
 	major := PVEMajorVersion(version)
-	if NormalizeSystemImageProviderType(kind) != "proxmox" || (major != 5 && major != 6) {
+	if kind != "proxmox" || (major != 5 && major != 6) {
 		return ""
 	}
 	media := InstallerMediaPath(imageURL)

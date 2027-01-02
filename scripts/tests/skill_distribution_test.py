@@ -42,6 +42,8 @@ class GeneratedInstructionsTests(unittest.TestCase):
                 generated = generate_skill_md("v20261021-061200", [], [], [], lang)
                 self.assertIn("Boot installed BlissOS 16.9.7", generated)
                 self.assertIn("Quick Install (erase disk, no OTA)", generated)
+                for edition in ("FOSS Generic", "GApps Generic", "FOSS Go"):
+                    self.assertIn(edition, generated)
                 self.assertIn("bootWarning=android_emulator_nested_anr", generated)
                 self.assertIn("iDroid images start inactive" if lang == "en" else "iDroid 镜像默认停用", generated)
                 self.assertIn("OCV_NET", generated)
@@ -49,6 +51,8 @@ class GeneratedInstructionsTests(unittest.TestCase):
                 self.assertIn("boot logo" if lang == "en" else "启动标志", generated)
                 self.assertIn("Home Swipe", generated)
                 self.assertIn("WDS", generated)
+                self.assertIn("Windows XP SP3", generated)
+                self.assertIn("RTL8139", generated)
                 self.assertIn("3389", generated)
                 self.assertIn(dimensions, generated)
                 self.assertIn(limit, generated)

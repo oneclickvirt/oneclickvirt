@@ -37,6 +37,9 @@ func (l *LXDProvider) shouldUseWindowsInstallerSSH(ctx context.Context, config *
 }
 
 func (l *LXDProvider) createWindowsInstallerVM(ctx context.Context, config provider.InstanceConfig, progressCallback provider.ProgressCallback) error {
+	if reason := utils.InstallerUnavailableReason("lxd", "", config.ImageURL); reason != "" {
+		return fmt.Errorf("%s", reason)
+	}
 	updateProgress := func(percentage int, message string) {
 		if progressCallback != nil {
 			progressCallback(percentage, message)

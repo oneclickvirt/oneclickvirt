@@ -78,6 +78,50 @@ func TestPublishedImagesExcludeArchiveAndUnpromotedAssets(t *testing.T) {
 	}
 }
 
+func TestStockXPVersionRepairPreservesSettings(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "images.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	desired := buildDesiredSystemImages([]string{"https://download.testip.xyz/windows/zh-hans_windows_xp_professional_with_service_pack_3_x86_cd_vl_x14-74070.iso"})
+	old := desired[0]
+	old.OSVersion = "3"
+	old.GuestBootTimeoutSeconds = 270
+	user := uint(23)
+	rows := []system.SystemImage{old, old, old, old}
+	rows[1].ProviderType, rows[1].Status = "incus", "active"
+	rows[2].ProviderType, rows[2].CreatedBy = "lxd", &user
+	rows[3].Name = "custom"
+	if err := db.Create(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&rows[1]).UpdateColumn("updated_at", rows[1].CreatedAt.Add(time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := repairSeededImageURLs(db, desired); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []system.SystemImage
+	if err := db.Order("id").Find(&got).Error; err != nil || len(got) != len(rows) {
+		t.Fatalf("rows=%d err=%v", len(got), err)
+	}
+	for i, row := range got {
+		want := "3"
+		if i == 0 {
+			want = "XP SP3"
+		}
+		if row.OSVersion != want || row.UUID != rows[i].UUID || row.Status != rows[i].Status ||
+			row.GuestBootTimeoutSeconds != 270 || SystemImageDedupKey(row) != SystemImageDedupKey(rows[i]) {
+			t.Errorf("unexpected XP row %d: %+v", i, row)
+		}
+	}
+}
+
 func TestSeededImageURLRepairPreservesUserData(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "images.db")), &gorm.Config{})
 	if err != nil {
