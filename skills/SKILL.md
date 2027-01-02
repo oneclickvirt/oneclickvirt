@@ -2,7 +2,7 @@
 name: oneclickvirt
 description: OneClickVirt operations skill for managing containers, virtual machines, provider nodes, health checks, and metrics through MCP.
 metadata:
-  version: "20270102-151942"
+  version: "20270102-171355"
   author: oneclickvirt
   homepage: https://github.com/oneclickvirt/oneclickvirt
 ---
