@@ -115,6 +115,7 @@ func GuestProfiles() []GuestProfile {
 		{OSType: "linux", InstanceType: "container", GuestArchitectures: []string{"amd64", "arm64", "s390x"}},
 		{OSType: "linux", InstanceType: "vm", GuestArchitectures: []string{"amd64", "arm64", "s390x"}, NeedKVM: true},
 		{OSType: "windows", InstanceType: "container", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, NeedPrivileged: true},
+		{OSType: "windows", InstanceType: "container", Variant: "dockurr-windows", CreateTimeoutSeconds: 4 * 3600, GuestArchitectures: []string{"amd64"}, NeedKVM: true, WebConsole: true},
 		{OSType: "windows", InstanceType: "vm", CreateTimeoutSeconds: 8 * 3600, GuestArchitectures: []string{"amd64", "arm64"}, NeedKVM: true, MinCPU: 2, MinMemoryMB: 4096, MinDiskMB: 32768},
 		redroid, redroid64, redroid16, redroid16Only,
 		{OSType: "android", InstanceType: "container", CreateTimeoutSeconds: 2 * 3600, Variant: "kvm-emulator", GuestArchitectures: []string{"amd64"}, NeedKVM: true, MinCPU: 8, MinMemoryMB: 12288, MinDiskMB: 16384, MinHostCPU: 8, MinHostMemoryMB: 12288, WebConsole: true},
@@ -139,6 +140,14 @@ func GuestProfileForImage(osType, instanceType, imageName, imageURL string) (Gue
 		identity = strings.ToLower(strings.TrimSpace(imageName)) + " " + identity
 	}
 	variant := ""
+	// WDS uses --privileged. Dockurr uses explicit devices and NET_ADMIN.
+	// A Docker URL identifies the runtime even if the image was renamed.
+	if osType == "windows" && instanceType == "container" {
+		ref, _, _ := strings.Cut(strings.TrimPrefix(identity, "docker://"), ":")
+		if ref == "dockurr/windows" || strings.HasPrefix(identity, "windows-dockurr-") {
+			variant = "dockurr-windows"
+		}
+	}
 	if osType == "android" && instanceType == "container" {
 		if strings.Contains(identity, "budtmo/docker-android") || strings.Contains(identity, "android-emulator-") {
 			variant = "kvm-emulator"

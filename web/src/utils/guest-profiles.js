@@ -104,6 +104,12 @@ export function guestProfileForImage(image, capabilities = {}) {
   const url = String(image?.url || image?.imageUrl || '').trim().toLowerCase().split('?')[0]
   const identity = url.startsWith('docker://') ? url : [image?.name, image?.image, url].join(' ').toLowerCase()
   let variant = ''
+  if (osType === 'windows' && instanceType === 'container') {
+    const dockurr = url.startsWith('docker://')
+      ? /^docker:\/\/dockurr\/windows(?::|$)/.test(url)
+      : String(image?.name || image?.image || '').trim().toLowerCase().startsWith('windows-dockurr-')
+    if (dockurr) variant = 'dockurr-windows'
+  }
   if (osType === 'android' && instanceType === 'container') {
     variant = identity.includes('budtmo/docker-android') || identity.includes('android-emulator-')
       ? 'kvm-emulator'

@@ -405,10 +405,12 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
     lines.append("")
     lines.append(t(
         "For Dockurr Windows 10 and 11 desktop presets, follow Setup in Web Console. "
+        "Dockurr needs KVM. WDS also needs privileged containers. For RDP, check for an explicit TCP mapping to guest port 3389. "
         "If the panel shows OCVUser, read the initial local password in the instance details and change it in Windows. "
         "Never relay passwords or console tickets through MCP or DSH. Confirm the desktop after installation. "
         "Android Emulator checks the VNC greeting as well as the web page. New containers isolate temporary display locks from persistent Android data.",
         "Dockurr Windows 10 和 11 桌面预设可通过网页控制台查看安装进度。"
+        "Dockurr 需要 KVM，WDS 还需要特权容器。使用远程桌面时，请核对是否已明确映射到实例的 TCP 3389 端口。"
         "若实例详情显示 OCVUser，请在面板查看本地账户的初始密码，并在 Windows 内修改。"
         "勿通过 MCP 或 DSH 传递密码或会话票据。安装后请实际确认桌面。"
         "Android Emulator 同时检查网页和 VNC 握手，新容器将临时显示锁与持久数据分开。"

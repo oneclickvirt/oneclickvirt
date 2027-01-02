@@ -67,6 +67,27 @@ test('legacy guest profiles remain selectable when optional host probes are abse
   assert.equal(isGuestImageSelectable(legacyImage, legacyCapabilities), true)
 })
 
+test('Windows container selection distinguishes Dockurr from privileged WDS', () => {
+  const windows = { osType: 'windows', instanceType: 'container', architecture: 'amd64' }
+  const wds = { ...windows, needKvm: true, needPrivileged: true }
+  const dockurr = { ...windows, needKvm: true, variant: 'dockurr-windows', webConsole: true }
+  const caps = {
+    guestProfiles: [wds, dockurr],
+    hostCapabilities: { architecture: 'amd64', kvmReadableWritable: true, privilegedContainers: false }
+  }
+  const desktop = { ...windows, name: 'windows-dockurr-10l' }
+  const custom = { ...windows, name: 'custom', imageUrl: 'docker://dockurr/windows:11?local=1' }
+  const images = [
+    { ...desktop, url: 'docker://spiritlhl/wds:10' },
+    { ...windows, url: 'docker://dockurr/windows-helper:11' },
+    desktop, custom
+  ]
+  assert.deepEqual(filterGuestImages(images, caps), [desktop, custom])
+  assert.deepEqual(filterGuestImages(images, { ...caps, guestProfiles: [wds] }), [])
+  caps.hostCapabilities.kvmReadableWritable = false
+  assert.deepEqual(filterGuestImages(images, caps), [])
+})
+
 test('Android container profiles select binder Redroid or KVM emulator requirements by image', () => {
   const androidCapabilities = {
     guestProfiles: [

@@ -42,6 +42,35 @@ func TestGuestProfileLegacyHostRemainsCompatible(t *testing.T) {
 	}
 }
 
+func TestWindowsContainerRuntimeRequirements(t *testing.T) {
+	host := HostCapabilities{Architecture: "amd64", KVMReadableWritable: true}
+	for _, tc := range []struct {
+		name, url string
+		dockurr   bool
+	}{
+		{"custom", "docker://dockurr/windows:11l?source=mirror", true},
+		{"windows-10", "docker://dockurr/windows", true},
+		{"windows-dockurr-10l", "", true},
+		{"windows-dockurr-11", "docker://spiritlhl/wds:2022", false},
+		{"windows-2019", "", false},
+		{"custom", "docker://dockurr/windows-helper:11", false},
+	} {
+		p, ok := GuestProfileForImage("windows", "container", tc.name, tc.url)
+		if !ok || p.WebConsole != tc.dockurr || p.NeedPrivileged == tc.dockurr || !p.NeedKVM {
+			t.Errorf("%+v: unexpected Windows runtime profile %+v", tc, p)
+		}
+		for _, node := range []string{"docker", "orbstack"} {
+			reason := GuestUnavailableReason(p, node, host, 0, 0)
+			if (reason == "") != tc.dockurr {
+				t.Errorf("%s %+v: %q", node, tc, reason)
+			}
+		}
+		if reason := ValidateGuestProfile(p, HostCapabilities{Architecture: "amd64", PrivilegedContainers: true}, 0, 0); !strings.Contains(reason, "kvm") {
+			t.Errorf("%+v: missing KVM check: %q", tc, reason)
+		}
+	}
+}
+
 func TestGuestProfileAndroidContainerVariants(t *testing.T) {
 	redroid, ok := GuestProfileForImage("android", "container", "android-12.0.0-latest", "docker://redroid/redroid:12.0.0-latest")
 	if !ok || redroid.Variant != "redroid" || !redroid.NeedBinder || !redroid.NeedPrivileged || redroid.NeedKVM {

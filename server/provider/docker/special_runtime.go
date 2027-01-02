@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"path"
 	"strconv"
 	"strings"
@@ -264,12 +265,7 @@ func (d *DockerProvider) createDockerWindowsRuntime(ctx context.Context, config 
 		return fmt.Errorf("拉取Windows镜像失败: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
 
-	rdpPort := selectMappedHostPort(config.Ports, 3389, 0)
-	if rdpPort == 0 {
-		rdpPort = selectFirstMappedHostPort(config.Ports, 33896)
-	}
-
-	cmd := dockerWindowsRuntimeRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort)
+	cmd := dockerWindowsRuntimeRunCommand(d.runtime.CLI, config, image, networkFlags)
 
 	updateProgress(80, "创建Windows运行时容器...")
 	deadline := time.Now().Add(dockerSpecialInstanceInitTimeout(config))
@@ -306,7 +302,7 @@ func (d *DockerProvider) createDockurrWindowsRuntime(ctx context.Context, config
 	}
 	// Only publish RDP when an explicit mapping targets it. The panel uses
 	// the loopback viewer and does not require an extra public port.
-	rdpPort := selectMappedHostPort(config.Ports, 3389, 0)
+	rdpPort := int(selectRuntimeTCPBinding(config.Ports, 3389).Port())
 	webPort, release, err := d.reserveDockerLoopbackPort(config, 40000, rdpPort)
 	if err != nil {
 		return err
@@ -330,7 +326,7 @@ func (d *DockerProvider) createDockurrWindowsRuntime(ctx context.Context, config
 		// classes without cmd.exe or XML metacharacters.
 		password = rand.Text() + "aA1"
 	}
-	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, rdpPort, webPort, volumeName, host)
+	command := dockerDockurrWindowsRunCommand(d.runtime.CLI, config, image, networkFlags, webPort, volumeName, host)
 	updateProgress(75, "启动 Dockurr Windows 与受控浏览器控制台...")
 	output, err := utils.ExecuteShellCommandTimeoutContext(ctx, d.sshClient, command, dockerSpecialInstanceInitTimeout(config))
 	if err != nil {
@@ -511,7 +507,7 @@ fi
 	return script + `exec /bin/bash -c "$script" "$entry"`
 }
 
-func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort, webPort int, volumeName string, host dockurrHost) string {
+func dockerDockurrWindowsRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, webPort int, volumeName string, host dockurrHost) string {
 	runtime := shellSingleQuote(image.Image)
 	action := "run -d"
 	bootstrap := "exec /run/entry.sh"
@@ -533,10 +529,6 @@ export PASSWORD
 		networkFlags += " --entrypoint /usr/bin/tini"
 		runtime += " -s -- /bin/bash -ec " + shellSingleQuote(bootstrap)
 	}
-	rdp := ""
-	if rdpPort > 0 {
-		rdp = " -p " + shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:3389/tcp", rdpPort))
-	}
 	return dockurrNetworkSetup + fmt.Sprintf("%s %s --name %s%s --restart unless-stopped --stop-timeout 120 --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --label %s%s%s%s -p %s -v %s:/storage %s",
 		cli, action,
 		shellSingleQuote(config.Name),
@@ -544,20 +536,20 @@ export PASSWORD
 		shellSingleQuote("oneclickvirt.web-console=dockurr-windows"),
 		dockerSpecialResourceFlags(config),
 		dockerSpecialWindowsEnvFlags(image)+dockerGuestResourceEnvFlags(config, false),
-		rdp,
+		windowsRDPFlag(config.Ports),
 		shellSingleQuote(fmt.Sprintf("127.0.0.1:%d:8006/tcp", webPort)),
 		shellSingleQuote(volumeName),
 		runtime)
 }
 
-func dockerWindowsRuntimeRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string, rdpPort int) string {
-	return fmt.Sprintf("%s run -d --name %s%s --privileged=true --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --cap-add=SYS_ADMIN%s%s -p %s %s /sbin/init",
+func dockerWindowsRuntimeRunCommand(cli string, config provider.InstanceConfig, image *dockerSpecialRuntimeImage, networkFlags string) string {
+	return fmt.Sprintf("%s run -d --name %s%s --privileged=true --device=/dev/kvm --device=/dev/net/tun --cap-add=NET_ADMIN --cap-add=SYS_ADMIN%s%s%s %s /sbin/init",
 		cli,
 		shellSingleQuote(config.Name),
 		networkFlags,
 		dockerSpecialResourceFlags(config),
 		dockerSpecialWindowsEnvFlags(image),
-		shellSingleQuote(fmt.Sprintf("0.0.0.0:%d:3389/tcp", rdpPort)),
+		windowsRDPFlag(config.Ports),
 		shellSingleQuote(image.Image))
 }
 
@@ -582,7 +574,7 @@ func (d *DockerProvider) createDockerAndroidRuntime(ctx context.Context, config 
 	if output, err := d.sshClient.ExecuteWithTimeout(dockerBinderMountSetupCommand(config.Name, config.ContainerCreateToken), 30*time.Second); err != nil {
 		return fmt.Errorf("未能准备 ReDroid binderfs 设备: %w; output: %s", err, utils.TruncateString(output, 1000))
 	}
-	adbPort := selectMappedHostPort(config.Ports, 5555, 0)
+	adbPort := int(selectRuntimeTCPBinding(config.Ports, 5555).Port())
 	webPort, release, err := d.reserveDockerLoopbackPort(config, 18000, adbPort)
 	if err != nil {
 		return err
@@ -1361,45 +1353,34 @@ func dockerSpecialCPUCores(cpu string) string {
 	return value
 }
 
-func selectMappedHostPort(ports []string, guestPort, fallback int) int {
+// A port reservation is specific to a guest port, protocol and bind address.
+// Never turn an unrelated SSH or UDP reservation into public RDP.
+func selectRuntimeTCPBinding(ports []string, guestPort int) netip.AddrPort {
 	for _, mapping := range ports {
-		host, guest, ok := parseDockerPortMapping(mapping)
-		if ok && guest == guestPort && host > 0 {
-			return host
+		base, protocol, explicit := strings.Cut(strings.TrimSpace(mapping), "/")
+		if explicit && !strings.EqualFold(protocol, "tcp") {
+			continue
+		}
+		host, ok := strings.CutSuffix(base, ":"+strconv.Itoa(guestPort))
+		if !ok {
+			continue
+		}
+		if !strings.Contains(host, ":") {
+			host = "0.0.0.0:" + host
+		}
+		binding, err := netip.ParseAddrPort(host)
+		if err == nil && binding.Port() != 0 && binding.Addr().Zone() == "" {
+			return binding
 		}
 	}
-	return fallback
+	return netip.AddrPort{}
 }
 
-func selectFirstMappedHostPort(ports []string, fallback int) int {
-	for _, mapping := range ports {
-		host, _, ok := parseDockerPortMapping(mapping)
-		if ok && host > 0 {
-			return host
-		}
+func windowsRDPFlag(ports []string) string {
+	if binding := selectRuntimeTCPBinding(ports, 3389); binding.IsValid() {
+		return " -p " + shellSingleQuote(binding.String()+":3389/tcp")
 	}
-	return fallback
-}
-
-func parseDockerPortMapping(mapping string) (int, int, bool) {
-	base := strings.TrimSpace(mapping)
-	if base == "" {
-		return 0, 0, false
-	}
-	if idx := strings.Index(base, "/"); idx >= 0 {
-		base = base[:idx]
-	}
-	parts := strings.Split(base, ":")
-	if len(parts) == 1 {
-		port, err := strconv.Atoi(parts[0])
-		return port, port, err == nil
-	}
-	if len(parts) < 2 {
-		return 0, 0, false
-	}
-	hostPort, hostErr := strconv.Atoi(parts[len(parts)-2])
-	guestPort, guestErr := strconv.Atoi(parts[len(parts)-1])
-	return hostPort, guestPort, hostErr == nil && guestErr == nil
+	return ""
 }
 
 func (d *DockerProvider) waitContainerRunning(ctx context.Context, name string, timeout time.Duration) error {

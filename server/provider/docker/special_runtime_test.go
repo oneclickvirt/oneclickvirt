@@ -587,7 +587,7 @@ printf "|%s" "$loaded"`)
 		if image.Kind == "macos" {
 			cmd = dockerMacOSRunCommand("docker", cfg, image, "", 38000, "data", dockurrHost{})
 		} else {
-			cmd = dockerDockurrWindowsRunCommand("docker", cfg, image, "", 0, 40000, "data", dockurrHost{})
+			cmd = dockerDockurrWindowsRunCommand("docker", cfg, image, "", 40000, "data", dockurrHost{})
 		}
 		run(cmd, ref, false, strings.Repeat("0", 64)+"|xt_comment")
 		run(cmd, ref, true, strings.Repeat("0", 64)+"|")
@@ -608,7 +608,7 @@ printf "|%s" "$loaded"`)
 func TestDockurrUnattendedWindowsEditions(t *testing.T) {
 	for _, tag := range []string{"10", "10l", "10e", "11", "11l", "11e", "latest", "xp", "7u", "2022", "custom"} {
 		image, _ := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/windows:" + tag})
-		cmd := dockerDockurrWindowsRunCommand("docker", provider.InstanceConfig{Name: "win"}, image, "", 0, 40211, "data", dockurrHost{knownEntrypoint: true, nested: true})
+		cmd := dockerDockurrWindowsRunCommand("docker", provider.InstanceConfig{Name: "win"}, image, "", 40211, "data", dockurrHost{knownEntrypoint: true, nested: true})
 		want := strings.Contains(" 10 10l 10e 11 11l 11e latest ", " "+tag+" ")
 		for _, part := range []string{"docker create ", "USERNAME=OCVUser", "cat /run/.ocv-password", "AutoAdminLogon", "UserAuthentication"} {
 			if strings.Contains(cmd, part) != want {
@@ -617,6 +617,33 @@ func TestDockurrUnattendedWindowsEditions(t *testing.T) {
 		}
 		if strings.Contains(cmd, "-e 'PASSWORD=") || strings.Contains(cmd, ":3389/") || !strings.Contains(cmd, "waitForBoot") {
 			t.Errorf("edition %s: unexpected password, RDP or watchdog configuration", tag)
+		}
+	}
+}
+
+func TestWindowsRDPRequiresExplicitTCPMapping(t *testing.T) {
+	for _, tc := range []struct {
+		ports []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"0.0.0.0:22440:22/tcp", "30100:3389/udp"}, ""},
+		{[]string{"0:3389", "65536:3389", "3389", "invalid:31234:3389"}, ""},
+		{[]string{"31000:3389/udp", "127.0.0.1:31001:3389/tcp"}, "127.0.0.1:31001:3389/tcp"},
+		{[]string{"[::1]:31000:3389"}, "[::1]:31000:3389/tcp"},
+		{[]string{"31000:3389"}, "0.0.0.0:31000:3389/tcp"},
+	} {
+		cfg := provider.InstanceConfig{Name: "windows", Ports: tc.ports}
+		wds, _ := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://spiritlhl/wds:2022"})
+		dockurr, _ := detectDockerSpecialRuntimeImage(provider.InstanceConfig{ImageURL: "docker://dockurr/windows:11l"})
+		for _, cmd := range []string{
+			dockerWindowsRuntimeRunCommand("docker", cfg, wds, ""),
+			dockerDockurrWindowsRunCommand("docker", cfg, dockurr, "", 40041, "data", dockurrHost{}),
+		} {
+			if (tc.want == "" && strings.Contains(cmd, ":3389/")) ||
+				(tc.want != "" && (!strings.Contains(cmd, " -p '"+tc.want+"'") || strings.Count(cmd, ":3389/") != 1)) {
+				t.Errorf("ports %v: unexpected RDP binding in %s", tc.ports, cmd)
+			}
 		}
 	}
 }
@@ -630,8 +657,8 @@ func TestDockurrWindowsSelectedVersionReachesTheGuest(t *testing.T) {
 	if !found || *fromName != *image {
 		t.Fatalf("name-only lookup did not preserve the Dockurr runtime: %#v", fromName)
 	}
-	config := provider.InstanceConfig{Name: "windows-test", CPU: "4", Memory: "8g", Disk: "64g"}
-	command := dockerWindowsRuntimeRunCommand("docker", config, image, " --label test=one", 33896)
+	config := provider.InstanceConfig{Name: "windows-test", CPU: "4", Memory: "8g", Disk: "64g", Ports: []string{"33896:3389/tcp"}}
+	command := dockerWindowsRuntimeRunCommand("docker", config, image, " --label test=one")
 	for _, want := range []string{"'VERSION=10l'", "'dockurr/windows:latest'", "0.0.0.0:33896:3389/tcp", "--device=/dev/kvm"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("missing %q in %s", want, command)
@@ -646,7 +673,7 @@ func TestDockurrWindowsSelectedVersionReachesTheGuest(t *testing.T) {
 		t.Fatalf("WDS launch unexpectedly received a Dockurr-only VERSION: %q", flags)
 	}
 	volume := dockurrWindowsDataVolumeName(config.Name)
-	command = dockerDockurrWindowsRunCommand("docker", config, image, " --label test=one", 33896, 40041, volume, dockurrHost{})
+	command = dockerDockurrWindowsRunCommand("docker", config, image, " --label test=one", 40041, volume, dockurrHost{})
 	for _, want := range []string{"'VERSION=10l'", "'dockurr/windows:latest'", "0.0.0.0:33896:3389/tcp", "127.0.0.1:40041:8006/tcp", "'" + volume + "':/storage", "oneclickvirt.web-console=dockurr-windows", "CPU_CORES=4", "RAM_SIZE=8g", "DISK_SIZE=64g"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("missing %q in Dockurr run command %s", want, command)
@@ -655,7 +682,8 @@ func TestDockurrWindowsSelectedVersionReachesTheGuest(t *testing.T) {
 	if strings.Contains(command, "/sbin/init") || strings.Contains(command, "--privileged") {
 		t.Fatalf("Dockurr Windows was launched using the legacy WDS command: %s", command)
 	}
-	command = dockerDockurrWindowsRunCommand("docker", config, image, "", 0, 40041, volume, dockurrHost{})
+	config.Ports = nil
+	command = dockerDockurrWindowsRunCommand("docker", config, image, "", 40041, volume, dockurrHost{})
 	if strings.Contains(command, ":3389/") || !strings.Contains(command, "127.0.0.1:40041:8006/tcp") {
 		t.Fatalf("unexpected port exposure without an RDP mapping: %s", command)
 	}
