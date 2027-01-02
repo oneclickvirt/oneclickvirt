@@ -118,15 +118,18 @@ func TestDefaultImageActivationMatchesLegacyProvidersAndOptInsNewOnes(t *testing
 		name, url  string
 		wantActive bool
 	}{
-		{"legacy maintained Alpine version stays enabled after rebuild", "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/alpine/alpine_3.23_3.23_x86_64_cloud.tar.xz", true},
-		{"new Alpine version in the same archive family is opt-in", "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/alpine/alpine_3.25_3.25_x86_64_cloud.tar.xz", false},
+		{"legacy maintained Alpine version stays enabled after rebuild", "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/alpine/alpine_3.25_3.25_x86_64_cloud.tar.xz", true},
+		{"new Alpine version in the same archive family is opt-in", "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/alpine/alpine_3.26_3.26_x86_64_cloud.tar.xz", false},
+		{"older maintained Alpine publication keeps its legacy default", "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.22_3.22_x86_64_default_20261220_amd64.tar.zst", true},
+		{"recent maintained Alpine publication is opt-in", "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.25_3.25_x86_64_default_20261227_amd64.tar.zst", false},
 		{"new maintained Alpine version is opt-in", "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.26_3.26_x86_64_default_20270102_amd64.tar.zst", false},
 		{"new maintained Debian version is opt-in", "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/debian_14_forky_x86_64_default_20270102_amd64.tar.zst", false},
 		{"recent Debian PVE template is opt-in", "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/debian/debian_13_trixie_x86_64_cloud.tar.xz", false},
-		{"recent Debian KVM version is opt-in", "https://github.com/oneclickvirt/pve_kvm_images/releases/download/debian/debian10.qcow2", false},
+		{"old QEMU Debian VM stays enabled", "https://github.com/oneclickvirt/pve_kvm_images/releases/download/debian/debian10.qcow2", true},
 		{"new LXD Alpine version is opt-in", "https://github.com/oneclickvirt/lxd_images/releases/download/alpine/alpine_3.26_3.26_amd64_cloud.zip", false},
-		{"recent LXD Alpine version is opt-in", "https://github.com/oneclickvirt/lxd_images/releases/download/alpine/alpine_3.23_3.23_amd64_cloud.zip", false},
-		{"recent Incus Alpine version is opt-in", "https://github.com/oneclickvirt/incus_images/releases/download/alpine/alpine_3.25_3.25_x86_64_cloud.zip", false},
+		{"legacy LXD Alpine version stays enabled", "https://github.com/oneclickvirt/lxd_images/releases/download/alpine/alpine_3.25_3.25_amd64_cloud.zip", true},
+		{"new Incus Alpine version is opt-in", "https://github.com/oneclickvirt/incus_images/releases/download/alpine/alpine_3.26_3.26_x86_64_cloud.zip", false},
+		{"legacy Incus Alpine version stays enabled", "https://github.com/oneclickvirt/incus_images/releases/download/alpine/alpine_3.25_3.25_x86_64_cloud.zip", true},
 		{"old Debian release stays enabled", "https://github.com/oneclickvirt/lxc_amd64_images/releases/download/debian/debian_11_bullseye_x86_64_cloud.tar.xz", true},
 		{"old ARM Debian release stays enabled", "https://github.com/oneclickvirt/lxc_arm_images/releases/download/debian/debian_13_trixie_arm64_cloud.tar.xz", true},
 		{"old Incus Alpine release stays enabled", "https://github.com/oneclickvirt/incus_images/releases/download/alpine/alpine_3.23_3.23_x86_64_cloud.zip", true},

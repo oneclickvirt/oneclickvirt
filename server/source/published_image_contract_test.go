@@ -525,8 +525,8 @@ func TestSyncDeactivatesUntouchedNewSeedsAndPreservesAdminActivation(t *testing.
 	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
 		t.Fatal(err)
 	}
-	const lxdURL = "https://github.com/oneclickvirt/lxd_images/releases/download/alpine/alpine_3.23_3.23_amd64_cloud.zip"
-	const incusURL = "https://github.com/oneclickvirt/incus_images/releases/download/alpine/alpine_3.25_3.25_x86_64_cloud.zip"
+	const lxdURL = "https://github.com/oneclickvirt/lxd_images/releases/download/alpine/alpine_3.26_3.26_amd64_cloud.zip"
+	const incusURL = "https://github.com/oneclickvirt/incus_images/releases/download/alpine/alpine_3.26_3.26_x86_64_cloud.zip"
 	rows := buildDesiredSystemImages([]string{lxdURL, incusURL})
 	if len(rows) != 2 {
 		t.Fatalf("expected two recent image rows, got %d", len(rows))
@@ -565,8 +565,8 @@ func TestPublishedTemplateRefreshPreservesAdminActivation(t *testing.T) {
 	if err := db.AutoMigrate(&system.SystemImage{}); err != nil {
 		t.Fatal(err)
 	}
-	oldURL := "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.26_3.26_x86_64_default_20261220_amd64.tar.zst"
-	newURL := strings.Replace(oldURL, "20261220", "20270102", 1)
+	oldURL := "https://github.com/oneclickvirt/pve_lxc_images/releases/download/maintained/alpine_3.25_3.25_x86_64_default_20261220_amd64.tar.zst"
+	newURL := strings.Replace(oldURL, "20261220", "20261227", 1)
 	current := buildDesiredSystemImages([]string{newURL})
 	if len(current) != 2 {
 		t.Fatalf("expected PVE and QEMU entries, got %d", len(current))
@@ -574,7 +574,7 @@ func TestPublishedTemplateRefreshPreservesAdminActivation(t *testing.T) {
 	rows := append([]system.SystemImage(nil), current...)
 	rows[0].URL, rows[1].URL = oldURL, oldURL
 	rows[0].ProviderType, rows[1].ProviderType = "proxmox", "qemu"
-	rows[0].Status, rows[1].Status = "active", "inactive"
+	rows[0].Status, rows[1].Status = "active", "active"
 	rows[1].UpdatedAt = rows[1].CreatedAt.Add(time.Minute)
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -589,7 +589,7 @@ func TestPublishedTemplateRefreshPreservesAdminActivation(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("rows changed: %d", len(got))
 	}
-	for i, want := range []string{"inactive", "inactive"} {
+	for i, want := range []string{"inactive", "active"} {
 		if got[i].URL != newURL {
 			t.Errorf("row %d URL=%s", i, got[i].URL)
 		}
@@ -601,7 +601,7 @@ func TestPublishedTemplateRefreshPreservesAdminActivation(t *testing.T) {
 	if err := db.Model(&system.SystemImage{}).Where("id = ?", got[0].ID).Updates(map[string]any{"status": "active", "updated_at": time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
-	newerURL := strings.Replace(newURL, "20270102", "20270109", 1)
+	newerURL := strings.Replace(newURL, "20261227", "20270102", 1)
 	newer := buildDesiredSystemImages([]string{newerURL})
 	if err := repairSeededImageURLs(db, newer); err != nil {
 		t.Fatal(err)
