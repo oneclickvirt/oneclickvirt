@@ -56,6 +56,9 @@ type SystemImage struct {
 	Description string `json:"description" gorm:"size:512"`          // 镜像描述
 	URL         string `json:"url" gorm:"not null;size:512"`         // 镜像下载地址
 	Status      string `json:"status" gorm:"default:active;size:16"` // 镜像状态：active, inactive
+	// StatusManuallySet separates an operator's choice from catalogue refreshes,
+	// which also update UpdatedAt when a published image URL changes.
+	StatusManuallySet bool `json:"-" gorm:"not null;default:false"`
 
 	// 技术规格
 	ProviderType string `json:"providerType" gorm:"not null;size:32"` // 支持的Provider类型：proxmox, lxd, incus, docker

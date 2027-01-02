@@ -431,6 +431,7 @@ func UpdateSystemImage(c *gin.Context) {
 	}
 	if req.Status != "" {
 		updates["status"] = req.Status
+		updates["status_manually_set"] = true
 	}
 	if req.Description != "" {
 		updates["description"] = req.Description
@@ -578,8 +579,9 @@ func BatchUpdateSystemImageStatus(c *gin.Context) {
 
 	if err := global.GetDB().Model(&systemModel.SystemImage{}).Where("id IN ?", req.IDs).
 		Updates(map[string]interface{}{
-			"status":     req.Status,
-			"updated_at": time.Now(),
+			"status":              req.Status,
+			"status_manually_set": true,
+			"updated_at":          time.Now(),
 		}).Error; err != nil {
 		common.ResponseWithError(c, common.ClassifyError(err))
 		return

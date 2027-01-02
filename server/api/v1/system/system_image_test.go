@@ -65,7 +65,7 @@ func TestSystemImageLifecycleTimeoutsPersistAndLegacyRowsDefaultToProvider(t *te
 	if err := db.Where("name = ?", "legacy").First(&legacy).Error; err != nil {
 		t.Fatal(err)
 	}
-	if legacy.ImageImportTimeoutSeconds != 0 || legacy.InstanceInitTimeoutSeconds != 0 || legacy.GuestBootTimeoutSeconds != 0 {
+	if legacy.ImageImportTimeoutSeconds != 0 || legacy.InstanceInitTimeoutSeconds != 0 || legacy.GuestBootTimeoutSeconds != 0 || legacy.StatusManuallySet {
 		t.Fatalf("legacy image should retain provider defaults, got %+v", legacy)
 	}
 
@@ -118,11 +118,11 @@ func TestImageTimeoutRoundTripThroughHandlers(t *testing.T) {
 		}
 		return response.Data
 	}
-	image := call("POST", "/images", `{"name":"debian","url":"https://example.org/debian.qcow2","providerType":"qemu","instanceType":"vm","architecture":"amd64","minMemoryMB":512,"minDiskMB":2048,"imageImportTimeoutSeconds":5400,"instanceInitTimeoutSeconds":360,"guestBootTimeoutSeconds":180}`)
+	image := call("POST", "/images", `{"name":"debian","url":"https://example.org/debian.qcow2","providerType":"qemu","instanceType":"vm","architecture":"amd64","status":"inactive","minMemoryMB":512,"minDiskMB":2048,"imageImportTimeoutSeconds":5400,"instanceInitTimeoutSeconds":360,"guestBootTimeoutSeconds":180}`)
 	if image.InstanceInitTimeoutSeconds != 360 {
 		t.Fatalf("missing create value: %+v", image)
 	}
-	updated := call("PUT", fmt.Sprintf("/images/%d", image.ID), `{"instanceInitTimeoutSeconds":0}`)
+	updated := call("PUT", fmt.Sprintf("/images/%d", image.ID), `{"status":"active","instanceInitTimeoutSeconds":0}`)
 	var saved systemModel.SystemImage
 	if err := db.First(&saved, image.ID).Error; err != nil {
 		t.Fatal(err)
@@ -131,6 +131,47 @@ func TestImageTimeoutRoundTripThroughHandlers(t *testing.T) {
 		if img.ImageImportTimeoutSeconds != 5400 || img.InstanceInitTimeoutSeconds != 0 || img.GuestBootTimeoutSeconds != 180 {
 			t.Fatalf("partial update changed other stages: %+v", img)
 		}
+	}
+	if !saved.StatusManuallySet {
+		t.Fatal("explicit status edit was not recorded as a manual override")
+	}
+}
+
+func TestBatchStatusUpdateMarksManualOverride(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldDB, oldLog := global.GetDB(), global.APP_LOG
+	global.SetDB(db)
+	global.APP_LOG = zap.NewNop()
+	t.Cleanup(func() { global.SetDB(oldDB); global.APP_LOG = oldLog; _ = sqlDB.Close() })
+	if err := db.AutoMigrate(&systemModel.SystemImage{}); err != nil {
+		t.Fatal(err)
+	}
+	image := systemModel.SystemImage{Name: "debian", URL: "https://example.org/debian.qcow2", Status: "active"}
+	if err := db.Create(&image).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	router.PUT("/images/batch-status", BatchUpdateSystemImageStatus)
+	req := httptest.NewRequest("PUT", "/images/batch-status", strings.NewReader(fmt.Sprintf(`{"ids":[%d],"status":"inactive"}`, image.ID)))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("batch status update failed: %d %s", rec.Code, rec.Body.String())
+	}
+	var saved systemModel.SystemImage
+	if err := db.First(&saved, image.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if saved.Status != "inactive" || !saved.StatusManuallySet {
+		t.Fatalf("batch status update did not preserve the explicit operator choice: %+v", saved)
 	}
 }
 

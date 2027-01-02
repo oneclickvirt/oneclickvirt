@@ -125,12 +125,9 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 				continue
 			}
 			if hasTemplate {
-				// New built-in identities may have been imported as active by an
-				// earlier catalogue policy. Bring back only untouched system
-				// defaults. An administrator's status change updates UpdatedAt.
-				if (image.OSType == "debian" || image.OSType == "alpine") &&
-					target.Status == "inactive" && image.Status == "active" &&
-					image.CreatedAt.Equal(image.UpdatedAt) {
+				// Catalogue refreshes may update UpdatedAt before status defaults are
+				// reconciled. Only the explicit admin marker protects an override.
+				if target.Status == "inactive" && image.Status == "active" && !image.StatusManuallySet {
 					updates["status"] = "inactive"
 				}
 			}
@@ -174,7 +171,7 @@ func repairSeededImageURLs(db *gorm.DB, desired []system.SystemImage) error {
 			if len(updates) > 0 {
 				query := tx.Model(&system.SystemImage{}).Where("id = ? AND created_by IS NULL AND url = ? AND os_version = ? AND architecture = ? AND instance_type = ?", image.ID, image.URL, image.OSVersion, image.Architecture, image.InstanceType)
 				if updates["status"] == "inactive" {
-					query = query.Where("status = ? AND created_at = updated_at", image.Status)
+					query = query.Where("status = ? AND status_manually_set = ?", image.Status, false)
 				}
 				if err := query.Updates(updates).Error; err != nil {
 					return err

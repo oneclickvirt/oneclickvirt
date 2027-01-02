@@ -185,7 +185,7 @@ func TestUnsupportedDockurrMacOSSeedsAreDisabled(t *testing.T) {
 	rows := []system.SystemImage{
 		{Name: "macos-10.15", URL: "docker://dockurr/macos:10.15", ProviderType: "docker", InstanceType: "container", Architecture: "amd64", OSType: "macos", OSVersion: "10.15", Status: "active"},
 		{Name: "macos-sonoma", URL: "docker://dockurr/macos:sonoma", ProviderType: "docker", InstanceType: "container", Architecture: "amd64", OSType: "macos", OSVersion: "sonoma", Status: "active"},
-		{Name: "macos-14", URL: "docker://dockurr/macos:14", ProviderType: "docker", InstanceType: "container", Architecture: "amd64", OSType: "macos", OSVersion: "14", Status: "active"},
+		{Name: "macos-14", URL: "docker://dockurr/macos:14", ProviderType: "docker", InstanceType: "container", Architecture: "amd64", OSType: "macos", OSVersion: "14", Status: "active", StatusManuallySet: true},
 	}
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -542,6 +542,14 @@ func TestSyncDeactivatesUntouchedNewSeedsAndPreservesAdminActivation(t *testing.
 	if err := db.Model(&system.SystemImage{}).Where("url IN ?", []string{lxdURL, incusURL}).UpdateColumn("status", "active").Error; err != nil {
 		t.Fatal(err)
 	}
+	// A catalogue refresh changes UpdatedAt even though the operator did not
+	// explicitly choose a status. That must not block the new inactive default.
+	if err := db.Model(&system.SystemImage{}).Where("url = ?", lxdURL).UpdateColumn("updated_at", gorm.Expr("datetime(created_at, '+1 minute')")).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&system.SystemImage{}).Where("url = ?", incusURL).UpdateColumn("status_manually_set", true).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := db.Model(&system.SystemImage{}).Where("url = ?", incusURL).UpdateColumn("updated_at", gorm.Expr("datetime(created_at, '+1 minute')")).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -575,6 +583,10 @@ func TestPublishedTemplateRefreshPreservesAdminActivation(t *testing.T) {
 	rows[0].URL, rows[1].URL = oldURL, oldURL
 	rows[0].ProviderType, rows[1].ProviderType = "proxmox", "qemu"
 	rows[0].Status, rows[1].Status = "active", "active"
+	// The previous catalogue refresh already changed this system row's URL and
+	// UpdatedAt. That timestamp must not make its stale active default stick.
+	rows[0].UpdatedAt = rows[0].CreatedAt.Add(time.Minute)
+	rows[1].StatusManuallySet = true
 	rows[1].UpdatedAt = rows[1].CreatedAt.Add(time.Minute)
 	if err := db.Create(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -598,7 +610,7 @@ func TestPublishedTemplateRefreshPreservesAdminActivation(t *testing.T) {
 		}
 	}
 	// A manual status update remains intact through another publisher rebuild.
-	if err := db.Model(&system.SystemImage{}).Where("id = ?", got[0].ID).Updates(map[string]any{"status": "active", "updated_at": time.Now()}).Error; err != nil {
+	if err := db.Model(&system.SystemImage{}).Where("id = ?", got[0].ID).Updates(map[string]any{"status": "active", "status_manually_set": true, "updated_at": time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
 	newerURL := strings.Replace(newURL, "20261227", "20270102", 1)
