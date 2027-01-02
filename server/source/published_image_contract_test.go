@@ -413,10 +413,21 @@ func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
 			if err := db.Model(&system.SystemImage{}).Where("provider_type = ? AND os_type = ?", "orbstack", "android").UpdateColumn("updated_at", gorm.Expr("datetime(created_at, '+1 minute')")).Error; err != nil {
 				t.Fatal(err)
 			}
+			const selected = "docker://ghcr.io/tiann/idroid:v0.15.2"
 			for pass := 0; pass < 2; pass++ {
 				result, err := SyncSystemImages()
 				if err != nil {
 					t.Fatal(err)
+				}
+				if pass == 0 {
+					// Opt in on Docker only. The second sync must preserve both
+					// the explicit choice and OrbStack's inactive default.
+					change := db.Model(&system.SystemImage{}).
+						Where("url = ? AND provider_type = ? AND status = ?", selected, "docker", "inactive").
+						Update("status", "active")
+					if change.Error != nil || change.RowsAffected != 1 {
+						t.Fatalf("expected one inactive Docker seed, changed %d: %v", change.RowsAffected, change.Error)
+					}
 				}
 				if pass == 1 && result.Processed != 0 {
 					t.Fatalf("second sync inserted %d duplicates", result.Processed)
@@ -432,14 +443,28 @@ func TestMobileCatalogFallbackAndAdminOverrides(t *testing.T) {
 					t.Errorf("obsolete seed %s", img.URL)
 				}
 				found[img.URL]++
-				if img.OSType == "ios" && (img.Architecture != "arm64" || img.Status != "inactive") {
+				wantStatus := "inactive"
+				if img.URL == selected && img.ProviderType == "docker" {
+					wantStatus = "active"
+				}
+				if img.OSType == "ios" && (img.Architecture != "arm64" || img.Status != wantStatus) {
 					t.Errorf("unexpected iDroid settings: %#v", img)
 				}
 				if img.URL == "docker://budtmo/docker-android:emulator_14.0" && ((img.ProviderType == "docker" && (img.MinMemoryMB != 12288 || img.MinDiskMB != 16384)) || (img.ProviderType == "orbstack" && img.MinMemoryMB != 2048)) {
 					t.Errorf("unexpected emulator settings: %#v", img)
 				}
 			}
-			for url, count := range map[string]int{"docker://ghcr.io/tiann/idroid:latest": 2, "docker://ghcr.io/tiann/idroid:v0.14.1": 2, "docker://budtmo/docker-android:emulator_14.0": 2, "docker://redroid/redroid:12.0.0-latest": 4, "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download": 1, "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2-k49.iso/download": 1} {
+			for url, count := range map[string]int{
+				"docker://ghcr.io/tiann/idroid:latest":         2,
+				"docker://ghcr.io/tiann/idroid:v0.14.1":        2,
+				"docker://ghcr.io/tiann/idroid:v0.15.0":        2,
+				"docker://ghcr.io/tiann/idroid:v0.15.1":        2,
+				selected:                                       2,
+				"docker://budtmo/docker-android:emulator_14.0": 2,
+				"docker://redroid/redroid:12.0.0-latest":       4,
+				"https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download":     1,
+				"https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2-k49.iso/download": 1,
+			} {
 				if found[url] != count {
 					t.Errorf("%s found %d, want %d", url, found[url], count)
 				}

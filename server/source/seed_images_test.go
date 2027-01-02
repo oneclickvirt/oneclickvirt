@@ -153,7 +153,7 @@ func TestIDroidLegacyBootFailuresAreNotedOnlyOnAffectedTags(t *testing.T) {
 			}
 		}
 	}
-	for _, tag := range []string{"latest", "v0.8", "v0.9", "v0.10", "v0.11.0", "v0.12.0", "v0.13.0", "v0.14.0", "v0.14.1"} {
+	for _, tag := range []string{"latest", "v0.8", "v0.9", "v0.10", "v0.11.0", "v0.12.0", "v0.13.0", "v0.14.0", "v0.14.1", "v0.15.0", "v0.15.1", "v0.15.2"} {
 		images := buildDesiredSystemImages([]string{"docker://ghcr.io/tiann/idroid:" + tag})
 		if len(images) != 2 {
 			t.Fatalf("iDroid tag %s should have Docker and OrbStack rows, got %#v", tag, images)
@@ -445,7 +445,7 @@ func TestMobileInstallerAndRuntimeCatalogCoversEveryPublishedVariant(t *testing.
 		"bliss": 64, "android-x86": 6, "macos-installer": 8,
 		"redroid/docker/amd64": 14, "redroid/docker/arm64": 14, "redroid/orbstack/amd64": 14, "redroid/orbstack/arm64": 14,
 		"emulator/docker/amd64": 10, "emulator/orbstack/amd64": 10,
-		"idroid/docker/arm64": 13, "idroid/orbstack/arm64": 13,
+		"idroid/docker/arm64": 16, "idroid/orbstack/arm64": 16,
 		"macos/docker/amd64": 6, "macos/orbstack/amd64": 6,
 		"dockurr-windows/docker/amd64": 24, "dockurr-windows/orbstack/amd64": 24,
 	} {

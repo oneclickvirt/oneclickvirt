@@ -381,6 +381,7 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
     lines.append("")
     lines.append(t(
         "Before creation, super administrators can use `list_images` to check image status and boot notes. "
+        "New Android and iDroid images start inactive. In System Images, activate the chosen version for the target provider and architecture before creating an instance. "
         "An archive marked `bootWarning=requires_cgroup_v1` fails to boot on cgroup v2-only hosts. "
         "Select a compatible host or a newer image. For `bootWarning=idroid_display_unavailable`, ARM64 boot tests produced no display. Prefer iDroid v0.8 or newer. For `bootWarning=android_emulator_nested_anr`, System UI stopped responding during nested KVM boot tests. Try bare-metal KVM or ReDroid on a node with Binder support. Check the selected archive, provider and architecture individually. Do not infer a warning from the OS version. A missing warning does not guarantee compatibility. "
         "Filter with `os_type` and `architecture`. "
@@ -391,6 +392,7 @@ def generate_skill_md(version, tools, resources, prompts, lang="en"):
         "For Android, iOS (iDroid) and macOS, use the exact returned name and check `minMemoryMB` and `minDiskMB`. "
         "The admin create API takes memory in MB and disk in GB. Open supported web consoles from the panel and keep session tickets private.",
         "创建前，超级管理员可用 `list_images` 核对镜像状态和启动备注。"
+        "新增的 Android 和 iDroid 镜像默认停用。请在系统镜像中按节点类型和架构激活所需版本，再创建实例。"
         "带有 `bootWarning=requires_cgroup_v1` 的归档在纯 cgroup v2 宿主机上无法启动，请选择兼容节点或较新的镜像。"
         "带有 `bootWarning=idroid_display_unavailable` 的标签在 ARM64 启动测试中未显示画面，建议选择 iDroid v0.8 或更高版本。带有 `bootWarning=android_emulator_nested_anr` 的镜像在嵌套 KVM 测试中出现系统界面无响应，可尝试使用支持 KVM 的物理机，或在支持 Binder 的节点选择 ReDroid。逐个核对归档、节点类型和架构，勿按系统版本推断其他镜像也有同样限制。没有备注也不能保证兼容。可用 `os_type` 和 `architecture` 筛选。"
         "若镜像启动慢，可检查 `imageImportTimeoutSeconds`（下载与导入）、`instanceInitTimeoutSeconds`（实例初始化）和 `guestBootTimeoutSeconds`（启动及 SSH 就绪）。"

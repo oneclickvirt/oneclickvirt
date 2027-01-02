@@ -51,7 +51,7 @@ macOS-runtime|macos|container|docker://dockurr/macos:|6|docker/amd64,orbstack/am
 Windows-VirtIO|windows|vm|https://download.testip.xyz/windows-virtio/|14|proxmox/amd64
 Windows-ISO|windows|vm|https://download.testip.xyz/windows/|28|proxmox/amd64,lxd/amd64,incus/amd64
 Windows-runtime|windows|container|docker://dockurr/windows:|24|docker/amd64,orbstack/amd64
-iDroid|ios|container|docker://ghcr.io/tiann/idroid:|13|docker/arm64,orbstack/arm64
+iDroid|ios|container|docker://ghcr.io/tiann/idroid:|16|docker/arm64,orbstack/arm64
 MOBILE_IMAGE_EXPECTATIONS
     [[ "$success" == true ]] || return 1
     log_success "All seeded image families have the expected provider and architecture combinations"
